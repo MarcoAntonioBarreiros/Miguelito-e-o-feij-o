@@ -849,23 +849,49 @@ export function createRhizosphereGeometry({ state, painters }) {
 
   // --------------------------------------- agregado de rizobainha ----
 
-  function aggregateOutline(platform, seed) {
+  // Rizobainha de verdade, não caixa: o solo gruda mais largo logo abaixo da
+  // raiz (ombro), afina para baixo em lóbulos de torrão e termina na base
+  // desfeita. O topo continua em `platform.y` (colisor), com ondulação só para
+  // baixo. Sem ângulo reto em canto nenhum: era o que dava cara de colagem.
+  // Quanto o agregado avança além do colisor, por seed (usado também no cache).
+  function aggregateFlare(seed) {
+    return [5 + pseudo(seed, 31) * 7, 5 + pseudo(seed, 32) * 7];
+  }
+
+  function aggregateOutline(platform, seed, band = rootBandThickness(platform)) {
     const { x, y, w, h } = platform;
+    const r = k => pseudo(seed, k);
+    const [flareL, flareR] = aggregateFlare(seed);
+    const shoulder = Math.min(h * .45, band * 1.15);
     const points = [];
-    points.push([x + 2, y + 8]);
-    points.push([x + 6, y + 1]);
-    for (let px = x + 14; px < x + w - 14; px += 18) points.push([px, y]);
-    points.push([x + w - 6, y + 1]);
-    points.push([x + w - 2, y + 8]);
-    points.push([x + w - 1 - pseudo(seed, 11) * 5, y + h * .38]);
-    points.push([x + w - 3 - pseudo(seed, 12) * 7, y + h * .66]);
+    // Canto superior esquerdo: rampa de torrão até o topo.
+    points.push([x - flareL, y + shoulder]);
+    points.push([x - flareL * .55, y + shoulder * .42]);
+    points.push([x + 3 + r(33) * 5, y + 1.6]);
+    // Topo: leve ondulação abaixo do colisor, nunca acima.
+    for (let px = x + 18, k = 0; px < x + w - 18; px += 13 + r(40 + k) * 11, k++) {
+      points.push([px, y + .5 + r(60 + k) * 1.9]);
+    }
+    points.push([x + w - 3 - r(34) * 5, y + 1.6]);
+    points.push([x + w + flareR * .55, y + shoulder * .42]);
+    points.push([x + w + flareR, y + shoulder]);
+    // Laterais em lóbulos (quase sempre para fora; às vezes uma reentrância).
+    const lobes = 2 + Math.floor(r(35) * 2);
+    const t0 = shoulder / h;
+    const lobeY = i => y + h * (t0 + (i / (lobes + 1)) * (.76 - t0));
+    for (let i = 1; i <= lobes; i++) points.push([x + w + (r(80 + i) - .3) * 15, lobeY(i)]);
     // Base desfeita: borda de baixo em torrões irregulares.
     for (let px = x + w - 10, k = 0; px > x + 10; px -= 15, k++) {
-      points.push([px, y + h * (.74 + pseudo(seed, 20 + k) * .26)]);
+      points.push([px, y + h * (.74 + r(20 + k) * .26)]);
     }
-    points.push([x + 3 + pseudo(seed, 13) * 7, y + h * .66]);
-    points.push([x + 1 + pseudo(seed, 14) * 5, y + h * .38]);
+    for (let i = lobes; i >= 1; i--) points.push([x - (r(100 + i) - .3) * 15, lobeY(i)]);
     return points;
+  }
+
+  // Largura com que a lateral de ligação chega ao bloco: a mesma do início do
+  // tubo visível, para a raiz entrar afunilando em vez de nascer numa face.
+  function rootEntryWidth(band) {
+    return Math.max(3.5, band * .34);
   }
 
   // A raiz visível do bloco: entra pelo lado da principal, corre pela borda de
@@ -885,12 +911,17 @@ export function createRhizosphereGeometry({ state, painters }) {
     const outward = (link.tipGap ?? Infinity) >= capOut * 3 + 40;
     const straightEnd = exitX - dir * (outward ? 8 : capOut + 6);
     const straightLen = Math.abs(straightEnd - (entryX + side * 8));
-    const steps = Math.max(2, Math.ceil(straightLen / 12));
+    const steps = Math.max(4, Math.ceil(straightLen / 8));
+    // Entra com a espessura da lateral de ligação e engrossa até `band` nos
+    // primeiros ~44 px (smoothstep): a raiz emerge do solo, não nasce num degrau.
+    const entryW = rootEntryWidth(band);
+    const rampLen = Math.min(44, straightLen * .55);
     for (let i = 0; i <= steps; i++) {
       const t = i / steps;
+      const k = Math.min(1, (straightLen * t) / Math.max(1, rampLen));
+      const ramp = k * k * (3 - 2 * k);
       centers.push([entryX + side * 8 + dir * straightLen * t, y]);
-      // Na entrada ainda tem a espessura da lateral de ligação.
-      widths.push(i === 0 ? band * .72 : band * (1 - t * .15));
+      widths.push((entryW + (band - entryW) * ramp) * (1 - t * .15));
     }
     const p0 = [straightEnd, y];
     const p1 = outward ? [exitX + dir * capOut * .75, y] : [exitX - dir * 6, y];
@@ -911,27 +942,29 @@ export function createRhizosphereGeometry({ state, painters }) {
     const { block } = link;
     const { x, y, w, h } = block;
     const band = link.band;
-    const points = aggregateOutline(block, seed);
+    const points = aggregateOutline(block, seed, band);
     const time = state.time || 0;
     const key = `agg:${seed}:${Math.round(x)}:${Math.round(y)}:${Math.round(w)}:${Math.round(h)}`;
+    // O agregado avança até ~22 px além do colisor (ombro e lóbulos).
+    const pad = 24;
 
-    cached(ctx, `${key}:body`, { x: x - 6, y: y - 6, w: w + 12, h: h + 46 }, ctx => {
+    cached(ctx, `${key}:body`, { x: x - pad, y: y - 6, w: w + pad * 2, h: h + 46 }, ctx => {
     // Corpo de solo com a textura do autor.
     ctx.save();
     traceSmooth(ctx, points);
     ctx.fillStyle = soilPalette.base;
     ctx.fill();
     ctx.clip();
-    paintSoilTexture(ctx, seed, x, y, w, h, Math.min(h, 62), false);
+    paintSoilTexture(ctx, seed, x - pad, y, w + pad * 2, h, Math.min(h, 62), false);
     const base = ctx.createLinearGradient(0, y + band, 0, y + h);
     base.addColorStop(0, 'rgba(12,6,4,0)');
     base.addColorStop(1, 'rgba(12,6,4,.34)');
     ctx.fillStyle = base;
     ctx.beginPath();
-    ctx.moveTo(x - 2, y + band);
-    ctx.lineTo(x + w + 2, y + band);
-    ctx.lineTo(x + w + 2, y + h + 4);
-    ctx.lineTo(x - 2, y + h + 4);
+    ctx.moveTo(x - pad, y + band);
+    ctx.lineTo(x + w + pad, y + band);
+    ctx.lineTo(x + w + pad, y + h + 4);
+    ctx.lineTo(x - pad, y + h + 4);
     ctx.fill();
     ctx.restore();
     ctx.save();
@@ -968,8 +1001,10 @@ export function createRhizosphereGeometry({ state, painters }) {
       x: Math.min(tubeMinX, x) - band - 8, y: y - band - 8,
       w: Math.max(tubeMaxX, x + w) - Math.min(tubeMinX, x) + band * 2 + 16, h: tubeMaxY - y + band * 3 + 16,
     };
-    // Pelos radiculares no terço perto da ponta: entram no solo do bloco e
-    // alguns saem pela base.
+    // Pelos radiculares: concentrados no terço perto da ponta, com espaçamento,
+    // comprimento, inclinação e curvatura variáveis — pelo é fio solto, não
+    // pente. Uns poucos, mais ralos, no resto da raiz; alguns saem pela base e
+    // pela lateral do agregado perto da ponta.
     const hairStart = exitX - dir * w / 3;
     ctx.save();
     ctx.strokeStyle = rootPalette.radicle;
@@ -978,20 +1013,44 @@ export function createRhizosphereGeometry({ state, painters }) {
     // Todos os pelos com o mesmo estilo: um caminho por nível de opacidade.
     const hairsIn = [];
     const hairsOut = [];
+    const hairsThin = [];
+    const from = y + band - 2;
+    let hx = hairStart;
     for (let k = 0; k < 40; k++) {
-      const hx = hairStart + dir * k * 6;
-      if ((hx - exitX) * dir > -4) break;
       const r = pseudo(seed, 200 + k);
-      const sway = Math.sin(time * 1.5 + hx * .05) * 1.5;
-      const from = y + band - 2;
-      const len = 8 + r * (h * .5);
-      hairsIn.push([hx, from, hx + sway, from + len * .6, hx + sway * 1.5 + dir * 2, from + len]);
-      if (r > .55) {
-        const out = y + h * (.82 + r * .1);
-        hairsOut.push([hx + 2, out, hx + 2 + sway, out + 8, hx + 3 + sway * 1.6, out + 12 + r * 8]);
+      const r2 = pseudo(seed, 240 + k);
+      hx += dir * (4 + r2 * 7);
+      if ((hx - exitX) * dir > -4) break;
+      const sway = Math.sin(time * 1.5 + hx * .05 + r * 3) * (1 + r2);
+      const lean = (r2 - .5) * 10 + dir * 2;
+      const len = 7 + r * (h * .55);
+      const bend = (r - .5) * 8;
+      hairsIn.push([hx, from, hx + sway + bend, from + len * .55, hx + sway * 1.5 + lean, from + len]);
+      if (r > .6) {
+        const out = y + h * (.8 + r2 * .12);
+        hairsOut.push([hx + lean * .3, out, hx + sway + lean * .6, out + 7 + r * 4, hx + lean + sway * 1.6, out + 11 + r * 10]);
       }
     }
-    for (const [alpha, list] of [[.75, hairsIn], [.6, hairsOut]]) {
+    // Pelos esparsos no resto do comprimento (fora do terço da ponta).
+    const restStart = dir > 0 ? x + 10 : x + w - 10;
+    for (let k = 0, px = restStart; k < 12; k++) {
+      const r = pseudo(seed, 280 + k);
+      px += dir * (14 + r * 22);
+      if ((px - hairStart) * dir > -6) break;
+      if (r < .3) continue;
+      const len = 5 + r * (h * .3);
+      hairsThin.push([px, from, px + (r - .5) * 6, from + len * .6, px + (r - .5) * 9, from + len]);
+    }
+    // Pelos que saem pela lateral do agregado, no lado da ponta.
+    const sideX = dir > 0 ? x + w : x;
+    for (let k = 0; k < 4; k++) {
+      const r = pseudo(seed, 320 + k);
+      if (r < .35) continue;
+      const sy = y + band * 1.3 + r * h * .35;
+      const len = 6 + r * 9;
+      hairsOut.push([sideX + dir * 2, sy, sideX + dir * (len * .6), sy + 2 + r * 4, sideX + dir * len, sy + 4 + r * 8]);
+    }
+    for (const [alpha, list] of [[.62, hairsIn], [.5, hairsOut], [.4, hairsThin]]) {
       if (!list.length) continue;
       ctx.globalAlpha = alpha;
       ctx.beginPath();
@@ -1042,14 +1101,37 @@ export function createRhizosphereGeometry({ state, painters }) {
     ctx.stroke();
     ctx.restore();
 
-    // Parcialmente enterrada: grumos do agregado grudados na borda de baixo.
+    // Contato raiz–solo: sombra de oclusão logo abaixo do tubo, dentro do
+    // agregado. Sem ela a raiz fica pousada em cima da caixa.
     ctx.save();
-    const crumbs = [[soilPalette.aggregates[0], []], [soilPalette.base, []]];
+    traceSmooth(ctx, points);
+    ctx.clip();
+    const contact = ctx.createLinearGradient(0, y + band - 1, 0, y + band + 11);
+    contact.addColorStop(0, 'rgba(10,5,3,.5)');
+    contact.addColorStop(.45, 'rgba(10,5,3,.22)');
+    contact.addColorStop(1, 'rgba(10,5,3,0)');
+    ctx.fillStyle = contact;
+    ctx.fillRect(x - pad, y + band - 1, w + pad * 2, 13);
+    ctx.restore();
+
+    // Parcialmente enterrada: grumos do agregado grudados na borda de baixo,
+    // alguns subindo sobre a raiz. No lado da entrada, um punhado a mais cobre
+    // a emenda entre a lateral de ligação e o tubo.
+    ctx.save();
+    const crumbs = [[soilPalette.aggregates[0], []], [soilPalette.base, []], [soilPalette.aggregates[1], []]];
     for (let k = 0; k < 60; k++) {
-      const px = x + 10 + k * 11 + pseudo(seed, 300 + k) * 6;
-      if (px > x + w - 10) break;
-      if (pseudo(seed, 360 + k) < .35) continue;
-      crumbs[pseudo(seed, 420 + k) < .5 ? 0 : 1][1].push([px, y + band - 1 + pseudo(seed, 480 + k) * 2, 2 + pseudo(seed, 540 + k) * 2.6]);
+      const px = x + 6 + k * 9 + pseudo(seed, 300 + k) * 6;
+      if (px > x + w - 6) break;
+      if (pseudo(seed, 360 + k) < .3) continue;
+      const up = pseudo(seed, 600 + k) < .3 ? -2 - pseudo(seed, 660 + k) * 3 : 0;
+      crumbs[Math.floor(pseudo(seed, 420 + k) * 3)][1].push([px, y + band - 1 + up + pseudo(seed, 480 + k) * 2, 1.8 + pseudo(seed, 540 + k) * 2.8]);
+    }
+    const seamX = link.side < 0 ? x : x + w;
+    for (let k = 0; k < 9; k++) {
+      const r = pseudo(seed, 700 + k);
+      const px = seamX - link.side * (r * 18 - 4);
+      const py = y + band * (.35 + pseudo(seed, 740 + k) * .9);
+      crumbs[k % 3][1].push([px, py, 1.6 + pseudo(seed, 780 + k) * 2.4]);
     }
     for (const [color, list] of crumbs) {
       if (!list.length) continue;
@@ -1166,7 +1248,7 @@ export function createRhizosphereGeometry({ state, painters }) {
       layout.links.forEach((link, index) => {
         if (link.plant !== plant) return;
         const entry = [link.entryX - link.side * 6, link.entryY];
-        links.push({ index, attachY: link.attachY, entry, band: link.band, blockCenters: [entry], blockWidths: [link.band * .72] });
+        links.push({ index, attachY: link.attachY, entry, band: link.band, blockCenters: [entry], blockWidths: [rootEntryWidth(link.band)] });
       });
       const { roots } = growPlantRoots({
         plant, surface: layout.surface, tipY: plant.tipY, links, platforms, mainWidth: MAIN_ROOT_WIDTH, organic,

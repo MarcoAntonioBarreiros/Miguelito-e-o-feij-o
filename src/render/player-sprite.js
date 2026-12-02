@@ -39,16 +39,35 @@ function loadSheet(definition) {
     sheet.failed = true;
     return sheet;
   }
-  const image = new Image();
-  image.onload = () => {
-    // Uma folha sem largura util e tao inutil quanto uma que nao carregou, e
-    // deixar passar renderiza um quadro de largura zero — personagem invisivel.
-    if (!image.naturalWidth || !image.naturalHeight) { sheet.failed = true; return; }
-    sheet.image = image;
-    sheet.ready = true;
+  // Rede movel derruba download no meio: antes, uma folha que falhava ficava
+  // `failed` para sempre e o Miguelito virava astronauta ate recarregar a
+  // pagina. Agora tenta de novo (1,5 s, 4 s, 9 s) com cache-buster, e so
+  // desiste depois da ultima tentativa.
+  const RETRY_DELAYS_MS = [1500, 4000, 9000];
+  let attempt = 0;
+  const load = () => {
+    const image = new Image();
+    image.onload = () => {
+      // Uma folha sem largura util e tao inutil quanto uma que nao carregou, e
+      // deixar passar renderiza um quadro de largura zero — personagem invisivel.
+      if (!image.naturalWidth || !image.naturalHeight) { fail(); return; }
+      sheet.image = image;
+      sheet.ready = true;
+      sheet.failed = false;
+    };
+    image.onerror = fail;
+    image.src = attempt === 0
+      ? definition.src
+      : `${definition.src}${definition.src.includes('?') ? '&' : '?'}retry=${attempt}`;
   };
-  image.onerror = () => { sheet.failed = true; };
-  image.src = definition.src;
+  const fail = () => {
+    sheet.attempts = attempt + 1;
+    if (attempt >= RETRY_DELAYS_MS.length || typeof setTimeout !== 'function') { sheet.failed = true; return; }
+    const delay = RETRY_DELAYS_MS[attempt];
+    attempt++;
+    setTimeout(load, delay);
+  };
+  load();
   return sheet;
 }
 

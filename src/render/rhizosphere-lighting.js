@@ -527,6 +527,23 @@ export function createRhizosphereLighting({ canvas, state, getAgents, enabled = 
       const p = project(m, l.x, l.y);
       stamp(p[0], p[1], l.maskR * zoom, l.maskA);
     }
+    // Piso de luminância nas plataformas: o chão onde o jogador pisa nunca
+    // afunda na escuridão, e a textura do agregado continua legível em tela
+    // fraca. Uma elipse suave por plataforma, centrada na raiz visível; o
+    // fundo e os vãos continuam escuros como antes.
+    const platforms = state.level?.platforms || [];
+    for (const p of platforms) {
+      if (p.mycorrhizaStructure || p.azospirillumStructure) continue;
+      if (p.recovery && state.recoveryPlatformsDisabled) continue;
+      const c = project(m, p.x + p.w / 2, p.y + Math.min(p.h, 56) * .35);
+      const rx = (p.w / 2 + 34) * zoom;
+      const ry = Math.min(p.h, 56) * .95 * zoom;
+      const x = c[0] / DARK_SCALE;
+      const y = c[1] / DARK_SCALE;
+      if (x + rx / DARK_SCALE < 0 || x - rx / DARK_SCALE > dw || y + ry / DARK_SCALE < 0 || y - ry / DARK_SCALE > dh) continue;
+      dctx.globalAlpha = .34;
+      dctx.drawImage(stampSprite, x - rx / DARK_SCALE, y - ry / DARK_SCALE, rx * 2 / DARK_SCALE, ry * 2 / DARK_SCALE);
+    }
     dctx.globalAlpha = 1;
 
     // O buraco do feixe na escuridao tambem termina no primeiro impacto.
