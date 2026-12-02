@@ -138,6 +138,8 @@ export function createRhizosphereGeometry({ state, painters }) {
   const drawCache = new Map();
   let cacheFrame = 0;
   const CACHE_MAX_ENTRIES = 320;
+  const CACHE_REPAINT_BUDGET = 3;
+  let repaintsThisFrame = 0;
   const canCache = typeof document !== 'undefined' && typeof document.createElement === 'function';
 
   function cached(ctx, key, box, paint) {
@@ -149,17 +151,30 @@ export function createRhizosphereGeometry({ state, painters }) {
     // ~38 fps. Em 1x a copia e praticamente 1:1 e a nitidez fica a mesma.
     // O painel experimental ("Teste de custo") ainda deixa voltar ao 2x/alta.
     const tune = globalThis.__terrenoCache;
-    const q = Math.ceil(Math.max(1, Math.hypot(m.a, m.b)) * (tune?.scale ?? 1) * 4) / 4;
+    // Qualidade em meios passos (1, 1,5, 2…) com histerese: a imagem guardada
+    // so e refeita quando o zoom PASSA dela (perderia nitidez) ou quando fica
+    // um passo inteiro acima do necessario (reducao cara). Antes eram quartos
+    // de passo sem histerese: a descida do tunel, o botao de zoom e a camera
+    // da cinematica atravessavam 3–4 degraus e cada degrau repintava TODAS as
+    // raizes visiveis no mesmo quadro (medido: 443 repinturas em 543 quadros
+    // na fase 1, picos de 150–280 ms). O desenho em si nao muda: mesmas
+    // funcoes, mesmas seeds; so a frequencia de rasterizacao.
+    const qNeeded = Math.ceil(Math.max(1, Math.hypot(m.a, m.b)) * (tune?.scale ?? 1) * 2) / 2;
     let entry = drawCache.get(key);
-    // Só na cinemática do fim de fase (finalRootPulse existe enquanto ela
-    // roda): o afastamento atravessa uns 9 degraus de zoom seguidos e
-    // redesenhar tudo a cada um engasgava. Ali a imagem já guardada, com
-    // resolução de sobra, serve. No jogo o zoom continua como sempre foi.
+    // Na cinemática do fim de fase (finalRootPulse existe enquanto ela roda)
+    // a imagem guardada com resolução de sobra serve até o fim do afastamento.
     const finale = state.level?.finalRootPulse !== undefined;
-    if (!entry || (finale ? entry.q < q : entry.q !== q)) {
+    const stale = !entry || entry.q < qNeeded || (!finale && entry.q > qNeeded + .5);
+    // Repinturas por mudanca de zoom sao distribuidas em varios quadros
+    // (CACHE_REPAINT_BUDGET por quadro); enquanto nao chega a vez, a imagem
+    // antiga e usada escalada. Entrada nova (chunk entrando em cena) pinta
+    // sempre: nao ha o que mostrar no lugar.
+    if (stale && (!entry || repaintsThisFrame < CACHE_REPAINT_BUDGET)) {
+      const q = qNeeded;
       const cw = Math.max(1, Math.ceil(box.w * q));
       const ch = Math.max(1, Math.ceil(box.h * q));
       if (cw * ch > 12e6) { paint(ctx); return; }
+      if (entry) repaintsThisFrame++;
       const canvas = entry?.canvas || document.createElement('canvas');
       canvas.width = cw;
       canvas.height = ch;
@@ -1280,10 +1295,18 @@ export function createRhizosphereGeometry({ state, painters }) {
   function draw(ctx, view, seedOf) {
     const started = typeof performance !== 'undefined' ? performance.now() : 0;
     cacheFrame++;
+    repaintsThisFrame = 0;
     currentCeiling = null;
     const platforms = solidPlatforms();
     const worldBottom = Number(state.level?.worldBottomY);
-    const floor = Math.max(Number.isFinite(worldBottom) ? worldBottom : view.bottom, view.bottom) + 40;
+    // Quantizado em 128 px: `view.bottom` muda a cada quadro em que a camera
+    // desce ou sobe um pouco, e o chao da massa entra na chave do cache das
+    // massas de solo — sem quantizar, toda massa sem plataforma embaixo era
+    // repintada a cada quadro (medido: ~34 preenchimentos/quadro na fase 1).
+    const floor = Math.max(
+      Number.isFinite(worldBottom) ? worldBottom + 40 : -Infinity,
+      Math.ceil((view.bottom + 40) / 128) * 128,
+    );
     // Folga de 100 px: o barranco alarga a massa para os lados, embaixo.
     const inX = (left, right, margin = 100) => right >= view.left - margin && left <= view.right + margin;
     const layout = rootLayout(platforms);

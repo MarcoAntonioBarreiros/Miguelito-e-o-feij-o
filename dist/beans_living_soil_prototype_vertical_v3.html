@@ -1158,7 +1158,7 @@ html.tutorial-open .phase-lab-toggle, html.tutorial-open .phase-lab { display: n
   </div>
 
   <script>
-window.__BEANS_BUILD__ = {"commit":"d35af09","subject":"Fazendinha: casas, arvores e objetos viram itens da lojinha (106 itens c","builtAt":"2026-12-02 17:22"};
+window.__BEANS_BUILD__ = {"commit":"f8df670","subject":"Plataforma-raiz: agregado com ombro e lóbulos, raiz entrando afunilada, ","builtAt":"2026-12-02 17:43"};
 (() => {
 'use strict';
 const __modules = {
@@ -20058,6 +20058,8 @@ function createRhizosphereGeometry({ state, painters }) {
   const drawCache = new Map();
   let cacheFrame = 0;
   const CACHE_MAX_ENTRIES = 320;
+  const CACHE_REPAINT_BUDGET = 3;
+  let repaintsThisFrame = 0;
   const canCache = typeof document !== 'undefined' && typeof document.createElement === 'function';
 
   function cached(ctx, key, box, paint) {
@@ -20069,17 +20071,30 @@ function createRhizosphereGeometry({ state, painters }) {
     // ~38 fps. Em 1x a copia e praticamente 1:1 e a nitidez fica a mesma.
     // O painel experimental ("Teste de custo") ainda deixa voltar ao 2x/alta.
     const tune = globalThis.__terrenoCache;
-    const q = Math.ceil(Math.max(1, Math.hypot(m.a, m.b)) * (tune?.scale ?? 1) * 4) / 4;
+    // Qualidade em meios passos (1, 1,5, 2…) com histerese: a imagem guardada
+    // so e refeita quando o zoom PASSA dela (perderia nitidez) ou quando fica
+    // um passo inteiro acima do necessario (reducao cara). Antes eram quartos
+    // de passo sem histerese: a descida do tunel, o botao de zoom e a camera
+    // da cinematica atravessavam 3–4 degraus e cada degrau repintava TODAS as
+    // raizes visiveis no mesmo quadro (medido: 443 repinturas em 543 quadros
+    // na fase 1, picos de 150–280 ms). O desenho em si nao muda: mesmas
+    // funcoes, mesmas seeds; so a frequencia de rasterizacao.
+    const qNeeded = Math.ceil(Math.max(1, Math.hypot(m.a, m.b)) * (tune?.scale ?? 1) * 2) / 2;
     let entry = drawCache.get(key);
-    // Só na cinemática do fim de fase (finalRootPulse existe enquanto ela
-    // roda): o afastamento atravessa uns 9 degraus de zoom seguidos e
-    // redesenhar tudo a cada um engasgava. Ali a imagem já guardada, com
-    // resolução de sobra, serve. No jogo o zoom continua como sempre foi.
+    // Na cinemática do fim de fase (finalRootPulse existe enquanto ela roda)
+    // a imagem guardada com resolução de sobra serve até o fim do afastamento.
     const finale = state.level?.finalRootPulse !== undefined;
-    if (!entry || (finale ? entry.q < q : entry.q !== q)) {
+    const stale = !entry || entry.q < qNeeded || (!finale && entry.q > qNeeded + .5);
+    // Repinturas por mudanca de zoom sao distribuidas em varios quadros
+    // (CACHE_REPAINT_BUDGET por quadro); enquanto nao chega a vez, a imagem
+    // antiga e usada escalada. Entrada nova (chunk entrando em cena) pinta
+    // sempre: nao ha o que mostrar no lugar.
+    if (stale && (!entry || repaintsThisFrame < CACHE_REPAINT_BUDGET)) {
+      const q = qNeeded;
       const cw = Math.max(1, Math.ceil(box.w * q));
       const ch = Math.max(1, Math.ceil(box.h * q));
       if (cw * ch > 12e6) { paint(ctx); return; }
+      if (entry) repaintsThisFrame++;
       const canvas = entry?.canvas || document.createElement('canvas');
       canvas.width = cw;
       canvas.height = ch;
@@ -21200,10 +21215,18 @@ function createRhizosphereGeometry({ state, painters }) {
   function draw(ctx, view, seedOf) {
     const started = typeof performance !== 'undefined' ? performance.now() : 0;
     cacheFrame++;
+    repaintsThisFrame = 0;
     currentCeiling = null;
     const platforms = solidPlatforms();
     const worldBottom = Number(state.level?.worldBottomY);
-    const floor = Math.max(Number.isFinite(worldBottom) ? worldBottom : view.bottom, view.bottom) + 40;
+    // Quantizado em 128 px: `view.bottom` muda a cada quadro em que a camera
+    // desce ou sobe um pouco, e o chao da massa entra na chave do cache das
+    // massas de solo — sem quantizar, toda massa sem plataforma embaixo era
+    // repintada a cada quadro (medido: ~34 preenchimentos/quadro na fase 1).
+    const floor = Math.max(
+      Number.isFinite(worldBottom) ? worldBottom + 40 : -Infinity,
+      Math.ceil((view.bottom + 40) / 128) * 128,
+    );
     // Folga de 100 px: o barranco alarga a massa para os lados, embaixo.
     const inX = (left, right, margin = 100) => right >= view.left - margin && left <= view.right + margin;
     const layout = rootLayout(platforms);
@@ -22761,18 +22784,25 @@ function drawSoftObjectiveHalo(ctx, glow, time) {
  * Único ponto de desenho da raiz principal no jogo inteiro. `pulse` vai de 0 (em
  * jogo) a 1 (pulso de conclusão) e não altera geometria nenhuma — só acende.
  */
-function drawFinalRoot(ctx, goal, { pulse = 0, scale = FINAL_ROOT_SCALE, time = 0 } = {}) {
-  if (!goal) return false;
-  const collar = finalRootCollar(goal);
-  const glow = Math.max(0, Math.min(1, Number(pulse) || 0));
-  const extension = finalRootExtension(goal, scale);
+// CORPO EM CACHE. O tecido texturizado e a aura da raiz final somavam, por
+// quadro, ~1.800 preenchimentos e ~970 traços (20 camadas de brilho por ramo,
+// 7 deles com shadowBlur) — mesmo com a raiz fora da tela. A geometria só
+// depende do colo, da escala e do pulso; o pulso é 0 durante toda a fase e só
+// anima na cinemática. Então o corpo é rasterizado uma vez por (colo, escala,
+// zoom, décimo de pulso) e copiado; só o halo que respira continua ao vivo.
+// Na cinemática o pulso cruza no máximo 11 degraus. Sem DOM (testes) ou num
+// contexto sem getTransform (ponte WebGL), desenha direto como antes.
+const bodyCache = new Map();
+const BODY_CACHE_MAX = 6;
+const BODY_PAD = 110;
 
+function drawFinalRootBody(ctx, goal, glow, scale) {
+  const collar = finalRootCollar(goal);
+  const extension = finalRootExtension(goal, scale);
   ctx.save();
   ctx.translate(collar.x, Math.max(collar.y, finalRootAnchorY(goal)));
   ctx.scale(scale, scale);
-
   if (GEOMETRY_ENABLED) {
-    // Tronco do colo até a âncora, na largura do topo da raiz (sem afinar).
     if (extension) {
       drawTexturedMain(ctx, extension, MAIN_WIDTH_LOCAL, 0);
       drawObjectiveGlow(ctx, extension, MAIN_WIDTH_LOCAL, glow * .6);
@@ -22790,6 +22820,55 @@ function drawFinalRoot(ctx, goal, { pulse = 0, scale = FINAL_ROOT_SCALE, time = 
     if (extension) drawRootPath(ctx, extension, MAIN_WIDTH_LOCAL, glow * 0.6);
     drawRootPath(ctx, FINAL_ROOT_MAIN_LOCAL, MAIN_WIDTH_LOCAL, glow * 0.6);
   }
+  ctx.restore();
+}
+
+function drawFinalRootBodyCached(ctx, goal, glow, scale) {
+  const canCache = typeof document !== 'undefined' && typeof document.createElement === 'function'
+    && typeof ctx.getTransform === 'function' && ctx.__glSoftFinalRootGlow !== true;
+  if (!canCache) { drawFinalRootBody(ctx, goal, glow, scale); return; }
+  const m = ctx.getTransform();
+  const q = Math.ceil(Math.max(1, Math.hypot(m.a, m.b)) * 2) / 2;
+  const glowStep = Math.round(glow * 10) / 10;
+  const bounds = finalRootBounds(goal, scale);
+  const anchorY = Math.max(bounds.collarY, finalRootAnchorY(goal));
+  const x0 = bounds.minX - BODY_PAD;
+  const y0 = Math.min(bounds.collarY, anchorY) - BODY_PAD;
+  const w = bounds.maxX - bounds.minX + BODY_PAD * 2;
+  const h = bounds.tipY - y0 + BODY_PAD;
+  const key = `${Math.round(bounds.collarX)}|${Math.round(bounds.collarY)}|${Math.round(anchorY)}|${scale}|${q}|${glowStep}|${GEOMETRY_ENABLED ? 'g' : 'p'}`;
+  let entry = bodyCache.get(key);
+  if (!entry) {
+    const cw = Math.ceil(w * q);
+    const ch = Math.ceil(h * q);
+    if (cw * ch > 12e6) { drawFinalRootBody(ctx, goal, glow, scale); return; }
+    const canvas = document.createElement('canvas');
+    canvas.width = cw;
+    canvas.height = ch;
+    const g = canvas.getContext('2d');
+    g.setTransform(q, 0, 0, q, -x0 * q, -y0 * q);
+    drawFinalRootBody(g, goal, glowStep, scale);
+    entry = { canvas, x0, y0, w: cw / q, h: ch / q };
+    bodyCache.set(key, entry);
+    if (bodyCache.size > BODY_CACHE_MAX) bodyCache.delete(bodyCache.keys().next().value);
+  }
+  ctx.save();
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'low';
+  ctx.drawImage(entry.canvas, entry.x0, entry.y0, entry.w, entry.h);
+  ctx.restore();
+}
+
+function drawFinalRoot(ctx, goal, { pulse = 0, scale = FINAL_ROOT_SCALE, time = 0 } = {}) {
+  if (!goal) return false;
+  const collar = finalRootCollar(goal);
+  const glow = Math.max(0, Math.min(1, Number(pulse) || 0));
+
+  drawFinalRootBodyCached(ctx, goal, glow, scale);
+
+  ctx.save();
+  ctx.translate(collar.x, Math.max(collar.y, finalRootAnchorY(goal)));
+  ctx.scale(scale, scale);
 
   // O halo do córtex luminoso, que é o alvo do jogador durante a fase.
   if (ctx.__glSoftFinalRootGlow === true) drawSoftObjectiveHalo(ctx, glow, time);
@@ -29248,6 +29327,14 @@ function createGoalSystem({ state, entities }) {
     const glow = Number.isFinite(cinematicPulse)
       ? cinematicPulse
       : (goal.completed ? .55 : 0);
+    // Culling: a raiz final tem ~700 px de envergadura (colo, ramos, halo), e
+    // era desenhada inteira em todo quadro da fase, inclusive a 4.000 px da
+    // camera. Fora da faixa visivel (com folga para o halo) nao se desenha
+    // nada — nem o rotulo, que ja era culled, nem as particulas da orbita.
+    const visibleW = Number(state.visibleWorldWidth) || W;
+    const margin = 520;
+    const onScreen = goal.x + margin > state.cameraX && goal.x - margin < state.cameraX + visibleW;
+    if (!onScreen) { ctx.restore(); return; }
     drawFinalRoot(ctx, goal, { pulse: glow, time });
 
     ctx.save();

@@ -369,18 +369,25 @@ function drawSoftObjectiveHalo(ctx, glow, time) {
  * Único ponto de desenho da raiz principal no jogo inteiro. `pulse` vai de 0 (em
  * jogo) a 1 (pulso de conclusão) e não altera geometria nenhuma — só acende.
  */
-export function drawFinalRoot(ctx, goal, { pulse = 0, scale = FINAL_ROOT_SCALE, time = 0 } = {}) {
-  if (!goal) return false;
-  const collar = finalRootCollar(goal);
-  const glow = Math.max(0, Math.min(1, Number(pulse) || 0));
-  const extension = finalRootExtension(goal, scale);
+// CORPO EM CACHE. O tecido texturizado e a aura da raiz final somavam, por
+// quadro, ~1.800 preenchimentos e ~970 traços (20 camadas de brilho por ramo,
+// 7 deles com shadowBlur) — mesmo com a raiz fora da tela. A geometria só
+// depende do colo, da escala e do pulso; o pulso é 0 durante toda a fase e só
+// anima na cinemática. Então o corpo é rasterizado uma vez por (colo, escala,
+// zoom, décimo de pulso) e copiado; só o halo que respira continua ao vivo.
+// Na cinemática o pulso cruza no máximo 11 degraus. Sem DOM (testes) ou num
+// contexto sem getTransform (ponte WebGL), desenha direto como antes.
+const bodyCache = new Map();
+const BODY_CACHE_MAX = 6;
+const BODY_PAD = 110;
 
+function drawFinalRootBody(ctx, goal, glow, scale) {
+  const collar = finalRootCollar(goal);
+  const extension = finalRootExtension(goal, scale);
   ctx.save();
   ctx.translate(collar.x, Math.max(collar.y, finalRootAnchorY(goal)));
   ctx.scale(scale, scale);
-
   if (GEOMETRY_ENABLED) {
-    // Tronco do colo até a âncora, na largura do topo da raiz (sem afinar).
     if (extension) {
       drawTexturedMain(ctx, extension, MAIN_WIDTH_LOCAL, 0);
       drawObjectiveGlow(ctx, extension, MAIN_WIDTH_LOCAL, glow * .6);
@@ -398,6 +405,55 @@ export function drawFinalRoot(ctx, goal, { pulse = 0, scale = FINAL_ROOT_SCALE, 
     if (extension) drawRootPath(ctx, extension, MAIN_WIDTH_LOCAL, glow * 0.6);
     drawRootPath(ctx, FINAL_ROOT_MAIN_LOCAL, MAIN_WIDTH_LOCAL, glow * 0.6);
   }
+  ctx.restore();
+}
+
+function drawFinalRootBodyCached(ctx, goal, glow, scale) {
+  const canCache = typeof document !== 'undefined' && typeof document.createElement === 'function'
+    && typeof ctx.getTransform === 'function' && ctx.__glSoftFinalRootGlow !== true;
+  if (!canCache) { drawFinalRootBody(ctx, goal, glow, scale); return; }
+  const m = ctx.getTransform();
+  const q = Math.ceil(Math.max(1, Math.hypot(m.a, m.b)) * 2) / 2;
+  const glowStep = Math.round(glow * 10) / 10;
+  const bounds = finalRootBounds(goal, scale);
+  const anchorY = Math.max(bounds.collarY, finalRootAnchorY(goal));
+  const x0 = bounds.minX - BODY_PAD;
+  const y0 = Math.min(bounds.collarY, anchorY) - BODY_PAD;
+  const w = bounds.maxX - bounds.minX + BODY_PAD * 2;
+  const h = bounds.tipY - y0 + BODY_PAD;
+  const key = `${Math.round(bounds.collarX)}|${Math.round(bounds.collarY)}|${Math.round(anchorY)}|${scale}|${q}|${glowStep}|${GEOMETRY_ENABLED ? 'g' : 'p'}`;
+  let entry = bodyCache.get(key);
+  if (!entry) {
+    const cw = Math.ceil(w * q);
+    const ch = Math.ceil(h * q);
+    if (cw * ch > 12e6) { drawFinalRootBody(ctx, goal, glow, scale); return; }
+    const canvas = document.createElement('canvas');
+    canvas.width = cw;
+    canvas.height = ch;
+    const g = canvas.getContext('2d');
+    g.setTransform(q, 0, 0, q, -x0 * q, -y0 * q);
+    drawFinalRootBody(g, goal, glowStep, scale);
+    entry = { canvas, x0, y0, w: cw / q, h: ch / q };
+    bodyCache.set(key, entry);
+    if (bodyCache.size > BODY_CACHE_MAX) bodyCache.delete(bodyCache.keys().next().value);
+  }
+  ctx.save();
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'low';
+  ctx.drawImage(entry.canvas, entry.x0, entry.y0, entry.w, entry.h);
+  ctx.restore();
+}
+
+export function drawFinalRoot(ctx, goal, { pulse = 0, scale = FINAL_ROOT_SCALE, time = 0 } = {}) {
+  if (!goal) return false;
+  const collar = finalRootCollar(goal);
+  const glow = Math.max(0, Math.min(1, Number(pulse) || 0));
+
+  drawFinalRootBodyCached(ctx, goal, glow, scale);
+
+  ctx.save();
+  ctx.translate(collar.x, Math.max(collar.y, finalRootAnchorY(goal)));
+  ctx.scale(scale, scale);
 
   // O halo do córtex luminoso, que é o alvo do jogador durante a fase.
   if (ctx.__glSoftFinalRootGlow === true) drawSoftObjectiveHalo(ctx, glow, time);
