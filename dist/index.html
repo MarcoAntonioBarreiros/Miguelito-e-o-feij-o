@@ -1158,7 +1158,7 @@ html.tutorial-open .phase-lab-toggle, html.tutorial-open .phase-lab { display: n
   </div>
 
   <script>
-window.__BEANS_BUILD__ = {"commit":"8fb015a","subject":"Desempenho: cache de terreno com histerese e orçamento de repintura, chã","builtAt":"2026-12-02 17:49"};
+window.__BEANS_BUILD__ = {"commit":"ab05a14","subject":"R com confirmação, depósitos de Fe³⁺ só a partir da fase da Pseudomonas,","builtAt":"2026-12-02 22:15"};
 (() => {
 'use strict';
 const __modules = {
@@ -29452,6 +29452,14 @@ function createGoalSystem({ state, entities }) {
     const goal = state.level.goal;
     if (!goal) return;
     const time = state.time;
+    // Culling: a raiz final tem ~700 px de envergadura (colo, ramos, halo), e
+    // era desenhada inteira em todo quadro da fase, inclusive a 4.000 px da
+    // camera. Fora da faixa visivel (com folga para o halo) nao se desenha
+    // nada — nem o rotulo, que ja era culled, nem as particulas da orbita.
+    const visibleW = Number(state.visibleWorldWidth) || W;
+    const margin = 520;
+    const onScreen = goal.x + margin > state.cameraX && goal.x - margin < state.cameraX + visibleW;
+    if (!onScreen) return;
     ctx.save();
     ctx.translate(-state.cameraX, 0);
 
@@ -29465,14 +29473,6 @@ function createGoalSystem({ state, entities }) {
     const glow = Number.isFinite(cinematicPulse)
       ? cinematicPulse
       : (goal.completed ? .55 : 0);
-    // Culling: a raiz final tem ~700 px de envergadura (colo, ramos, halo), e
-    // era desenhada inteira em todo quadro da fase, inclusive a 4.000 px da
-    // camera. Fora da faixa visivel (com folga para o halo) nao se desenha
-    // nada — nem o rotulo, que ja era culled, nem as particulas da orbita.
-    const visibleW = Number(state.visibleWorldWidth) || W;
-    const margin = 520;
-    const onScreen = goal.x + margin > state.cameraX && goal.x - margin < state.cameraX + visibleW;
-    if (!onScreen) { ctx.restore(); return; }
     drawFinalRoot(ctx, goal, { pulse: glow, time });
 
     ctx.save();

@@ -78,6 +78,14 @@ export function createGoalSystem({ state, entities }) {
     const goal = state.level.goal;
     if (!goal) return;
     const time = state.time;
+    // Culling: a raiz final tem ~700 px de envergadura (colo, ramos, halo), e
+    // era desenhada inteira em todo quadro da fase, inclusive a 4.000 px da
+    // camera. Fora da faixa visivel (com folga para o halo) nao se desenha
+    // nada — nem o rotulo, que ja era culled, nem as particulas da orbita.
+    const visibleW = Number(state.visibleWorldWidth) || W;
+    const margin = 520;
+    const onScreen = goal.x + margin > state.cameraX && goal.x - margin < state.cameraX + visibleW;
+    if (!onScreen) return;
     ctx.save();
     ctx.translate(-state.cameraX, 0);
 
@@ -91,14 +99,6 @@ export function createGoalSystem({ state, entities }) {
     const glow = Number.isFinite(cinematicPulse)
       ? cinematicPulse
       : (goal.completed ? .55 : 0);
-    // Culling: a raiz final tem ~700 px de envergadura (colo, ramos, halo), e
-    // era desenhada inteira em todo quadro da fase, inclusive a 4.000 px da
-    // camera. Fora da faixa visivel (com folga para o halo) nao se desenha
-    // nada — nem o rotulo, que ja era culled, nem as particulas da orbita.
-    const visibleW = Number(state.visibleWorldWidth) || W;
-    const margin = 520;
-    const onScreen = goal.x + margin > state.cameraX && goal.x - margin < state.cameraX + visibleW;
-    if (!onScreen) { ctx.restore(); return; }
     drawFinalRoot(ctx, goal, { pulse: glow, time });
 
     ctx.save();
