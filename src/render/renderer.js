@@ -11,6 +11,10 @@ import { organismSprites } from './organism-sprites.js';
 import { createRhizosphereBackdrop } from './rhizosphere-backdrop.js';
 import { createRhizosphereParallax } from './rhizosphere-parallax.js';
 import { createPlayerAfflictions } from './player-afflictions.js';
+import { drawGlow } from './glow-sprite.js';
+
+// Equivalente ao antigo shadowBlur 18 de '#b7f36b' sob um disco de 8 px.
+const EXUDATE_GLOW = Object.freeze({ stops: [[0, .7], [.3, .38], [.6, .12], [1, 0]] });
 
 function mixHex(a, b, t) {
   const value = clamp(t, 0, 1);
@@ -255,6 +259,12 @@ export function createRenderer({
 
   function drawWorld(options = {}) {
     const { time, cameraX, level } = state;
+    // Faixa visível (com folga): exsudatos, itens e aliados fora dela não são
+    // desenhados — antes toda a lista da fase era percorrida e pintada, com
+    // halos, em cada quadro.
+    const viewLeft = cameraX - 120;
+    const viewRight = cameraX + (Number(state.visibleWorldWidth) || W) + 120;
+    const inView = x => x >= viewLeft && x <= viewRight;
     const player = state.player;
     ctx.save();
     ctx.translate(-cameraX, 0);
@@ -341,10 +351,14 @@ export function createRenderer({
     }
 
     level.exudates.forEach((o, i) => {
-      if (o.taken) return;
+      if (o.taken || !inView(o.x)) return;
       const bob = Math.sin(time * 2 + i) * 7;
-      ctx.shadowBlur = 18;
-      ctx.shadowColor = '#b7f36b';
+      // Halo pré-renderizado no lugar do shadowBlur 18 (um desfoque por gota
+      // por quadro). Mesmo perfil visual: disco claro com cauda verde suave.
+      if (!drawGlow(ctx, o.x, o.y + bob, 23, '#b7f36b', 1, EXUDATE_GLOW)) {
+        ctx.shadowBlur = 18;
+        ctx.shadowColor = '#b7f36b';
+      }
       ctx.fillStyle = '#cfff88';
       ctx.beginPath();
       ctx.arc(o.x, o.y + bob, 8, 0, Math.PI * 2);
@@ -368,7 +382,7 @@ export function createRenderer({
 
     microbes.drawMicrobeEcosystems();
     level.allies.forEach((a, i) => {
-      if (a.taken) return;
+      if (a.taken || !inView(a.x)) return;
       ctx.save();
       ctx.translate(a.x, a.y + Math.sin(time * 2 + i) * 7);
       if (a.id === 'azo') {

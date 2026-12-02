@@ -944,6 +944,19 @@ export function getRoamingDebutsAt(phase, chunkIndex) {
     })));
 }
 
+// Primeira fase em que um organismo vagante é apresentado (null se nunca).
+// Serve para o cenário não mostrar antes da hora o que ainda não foi
+// explicado — por exemplo, os depósitos de Fe³⁺ só fazem sentido depois que a
+// Pseudomonas entra no currículo.
+export function getOrganismDebutPhase(type) {
+  for (const entry of getActiveCampaignManifest()) {
+    for (const presentation of entry.presentations) {
+      if (roamingTypesOf(presentation).includes(type)) return entry.phase;
+    }
+  }
+  return null;
+}
+
 export function getProceduralPoolAt(phase, chunkIndex) {
   const current = getPhaseManifest(phase);
   if (Array.isArray(current?.phaseLab?.allowedOrganisms)) {

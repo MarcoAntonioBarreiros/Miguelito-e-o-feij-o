@@ -6,8 +6,9 @@
 - **Espaço, W ou seta para cima**: salto.
 - **Espaço no ar**: salto duplo após Azospirillum.
 - **Shift ou J**: dash após Micorriza.
-- **K**: pulso mineral após PGPB solubilizadora.
-- **R**: respawn no checkpoint atual.
+- **E**: ação selecionada (inocular, exsudato, pulso); **seta para baixo** troca a ação.
+- **K ou C**: propulsão (segurar no ar) após o desbloqueio.
+- **R duas vezes (em 3 s)**: recomeça a campanha. Um R sozinho só avisa.
 - **M**: liga/desliga som.
 
 ## Movimento

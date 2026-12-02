@@ -1597,6 +1597,22 @@ function startExtraPhase() {
 campaignEndButton?.addEventListener('click', startExtraPhase);
 window.miguelitoCampaignEnd = { show: showCampaignEnd, next: startExtraPhase };
 
+// Recomeçar apaga a campanha inteira (fases, poderes, GUIA da sessão). Um R
+// sozinho no meio do jogo — tecla vizinha de E e T, criança explorando o
+// teclado — não pode fazer isso: o primeiro aperto só arma; o segundo, em até
+// 3 s, recomeça. O botão do menu de pausa passa pelo mesmo caminho.
+let campaignRestartArmedUntil = 0;
+function requestCampaignRestart() {
+  const now = performance.now();
+  if (now < campaignRestartArmedUntil) {
+    campaignRestartArmedUntil = 0;
+    startNewCampaign();
+    return;
+  }
+  campaignRestartArmedUntil = now + 3000;
+  narrate(sim.state, 'system.restart-armed');
+}
+
 function startNewCampaign() {
   hideCampaignEnd();
   if (phaseLab.enabled) {
@@ -2017,7 +2033,7 @@ window.addEventListener('keydown', event => {
   }
 
   keys[event.code] = true;
-  if (event.code === 'KeyR' && !event.repeat) startNewCampaign();
+  if (event.code === 'KeyR' && !event.repeat) requestCampaignRestart();
   if (event.code === 'KeyT' && !event.repeat) toggleRecoveryPlatforms();
   if (event.code === 'KeyM' && !event.repeat) toggleGameAudio();
   if (event.code === 'KeyL' && !event.repeat && !render25DActive) toggleLighting();

@@ -406,6 +406,10 @@
 
     // Reset (R) não pode duplicar contexto, ambientes nem scheduler.
     const faixaAntesDoReset = audioApi.debug().musicTrackId;
+    // R arma; o segundo R (em até 3 s) recomeça de fato.
+    audioGame.win.dispatchEvent(new audioGame.win.KeyboardEvent('keydown', { code: 'KeyR', bubbles: true }));
+    audioGame.win.dispatchEvent(new audioGame.win.KeyboardEvent('keyup', { code: 'KeyR', bubbles: true }));
+    await wait(60);
     audioGame.win.dispatchEvent(new audioGame.win.KeyboardEvent('keydown', { code: 'KeyR', bubbles: true }));
     await wait(200);
     const depoisDoReset = audioApi.debug();

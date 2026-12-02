@@ -73,6 +73,7 @@ export const NARRATION = Object.freeze({
   'guide.updated': { kind: 'system', scope: 'always',
     text: ({ title = '' } = {}) => `Nova página no GUIA: ${title}` },
   'system.sound-off': { kind: 'system', text: 'Som desativado' },
+  'system.restart-armed': { kind: 'system', scope: 'always', text: 'Recomeçar a campanha? Aperte R de novo' },
   'system.sound-failed': { kind: 'system', text: 'Não foi possível ativar o som' },
   'system.recovery-off': { kind: 'system', text: 'Plataformas de segurança desligadas' },
   'system.recovery-on': { kind: 'system', text: 'Plataformas de segurança religadas' },

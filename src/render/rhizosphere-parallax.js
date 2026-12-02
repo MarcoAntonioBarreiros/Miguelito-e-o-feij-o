@@ -42,6 +42,11 @@ function createRandom(seed) {
   };
 }
 
+import { glowSprite } from './glow-sprite.js';
+
+// Perfil do antigo shadowBlur 6 em rgba(70,157,174,.28): fraco e curto.
+const PARTICLE_GLOW_STOPS = Object.freeze([[0, .3], [.4, .14], [1, 0]]);
+
 function resetCanvasState(ctx) {
   ctx.globalAlpha = 1;
   ctx.globalCompositeOperation = 'source-over';
@@ -531,9 +536,10 @@ export function createRhizosphereParallax({
     ctx.save();
     resetCanvasState(ctx);
     ctx.translate(0, cameraY + vertical.particles);
-    ctx.fillStyle = '#79bcc4';
-    ctx.shadowColor = 'rgba(70,157,174,.28)';
-    ctx.shadowBlur = 6;
+    // Ponto + brilho num sprite só (era fill com shadowBlur 6 por partícula,
+    // ~20 desfoques por quadro). Dois tamanhos bastam: raio < 1,5 e ≥ 1,5.
+    const small = glowSprite('rgba(70,157,174,1)', 6, { stops: PARTICLE_GLOW_STOPS, core: 1, coreColor: '#79bcc4' });
+    const large = glowSprite('rgba(70,157,174,1)', 7, { stops: PARTICLE_GLOW_STOPS, core: 2, coreColor: '#79bcc4' });
     for (let tile = firstTile; tile <= lastTile; tile++) {
       const tileX = tile * TILE_WIDTH - effectiveX;
       for (let i = 0; i < particles.length; i++) {
@@ -542,9 +548,16 @@ export function createRhizosphereParallax({
         if (x < -8 || x > viewWidth + 8) continue;
         const y = ((particle.y + elapsed * particle.speed * 4) % (viewHeight + 80)) - 40;
         ctx.globalAlpha = particle.alpha * (0.78 + Math.sin(elapsed * 0.6 + particle.phase) * 0.22);
-        ctx.beginPath();
-        ctx.arc(x, y, particle.radius, 0, TAU);
-        ctx.fill();
+        const sprite = particle.radius < 1.5 ? small : large;
+        if (sprite) {
+          const half = sprite.size / 2;
+          ctx.drawImage(sprite.canvas, x - half, y - half, sprite.size, sprite.size);
+        } else {
+          ctx.fillStyle = '#79bcc4';
+          ctx.beginPath();
+          ctx.arc(x, y, particle.radius, 0, TAU);
+          ctx.fill();
+        }
       }
     }
     ctx.restore();

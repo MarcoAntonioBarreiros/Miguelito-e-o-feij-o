@@ -1,7 +1,9 @@
 import { W } from '../core/constants.js';
 import { createRandom } from './random.js';
+import { getOrganismDebutPhase } from './campaign-manifest.js';
 import { externalControlPressure } from './biological-audio-signals.js';
 import { narrate } from './narrator.js';
+import { drawGlow } from '../render/glow-sprite.js';
 
 const TAU = Math.PI * 2;
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
@@ -412,6 +414,8 @@ export function createPseudomonasSiderophores({ state, entities, ecology, inocul
   }
 
   function update(dt) {
+    // A camada de luz lê este sinal para não acender depósito que não é desenhado.
+    if (state.level) state.level.ironDepositsHidden = !depositsVisible();
     if (state.gameState !== 'play') return;
     ensureDeposits();
     syncColonyStates();
@@ -479,7 +483,20 @@ export function createPseudomonasSiderophores({ state, entities, ecology, inocul
     ctx.restore();
   }
 
+  // Os depósitos de ferro só aparecem a partir da fase em que a Pseudomonas é
+  // apresentada. Antes disso eram um elemento rotulado ("Fe³⁺"), brilhando,
+  // com que o aluno não podia interagir por quatro fases — contra a regra do
+  // manifesto de nada aparecer antes de ser explicado. A simulação não muda:
+  // sem colônia de Pseudomonas nenhum sideróforo os procura.
+  function depositsVisible() {
+    const phase = state.campaign?.phase;
+    if (!Number.isInteger(phase)) return true;
+    const debut = getOrganismDebutPhase('pseudomonas');
+    return debut === null || phase >= debut;
+  }
+
   function renderDeposits(ctx) {
+    if (!depositsVisible()) return;
     if (!deposits().length) return;
     ctx.save();
     ctx.translate(-state.cameraX, 0);
@@ -495,11 +512,12 @@ export function createPseudomonasSiderophores({ state, entities, ecology, inocul
     const color = loaded ? '#ffb15c' : '#d5ff6d';
     ctx.save();
     ctx.translate(particle.x, particle.y);
-    ctx.shadowBlur = loaded ? 15 : 11;
-    ctx.shadowColor = color;
+    // Brilho do hexágono: halo pré-renderizado + traço largo e fraco por
+    // baixo do traço fino, no lugar do shadowBlur (um desfoque por sideróforo
+    // em voo, todo quadro).
+    drawGlow(ctx, 0, 0, loaded ? 17 : 13, color, loaded ? .55 : .45);
     ctx.strokeStyle = color;
     ctx.fillStyle = loaded ? '#ffcf83' : '#efffb8';
-    ctx.lineWidth = 1.2;
     ctx.beginPath();
     for (let i = 0; i < 6; i++) {
       const angle = i * TAU / 6 + particle.phase + state.time * .45;
@@ -509,6 +527,11 @@ export function createPseudomonasSiderophores({ state, entities, ecology, inocul
       else ctx.lineTo(x, y);
     }
     ctx.closePath();
+    ctx.globalAlpha *= .35;
+    ctx.lineWidth = 4.5;
+    ctx.stroke();
+    ctx.globalAlpha /= .35;
+    ctx.lineWidth = 1.2;
     ctx.stroke();
     ctx.beginPath();
     ctx.arc(0, 0, loaded ? 3.2 : 1.8, 0, TAU);

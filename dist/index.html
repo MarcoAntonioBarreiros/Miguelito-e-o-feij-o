@@ -1158,7 +1158,7 @@ html.tutorial-open .phase-lab-toggle, html.tutorial-open .phase-lab { display: n
   </div>
 
   <script>
-window.__BEANS_BUILD__ = {"commit":"f8df670","subject":"Plataforma-raiz: agregado com ombro e lóbulos, raiz entrando afunilada, ","builtAt":"2026-12-02 17:43"};
+window.__BEANS_BUILD__ = {"commit":"8fb015a","subject":"Desempenho: cache de terreno com histerese e orçamento de repintura, chã","builtAt":"2026-12-02 17:49"};
 (() => {
 'use strict';
 const __modules = {
@@ -2724,6 +2724,22 @@ function startExtraPhase() {
 campaignEndButton?.addEventListener('click', startExtraPhase);
 window.miguelitoCampaignEnd = { show: showCampaignEnd, next: startExtraPhase };
 
+// Recomeçar apaga a campanha inteira (fases, poderes, GUIA da sessão). Um R
+// sozinho no meio do jogo — tecla vizinha de E e T, criança explorando o
+// teclado — não pode fazer isso: o primeiro aperto só arma; o segundo, em até
+// 3 s, recomeça. O botão do menu de pausa passa pelo mesmo caminho.
+let campaignRestartArmedUntil = 0;
+function requestCampaignRestart() {
+  const now = performance.now();
+  if (now < campaignRestartArmedUntil) {
+    campaignRestartArmedUntil = 0;
+    startNewCampaign();
+    return;
+  }
+  campaignRestartArmedUntil = now + 3000;
+  narrate(sim.state, 'system.restart-armed');
+}
+
 function startNewCampaign() {
   hideCampaignEnd();
   if (phaseLab.enabled) {
@@ -3144,7 +3160,7 @@ window.addEventListener('keydown', event => {
   }
 
   keys[event.code] = true;
-  if (event.code === 'KeyR' && !event.repeat) startNewCampaign();
+  if (event.code === 'KeyR' && !event.repeat) requestCampaignRestart();
   if (event.code === 'KeyT' && !event.repeat) toggleRecoveryPlatforms();
   if (event.code === 'KeyM' && !event.repeat) toggleGameAudio();
   if (event.code === 'KeyL' && !event.repeat && !render25DActive) toggleLighting();
@@ -7121,6 +7137,19 @@ function getRoamingDebutsAt(phase, chunkIndex) {
     })));
 }
 
+// Primeira fase em que um organismo vagante é apresentado (null se nunca).
+// Serve para o cenário não mostrar antes da hora o que ainda não foi
+// explicado — por exemplo, os depósitos de Fe³⁺ só fazem sentido depois que a
+// Pseudomonas entra no currículo.
+function getOrganismDebutPhase(type) {
+  for (const entry of getActiveCampaignManifest()) {
+    for (const presentation of entry.presentations) {
+      if (roamingTypesOf(presentation).includes(type)) return entry.phase;
+    }
+  }
+  return null;
+}
+
 function getProceduralPoolAt(phase, chunkIndex) {
   const current = getPhaseManifest(phase);
   if (Array.isArray(current?.phaseLab?.allowedOrganisms)) {
@@ -7600,7 +7629,7 @@ function validateCampaignManifest({
 
   return errors;
 }
-Object.assign(__exports, { ECOLOGY_ROAMING_TYPES, PATHOGEN_SYSTEMS, CAMPAIGN_UNLOCKS, TUTORIAL_MODES, PRESENTATION_POLICIES, SEGMENT_KINDS, DERIVED_TRIGGER_BEHAVIORS, MVP_EXCLUDED_PATHOGENS, RALSTONIA_DEFAULTS, NITROGEN_ROOT_DEFAULTS, AZOSPIRILLUM_ROOT_LADDER_DEFAULTS, AZOSPIRILLUM_NITROGEN_DEFAULTS, NITROGEN_AVAILABILITY_DEFAULTS, MYCORRHIZA_BRIDGE_DEFAULTS, OPPORTUNISTIC_FUNGUS_DEFAULTS, PSEUDOMONAS_IRON_CONTROL_DEFAULTS, MELOIDOGYNE_DEFAULTS, PHOSPHATE_SOLUBILIZATION_DEFAULTS, PRESENTATION_TRIGGER_CHAINS, FINAL_TEST_KEYS, tutorialPacing, campaignManifest, getActiveCampaignManifest, setPhaseManifestOverride, hasPhaseManifestOverride, clearPhaseManifestOverride, getPhaseManifest, getSegmentAt, getTutorialModeAt, getPresentationById, getPresentationForTrigger, getRoamingDebutsAt, getProceduralPoolAt, getPathogensAt, getPathogenStartChunk, getPersistentUnlocksBeforePhase, getAvailableUnlocksAt, getRequiredPracticeAbilityAt, getTetheredDebutsAt, globalPresentationOrder, validateFirstEncounterProximity, validateCampaignManifest });
+Object.assign(__exports, { ECOLOGY_ROAMING_TYPES, PATHOGEN_SYSTEMS, CAMPAIGN_UNLOCKS, TUTORIAL_MODES, PRESENTATION_POLICIES, SEGMENT_KINDS, DERIVED_TRIGGER_BEHAVIORS, MVP_EXCLUDED_PATHOGENS, RALSTONIA_DEFAULTS, NITROGEN_ROOT_DEFAULTS, AZOSPIRILLUM_ROOT_LADDER_DEFAULTS, AZOSPIRILLUM_NITROGEN_DEFAULTS, NITROGEN_AVAILABILITY_DEFAULTS, MYCORRHIZA_BRIDGE_DEFAULTS, OPPORTUNISTIC_FUNGUS_DEFAULTS, PSEUDOMONAS_IRON_CONTROL_DEFAULTS, MELOIDOGYNE_DEFAULTS, PHOSPHATE_SOLUBILIZATION_DEFAULTS, PRESENTATION_TRIGGER_CHAINS, FINAL_TEST_KEYS, tutorialPacing, campaignManifest, getActiveCampaignManifest, setPhaseManifestOverride, hasPhaseManifestOverride, clearPhaseManifestOverride, getPhaseManifest, getSegmentAt, getTutorialModeAt, getPresentationById, getPresentationForTrigger, getRoamingDebutsAt, getOrganismDebutPhase, getProceduralPoolAt, getPathogensAt, getPathogenStartChunk, getPersistentUnlocksBeforePhase, getAvailableUnlocksAt, getRequiredPracticeAbilityAt, getTetheredDebutsAt, globalPresentationOrder, validateFirstEncounterProximity, validateCampaignManifest });
 },
 "src/procgen/phase-director.js": (__exports, __require) => {
 // Diretor de salas (fase 10 em diante)
@@ -15839,6 +15868,7 @@ const NARRATION = Object.freeze({
   'guide.updated': { kind: 'system', scope: 'always',
     text: ({ title = '' } = {}) => `Nova página no GUIA: ${title}` },
   'system.sound-off': { kind: 'system', text: 'Som desativado' },
+  'system.restart-armed': { kind: 'system', scope: 'always', text: 'Recomeçar a campanha? Aperte R de novo' },
   'system.sound-failed': { kind: 'system', text: 'Não foi possível ativar o som' },
   'system.recovery-off': { kind: 'system', text: 'Plataformas de segurança desligadas' },
   'system.recovery-on': { kind: 'system', text: 'Plataformas de segurança religadas' },
@@ -18289,8 +18319,10 @@ Object.assign(__exports, { CALM_ZONE_CONFIG, findCalmPairs, calmLevelAt, createC
 "src/procgen/pseudomonas-siderophores.js": (__exports, __require) => {
 const { W } = __require("src/core/constants.js");
 const { createRandom } = __require("src/procgen/random.js");
+const { getOrganismDebutPhase } = __require("src/procgen/campaign-manifest.js");
 const { externalControlPressure } = __require("src/procgen/biological-audio-signals.js");
 const { narrate } = __require("src/procgen/narrator.js");
+const { drawGlow } = __require("src/render/glow-sprite.js");
 const TAU = Math.PI * 2;
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 
@@ -18700,6 +18732,8 @@ function createPseudomonasSiderophores({ state, entities, ecology, inoculants })
   }
 
   function update(dt) {
+    // A camada de luz lê este sinal para não acender depósito que não é desenhado.
+    if (state.level) state.level.ironDepositsHidden = !depositsVisible();
     if (state.gameState !== 'play') return;
     ensureDeposits();
     syncColonyStates();
@@ -18767,7 +18801,20 @@ function createPseudomonasSiderophores({ state, entities, ecology, inoculants })
     ctx.restore();
   }
 
+  // Os depósitos de ferro só aparecem a partir da fase em que a Pseudomonas é
+  // apresentada. Antes disso eram um elemento rotulado ("Fe³⁺"), brilhando,
+  // com que o aluno não podia interagir por quatro fases — contra a regra do
+  // manifesto de nada aparecer antes de ser explicado. A simulação não muda:
+  // sem colônia de Pseudomonas nenhum sideróforo os procura.
+  function depositsVisible() {
+    const phase = state.campaign?.phase;
+    if (!Number.isInteger(phase)) return true;
+    const debut = getOrganismDebutPhase('pseudomonas');
+    return debut === null || phase >= debut;
+  }
+
   function renderDeposits(ctx) {
+    if (!depositsVisible()) return;
     if (!deposits().length) return;
     ctx.save();
     ctx.translate(-state.cameraX, 0);
@@ -18783,11 +18830,12 @@ function createPseudomonasSiderophores({ state, entities, ecology, inoculants })
     const color = loaded ? '#ffb15c' : '#d5ff6d';
     ctx.save();
     ctx.translate(particle.x, particle.y);
-    ctx.shadowBlur = loaded ? 15 : 11;
-    ctx.shadowColor = color;
+    // Brilho do hexágono: halo pré-renderizado + traço largo e fraco por
+    // baixo do traço fino, no lugar do shadowBlur (um desfoque por sideróforo
+    // em voo, todo quadro).
+    drawGlow(ctx, 0, 0, loaded ? 17 : 13, color, loaded ? .55 : .45);
     ctx.strokeStyle = color;
     ctx.fillStyle = loaded ? '#ffcf83' : '#efffb8';
-    ctx.lineWidth = 1.2;
     ctx.beginPath();
     for (let i = 0; i < 6; i++) {
       const angle = i * TAU / 6 + particle.phase + state.time * .45;
@@ -18797,6 +18845,11 @@ function createPseudomonasSiderophores({ state, entities, ecology, inoculants })
       else ctx.lineTo(x, y);
     }
     ctx.closePath();
+    ctx.globalAlpha *= .35;
+    ctx.lineWidth = 4.5;
+    ctx.stroke();
+    ctx.globalAlpha /= .35;
+    ctx.lineWidth = 1.2;
     ctx.stroke();
     ctx.beginPath();
     ctx.arc(0, 0, loaded ? 3.2 : 1.8, 0, TAU);
@@ -18969,6 +19022,91 @@ function clearControlSignals(state) {
   state.biologicalAudioSignals.pseudomonasSuppression.clear();
 }
 Object.assign(__exports, { publishControlSignal, externalControlPressure, hasExternalControlTarget, clearControlSignals });
+},
+"src/render/glow-sprite.js": (__exports, __require) => {
+// HALOS SEM shadowBlur
+// ====================
+//
+// `shadowBlur` em Canvas 2D é um desfoque gaussiano por chamada de desenho.
+// Em coisas que se repetem todo quadro (partículas do fundo, exsudatos,
+// sideróforos, itens de poder) é o custo mais caro do quadro no celular — e o
+// resultado, para um halo redondo, é indistinguível de um gradiente radial
+// pré-renderizado uma vez e copiado com drawImage.
+//
+// Aqui vive esse sprite. Uma cor + um raio → um canvas pequeno guardado; a
+// cópia custa uma operação de imagem. Os pontos de parada aproximam o perfil
+// de um disco borrado (forte no centro, cauda suave até o raio).
+//
+// Onde o brilho é de um TRAÇO fino (hifa, trajeto), use dois traços — largo e
+// fraco por baixo, fino por cima — em vez deste sprite.
+
+const cache = new Map();
+
+const DEFAULT_STOPS = Object.freeze([[0, 1], [.28, .62], [.6, .22], [1, 0]]);
+
+function parseColor(color) {
+  if (typeof color !== 'string') return [255, 255, 255];
+  const hex = color.trim();
+  if (hex[0] === '#') {
+    const h = hex.length === 4
+      ? hex.slice(1).split('').map(ch => ch + ch).join('')
+      : hex.slice(1, 7);
+    return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
+  }
+  const m = hex.match(/rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)/i);
+  if (m) return [Number(m[1]), Number(m[2]), Number(m[3])];
+  return [255, 255, 255];
+}
+
+/**
+ * Canvas (raio*2+2)² com o halo da cor, ou null sem DOM.
+ *
+ * `stops`: [[t, alpha], …] do centro (0) à borda (1). `core`: raio de um disco
+ * sólido no centro (para partícula "ponto + brilho" numa só cópia).
+ */
+function glowSprite(color, radius, { stops = DEFAULT_STOPS, core = 0, coreColor = color } = {}) {
+  if (typeof document === 'undefined' || typeof document.createElement !== 'function') return null;
+  const r = Math.max(1, Math.ceil(radius));
+  const key = `${color}|${r}|${core}|${coreColor}|${stops.map(s => s.join(':')).join(',')}`;
+  let sprite = cache.get(key);
+  if (sprite) return sprite;
+  const size = r * 2 + 2;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const g = canvas.getContext('2d');
+  if (!g) return null;
+  const [cr, cg, cb] = parseColor(color);
+  const grad = g.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, r);
+  for (const [t, a] of stops) grad.addColorStop(t, `rgba(${cr},${cg},${cb},${a})`);
+  g.fillStyle = grad;
+  g.fillRect(0, 0, size, size);
+  if (core > 0) {
+    g.fillStyle = coreColor;
+    g.beginPath();
+    g.arc(size / 2, size / 2, core, 0, Math.PI * 2);
+    g.fill();
+  }
+  sprite = { canvas, size, radius: r };
+  cache.set(key, sprite);
+  return sprite;
+}
+
+/**
+ * Copia o halo centrado em (x, y). `alpha` multiplica o globalAlpha atual.
+ * Devolve false sem DOM (quem chama pode cair no shadowBlur antigo).
+ */
+function drawGlow(ctx, x, y, radius, color, alpha = 1, options) {
+  const sprite = glowSprite(color, radius, options);
+  if (!sprite) return false;
+  const half = sprite.size / 2;
+  const prev = ctx.globalAlpha;
+  if (alpha !== 1) ctx.globalAlpha = prev * alpha;
+  ctx.drawImage(sprite.canvas, x - half, y - half, sprite.size, sprite.size);
+  if (alpha !== 1) ctx.globalAlpha = prev;
+  return true;
+}
+Object.assign(__exports, { glowSprite, drawGlow });
 },
 "src/procgen/opportunistic-fungus.js": (__exports, __require) => {
 const { H, W } = __require("src/core/constants.js");
@@ -46991,6 +47129,10 @@ const { organismSprites } = __require("src/render/organism-sprites.js");
 const { createRhizosphereBackdrop } = __require("src/render/rhizosphere-backdrop.js");
 const { createRhizosphereParallax } = __require("src/render/rhizosphere-parallax.js");
 const { createPlayerAfflictions } = __require("src/render/player-afflictions.js");
+const { drawGlow } = __require("src/render/glow-sprite.js");
+// Equivalente ao antigo shadowBlur 18 de '#b7f36b' sob um disco de 8 px.
+const EXUDATE_GLOW = Object.freeze({ stops: [[0, .7], [.3, .38], [.6, .12], [1, 0]] });
+
 function mixHex(a, b, t) {
   const value = clamp(t, 0, 1);
   const parse = color => [
@@ -47234,6 +47376,12 @@ function createRenderer({
 
   function drawWorld(options = {}) {
     const { time, cameraX, level } = state;
+    // Faixa visível (com folga): exsudatos, itens e aliados fora dela não são
+    // desenhados — antes toda a lista da fase era percorrida e pintada, com
+    // halos, em cada quadro.
+    const viewLeft = cameraX - 120;
+    const viewRight = cameraX + (Number(state.visibleWorldWidth) || W) + 120;
+    const inView = x => x >= viewLeft && x <= viewRight;
     const player = state.player;
     ctx.save();
     ctx.translate(-cameraX, 0);
@@ -47320,10 +47468,14 @@ function createRenderer({
     }
 
     level.exudates.forEach((o, i) => {
-      if (o.taken) return;
+      if (o.taken || !inView(o.x)) return;
       const bob = Math.sin(time * 2 + i) * 7;
-      ctx.shadowBlur = 18;
-      ctx.shadowColor = '#b7f36b';
+      // Halo pré-renderizado no lugar do shadowBlur 18 (um desfoque por gota
+      // por quadro). Mesmo perfil visual: disco claro com cauda verde suave.
+      if (!drawGlow(ctx, o.x, o.y + bob, 23, '#b7f36b', 1, EXUDATE_GLOW)) {
+        ctx.shadowBlur = 18;
+        ctx.shadowColor = '#b7f36b';
+      }
       ctx.fillStyle = '#cfff88';
       ctx.beginPath();
       ctx.arc(o.x, o.y + bob, 8, 0, Math.PI * 2);
@@ -47347,7 +47499,7 @@ function createRenderer({
 
     microbes.drawMicrobeEcosystems();
     level.allies.forEach((a, i) => {
-      if (a.taken) return;
+      if (a.taken || !inView(a.x)) return;
       ctx.save();
       ctx.translate(a.x, a.y + Math.sin(time * 2 + i) * 7);
       if (a.id === 'azo') {
@@ -48844,6 +48996,9 @@ function createRandom(seed) {
     return ((state ^ (state >>> 14)) >>> 0) / 4294967296;
   };
 }
+const { glowSprite } = __require("src/render/glow-sprite.js");
+// Perfil do antigo shadowBlur 6 em rgba(70,157,174,.28): fraco e curto.
+const PARTICLE_GLOW_STOPS = Object.freeze([[0, .3], [.4, .14], [1, 0]]);
 
 function resetCanvasState(ctx) {
   ctx.globalAlpha = 1;
@@ -49334,9 +49489,10 @@ function createRhizosphereParallax({
     ctx.save();
     resetCanvasState(ctx);
     ctx.translate(0, cameraY + vertical.particles);
-    ctx.fillStyle = '#79bcc4';
-    ctx.shadowColor = 'rgba(70,157,174,.28)';
-    ctx.shadowBlur = 6;
+    // Ponto + brilho num sprite só (era fill com shadowBlur 6 por partícula,
+    // ~20 desfoques por quadro). Dois tamanhos bastam: raio < 1,5 e ≥ 1,5.
+    const small = glowSprite('rgba(70,157,174,1)', 6, { stops: PARTICLE_GLOW_STOPS, core: 1, coreColor: '#79bcc4' });
+    const large = glowSprite('rgba(70,157,174,1)', 7, { stops: PARTICLE_GLOW_STOPS, core: 2, coreColor: '#79bcc4' });
     for (let tile = firstTile; tile <= lastTile; tile++) {
       const tileX = tile * TILE_WIDTH - effectiveX;
       for (let i = 0; i < particles.length; i++) {
@@ -49345,9 +49501,16 @@ function createRhizosphereParallax({
         if (x < -8 || x > viewWidth + 8) continue;
         const y = ((particle.y + elapsed * particle.speed * 4) % (viewHeight + 80)) - 40;
         ctx.globalAlpha = particle.alpha * (0.78 + Math.sin(elapsed * 0.6 + particle.phase) * 0.22);
-        ctx.beginPath();
-        ctx.arc(x, y, particle.radius, 0, TAU);
-        ctx.fill();
+        const sprite = particle.radius < 1.5 ? small : large;
+        if (sprite) {
+          const half = sprite.size / 2;
+          ctx.drawImage(sprite.canvas, x - half, y - half, sprite.size, sprite.size);
+        } else {
+          ctx.fillStyle = '#79bcc4';
+          ctx.beginPath();
+          ctx.arc(x, y, particle.radius, 0, TAU);
+          ctx.fill();
+        }
       }
     }
     ctx.restore();
@@ -50245,7 +50408,7 @@ function createRhizosphereLighting({ canvas, state, getAgents, enabled = true })
       });
     }
 
-    for (const iron of level.ironDeposits || []) {
+    for (const iron of level.ironDepositsHidden ? [] : (level.ironDeposits || [])) {
       if (!Number.isFinite(iron.x) || !Number.isFinite(iron.y)) continue;
       if (Number.isFinite(iron.stock) && iron.stock <= .05) continue;
       lights.push({

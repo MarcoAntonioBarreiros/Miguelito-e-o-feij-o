@@ -319,7 +319,7 @@ export function createRhizosphereLighting({ canvas, state, getAgents, enabled = 
       });
     }
 
-    for (const iron of level.ironDeposits || []) {
+    for (const iron of level.ironDepositsHidden ? [] : (level.ironDeposits || [])) {
       if (!Number.isFinite(iron.x) || !Number.isFinite(iron.y)) continue;
       if (Number.isFinite(iron.stock) && iron.stock <= .05) continue;
       lights.push({
