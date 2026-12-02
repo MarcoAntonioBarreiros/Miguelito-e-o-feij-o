@@ -488,7 +488,7 @@ test('insertDebugSafetySteps só age quando chamada explicitamente', () => {
 // ---------------------------------------------------------------------------
 
 test('com recoveryPlatformsDisabled, safetyStep residual não é desenhado nem sólido', async () => {
-  const { createPlatformVisuals } = await import('../src/procgen/platform-visuals.js');
+  const { createPlatformVisuals } = await import('../src/render/platform-visuals.js');
   const { isPlatformSolidForPresentation } = await import('../src/procgen/tutorial-presentation.js')
     .then(mod => ({ isPlatformSolidForPresentation: mod.isPlatformSolidForPresentation || mod.default }))
     .catch(() => ({ isPlatformSolidForPresentation: null }));

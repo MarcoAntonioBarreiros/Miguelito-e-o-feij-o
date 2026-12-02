@@ -1,5 +1,5 @@
 import { W } from '../core/constants.js';
-import { drawWorldLabel } from '../procgen/world-label.js';
+import { drawWorldLabel } from './world-label.js';
 import { lerp } from '../core/math.js';
 import { microbeCatalog, microbeEncounters } from '../data/microbes.js';
 import { drawRoamingBacillusSprite } from './bacillus-sprite.js';

@@ -1,6 +1,6 @@
 import { getPhaseManifest } from './campaign-manifest.js';
-import { drawWorldLabel } from './world-label.js';
 import { narrate } from './narrator.js';
+import { renderPhaseOneVerticalSlice } from '../render/systems/phase-one-vertical-slice-canvas.js';
 
 const BLOCK_LAYOUTS = Object.freeze({
   'phase1-intro-v1': Object.freeze({
@@ -281,48 +281,10 @@ export function createFixedBlockRuntime({ state, evaluator, entities, ecology = 
   // cortados no meio do gradiente e apareciam como uma faixa escura de aresta
   // dura — a mesma caixa quadrada de antes, so que pior. Agora e so texto com
   // glow, igual ao nome das colonias.
-  function drawGuidance(ctx, x, y, label, color = '#ffd56f') {
-    drawWorldLabel(ctx, x, y, label, {
-      color: color === '#ffd56f' ? '#ffe58f' : color,
-      font: '900 15px Inter,system-ui',
-      glow: 14,
-    });
-  }
-
+  // Desenho em src/render/systems: quem desenha so ve o que esta em `view`.
+  const view = Object.freeze({ get state() { return state; }, get ecology() { return ecology; }, get activeBlocks() { return activeBlocks; }, get hasRecruitedBacillus() { return hasRecruitedBacillus; }, get hasPlacedBacillus() { return hasPlacedBacillus; } });
   function render(ctx) {
-    ctx.save();
-    ctx.translate(-(state.cameraX || 0), 0);
-    for (const block of activeBlocks()) {
-      if (block.id === 'p1-intro' && !block.completed) {
-        const bacillusKnown = state.discoveredMicrobes?.has('bacillus');
-        const recruited = hasRecruitedBacillus();
-        const placed = hasPlacedBacillus();
-        const debut = (ecology?.encounters || []).find(encounter => (
-          encounter.source === 'debut'
-          && encounter.id === 'bacillus'
-          && encounter.logicIndex === 6
-        ));
-        if (bacillusKnown && !recruited && !placed && debut) {
-          drawGuidance(
-            ctx,
-            debut.x,
-            debut.y + 88,
-            '↓ LANCE EXSUDATO AQUI',
-          );
-        }
-      }
-
-      const target = block.targetPlatform;
-      if (!target?.objectiveTarget || block.completed) continue;
-      if (block.id === 'p1-intro' && !hasRecruitedBacillus() && !hasPlacedBacillus()) continue;
-      const x = target.x + target.w / 2;
-      const y = target.y - 72;
-      const label = block.kind === 'final'
-        ? '↓ FORME O BIOFILME AQUI'
-        : '↓ INOCULE BACILLUS AQUI';
-      drawGuidance(ctx, x, y, label);
-    }
-    ctx.restore();
+    return renderPhaseOneVerticalSlice(ctx, view);
   }
 
   function finalBlockCompleted() {
@@ -330,5 +292,5 @@ export function createFixedBlockRuntime({ state, evaluator, entities, ecology = 
     return !block || block.completed;
   }
 
-  return { update, render, finalBlockCompleted };
+  return { update, render, view, finalBlockCompleted };
 }

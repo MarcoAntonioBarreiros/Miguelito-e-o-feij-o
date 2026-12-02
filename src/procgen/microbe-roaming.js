@@ -1,6 +1,7 @@
 import { organismVerticalBounds } from './world-bounds.js';
 import { H } from '../core/constants.js';
-import { createMicrobeEcology, MICROBE_MOTION_PROFILES } from './microbe-ecology.js';
+import { createMicrobeEcology } from './microbe-ecology.js';
+import { MICROBE_MOTION_PROFILES } from './microbe-shared.js';
 
 const TAU = Math.PI * 2;
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));

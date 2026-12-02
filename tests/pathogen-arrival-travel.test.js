@@ -7,7 +7,7 @@ import {
   PATHOGEN_ARRIVAL_DEFAULTS,
 } from '../src/procgen/pathogen-arrival.js';
 import { PATHOGEN_PRESSURE_DEFAULTS } from '../src/procgen/pathogen-pressure.js';
-import { createPlatformVisuals } from '../src/procgen/platform-visuals.js';
+import { createPlatformVisuals } from '../src/render/platform-visuals.js';
 import { createRalstoniaVascularWilt } from '../src/procgen/ralstonia-vascular-wilt.js';
 import { MELOIDOGYNE_BASE_SPEED } from '../src/procgen/meloidogyne-lifecycle.js';
 import { createSimulator } from '../src/procgen/simulator.js';

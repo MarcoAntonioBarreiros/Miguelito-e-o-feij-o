@@ -50,7 +50,7 @@ import { createRenderer } from '../render/renderer.js';
 import { createLayerSwitch, read25DPreference } from '../../experimental/2_5d/gl/layer-switch.js';
 import { createFrameProfiler, readProfilePreference } from '../../experimental/2_5d/gl/frame-profiler.js';
 import { BIOLOGICAL_PARALLAX_KEY } from '../render/rhizosphere-parallax.js';
-import { createPlatformVisuals } from './platform-visuals.js';
+import { createPlatformVisuals } from '../render/platform-visuals.js';
 import { createRhizosphereLighting, readLightingPreference } from '../render/rhizosphere-lighting.js';
 import { createCameraView } from './camera-view.js';
 import { arrivalTourSeen, createArrivalTour } from './arrival-tour.js';
@@ -76,7 +76,7 @@ import { preparePathogenFocusRooms } from './pathogen-focus-rooms.js';
 import { narrate } from './narrator.js';
 import { createPauseMenu } from './pause-menu.js';
 import { FEATURE_LABELS, NARRATION } from './narration-catalog.js';
-import { drawWorldLabel } from './world-label.js';
+import { drawWorldLabel } from '../render/world-label.js';
 import {
   createPathogenArrival,
   PATHOGEN_ARRIVAL_DEFAULTS,

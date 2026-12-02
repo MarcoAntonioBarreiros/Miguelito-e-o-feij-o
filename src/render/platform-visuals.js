@@ -1,10 +1,10 @@
 import { H, W } from '../core/constants.js';
 import { drawWorldLabel } from './world-label.js';
-import { createRhizosphereGeometry } from '../render/rhizosphere-geometry.js';
-import { readGeometryPreference } from '../render/geometry-preference.js';
+import { createRhizosphereGeometry } from './rhizosphere-geometry.js';
+import { readGeometryPreference } from './geometry-preference.js';
 import {
   ROOT_PALETTE, paintRootCondition, paintRootTissue, paintRootTissueVertical,
-} from '../render/root-tissue.js';
+} from './root-tissue.js';
 
 const TAU = Math.PI * 2;
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));

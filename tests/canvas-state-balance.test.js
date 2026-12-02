@@ -7,7 +7,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 // Era o biofilme "solto no ar" que acompanhava o pulo (controles do
 // Trichoderma) e, antes, exsudatos e organismos deslocados (Ralstonia).
 // Conferencia simples: em cada modulo de desenho, save() e restore() batem.
-const DIRS = ['src/procgen', 'src/render'];
+const DIRS = ['src/procgen', 'src/render', 'src/render/systems'];
 // Retornos antecipados que fecham o proprio save() (um save, dois restore).
 const EARLY_EXITS = { 'src/render/vfx-particles.js': 1 };
 

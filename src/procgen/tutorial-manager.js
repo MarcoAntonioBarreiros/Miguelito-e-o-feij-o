@@ -1,6 +1,6 @@
 import { createTutorialCycle } from './tutorial-cycle.js';
 import { tutorialDisplayPages, isTutorialGamePage } from './tutorial-card-pages.js';
-import { createTutorialMicroscope } from './tutorial-microscope.js';
+import { createTutorialMicroscope } from '../render/tutorial-microscope.js';
 import {
   cycleCardsForPhase,
   getTutorialCard,

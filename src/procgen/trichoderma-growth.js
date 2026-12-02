@@ -1,9 +1,9 @@
 import { H, W } from '../core/constants.js';
-import { clamp, createHyphalNetwork, renderHyphalNetwork, TAU, updateHyphalNetwork } from './hyphal-growth.js';
+import { clamp, createHyphalNetwork, TAU, updateHyphalNetwork } from './hyphal-growth.js';
 import { fxLanded } from '../game-audio.js';
 import { narrate } from './narrator.js';
 import { hyphalWorldBounds } from './world-bounds.js';
-import { drawOpportunisticMycoparasitism, opportunisticSearchPath } from '../render/opportunistic-mycoparasitism.js';
+import { renderTrichodermaGrowth } from '../render/systems/trichoderma-growth-canvas.js';
 
 function nearestPointOnRect(x, y, rect) {
   return { x: clamp(x, rect.x, rect.x + rect.w), y: clamp(y, rect.y, rect.y + rect.h) };
@@ -468,24 +468,10 @@ export function createTrichodermaGrowth({ state, entities, ecology, colonies }) 
     }
   }
 
-  function renderTargetStatus(ctx, network, substrate) {
-    if (!substrate) return;
-    drawOpportunisticMycoparasitism(ctx, substrate, network, state);
-  }
-
+  // Desenho em src/render/systems: quem desenha so ve o que esta em `view`.
+  const view = Object.freeze({ get state() { return state; }, get networks() { return networks; }, get ecology() { return ecology; }, get targetVisualProvider() { return targetVisualProvider; }, get byAgentId() { return byAgentId; } });
   function render(ctx) {
-    for (const network of networks.values()) {
-      const target = byAgentId(ecology.agents, network.metadata.targetId);
-      const substrate = targetVisualProvider?.(network.metadata.targetId) || null;
-      renderHyphalNetwork(ctx, network, state, {
-        color: '#718d62', core: '#c1d4a5', tip: '#dce8c9',
-        shadowBlur: 0, tipBlur: 0, haloWidth: 2.7, coreWidth: 1.15, tipRadius: 1.45,
-        pointProvider: tip => opportunisticSearchPath(tip, target, substrate),
-        showTip: tip => tip.mode !== 'coil',
-        showEnzymes: false, showFragments: false,
-      });
-      renderTargetStatus(ctx, network, substrate);
-    }
+    return renderTrichodermaGrowth(ctx, view);
   }
 
   return {
@@ -501,5 +487,6 @@ export function createTrichodermaGrowth({ state, entities, ecology, colonies }) 
     reset,
     update,
     render,
+    view,
   };
 }

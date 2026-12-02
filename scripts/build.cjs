@@ -29,15 +29,31 @@ function parseImports(file, source) {
   }));
 }
 
+// Ciclos de import quebram o bundle em silencio: `import { X }` vira
+// `const { X } = __require(...)`, lido no momento em que o modulo roda, e um
+// modulo no meio do proprio ciclo ainda nao publicou nada (Object.assign no
+// fim). Em vez de X virar undefined em producao, o build falha aqui e aponta o
+// ciclo.
+const collecting = [];
+
 function collectModule(file) {
   const normalized = path.normalize(file);
-  if (modules.has(normalized)) return;
+  if (modules.has(normalized)) {
+    const start = collecting.indexOf(normalized);
+    if (start !== -1) {
+      const cycle = [...collecting.slice(start), normalized].map(moduleId).join(' -> ');
+      throw new Error(`Import cycle (unsupported by the bundler): ${cycle}`);
+    }
+    return;
+  }
   if (!fs.existsSync(normalized)) throw new Error(`Imported module not found: ${normalized}`);
 
   const source = fs.readFileSync(normalized, 'utf8').replace(/\r\n/g, '\n');
   const imports = parseImports(normalized, source);
   modules.set(normalized, { source, imports });
+  collecting.push(normalized);
   for (const dependency of imports) collectModule(dependency.file);
+  collecting.pop();
 }
 
 function transformModule(file, record) {

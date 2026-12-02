@@ -1,6 +1,6 @@
 import { H, W } from '../core/constants.js';
 import { clamp } from '../core/math.js';
-import { drawArbuscule } from '../procgen/hyphal-growth.js';
+import { drawArbuscule } from './hyphal-canvas.js';
 import { createMicrobeRenderer } from './microbes.js';
 import { createNecroticZone } from './necrotic-zone.js';
 import { createPlayerSprite } from './player-sprite.js';

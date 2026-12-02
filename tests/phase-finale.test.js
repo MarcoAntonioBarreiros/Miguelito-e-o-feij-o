@@ -325,9 +325,10 @@ test('os oito quadros da comemoracao cabem no tempo em que a camera fica parada'
 // --- 16..17 · UMA RAIZ SÓ, E O COLO É UM PONTO SÓ ---------------------------
 
 test('goal-system e a cinematica usam o mesmo modelo de raiz', () => {
-  const goalSystem = source('src/procgen/goal-system.js');
+  // O desenho da raiz-objetivo mora em src/render/systems (a logica, em goal-system).
+  const goalSystem = source('src/render/systems/goal-canvas.js');
   const finaleCode = source('src/procgen/phase-finale.js');
-  assert.match(goalSystem, /from '\.\.\/render\/final-root-visual\.js'/);
+  assert.match(goalSystem, /from '\.\.\/final-root-visual\.js'/);
   assert.match(goalSystem, /drawFinalRoot\(ctx, goal/);
   // A cinematica LE os limites e empurra o pulso; nao desenha raiz nenhuma.
   assert.match(finaleCode, /finalRootBounds/);
@@ -378,9 +379,10 @@ test('o colo da raiz e o pe do caule sao o mesmo ponto', () => {
   assert.equal(desenhou, true);
 
   const finaleCode = source('src/procgen/phase-finale.js');
+  const finaleCanvas = source('src/render/systems/phase-finale-canvas.js');
   // O colo do desenho da planta vem de `finalRootBounds`, nao de um numero solto.
   assert.match(finaleCode, /collar = \{ x: bounds\.collarX, y: bounds\.collarY \}/);
-  assert.match(finaleCode, /collarX: collar\.x,\s*\n\s*collarY: collar\.y,/);
+  assert.match(finaleCanvas, /collarX: collar\.x,\s*\n\s*collarY: collar\.y,/);
 });
 
 // --- 18..21 · OS TRÊS PORTES SÃO VISUALMENTE DIFERENTES ---------------------

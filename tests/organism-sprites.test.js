@@ -11,7 +11,7 @@ import {
 import {
   MICROBE_MOTION_PROFILES,
   ROAMING_ORGANISM_SPRITE_SIZES,
-} from '../src/procgen/microbe-ecology.js';
+} from '../src/procgen/microbe-shared.js';
 import { createRhizoctoniaAttackHyphaPath } from '../src/procgen/rhizoctonia-control.js';
 
 const root = path.resolve(import.meta.dirname, '..');
@@ -146,7 +146,7 @@ test('a hifa ofensiva da Rhizoctonia é orgânica, determinística e preserva os
 
 test('as hifas são compostas antes das sheets do oportunista e da Rhizoctonia', () => {
   const opportunisticSource = fs.readFileSync(
-    path.join(root, 'src/procgen/opportunistic-fungus.js'),
+    path.join(root, 'src/render/systems/opportunistic-fungus-canvas.js'),
     'utf8',
   );
   const opportunisticDraw = opportunisticSource.slice(
@@ -159,12 +159,12 @@ test('as hifas são compostas antes das sheets do oportunista e da Rhizoctonia',
     'o renderer hifal extraído deve continuar atrás da sheet original');
 
   const rhizoctoniaSource = fs.readFileSync(
-    path.join(root, 'src/procgen/rhizoctonia-control.js'),
+    path.join(root, 'src/render/systems/rhizoctonia-control-canvas.js'),
     'utf8',
   );
   const rhizoctoniaRender = rhizoctoniaSource.slice(
     rhizoctoniaSource.indexOf('function render(ctx)'),
-    rhizoctoniaSource.indexOf('function reset()'),
+    rhizoctoniaSource.indexOf('return { render }'),
   );
   assert.ok(
     rhizoctoniaRender.indexOf('drawAttack(ctx, enemy)')

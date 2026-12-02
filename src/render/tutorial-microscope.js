@@ -1,6 +1,6 @@
-import { organismSprites } from '../render/organism-sprites.js';
-import { drawRoamingBacillusSprite, drawInoculatedBacillusSprite } from '../render/bacillus-sprite.js';
-import { drawArbuscule } from './hyphal-growth.js';
+import { organismSprites } from './organism-sprites.js';
+import { drawRoamingBacillusSprite, drawInoculatedBacillusSprite } from './bacillus-sprite.js';
+import { drawArbuscule } from './hyphal-canvas.js';
 
 const TAU = Math.PI * 2;
 const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
