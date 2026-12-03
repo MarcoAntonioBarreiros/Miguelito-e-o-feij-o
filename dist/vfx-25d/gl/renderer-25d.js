@@ -33,6 +33,9 @@ const FOV = 32;
 export const DEFAULT_TUNING = {
   exposure: 1.1, ambient: 1.4, lights: 1.95, spriteLight: .55, rim: 1.9, soil: 1, bloom: 1.15, emission: 1, shafts: 2.1, fog: .6,
   penumbra: 1, moisture: 1,
+  // luz que nasce da biologia (nodulo, sideroforo, arbusculo, biofilme) e
+  // intensidade do clima de cor por fase — calibrados no painel
+  bioLight: 1, mood: 1,
 };
 const TAU = Math.PI * 2;
 
@@ -1118,6 +1121,8 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
   const NODULE_STAGE = { 'young-nodule': 4, 'mature-nodule': 5 };
   function collectBiologyLights(time, camCX, visW) {
     const bio = getBiology() || {};
+    const k = tuning.bioLight;
+    if (!(k > 0)) { for (const v of shared.uNecroZones.value) v.set(0, 0, 0, 0); return; }
     const near = x => Number.isFinite(x) && Math.abs(x - camCX) < visW * .75;
     const nz = shared.uNecroZones.value;
     let necroCount = 0;
@@ -1137,8 +1142,8 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
         // colonia dormente) a luz se apaga
         const grow = stage === 4 ? .35 + .45 * (site.progress || 0) : .25 + 1.3 * activity;
         const pulse = .88 + .12 * Math.sin(time * (1.1 + activity * .6) + (site.phase || 0));
-        pushLight(site.x, -y, 40, 200 + 80 * activity, 1.0, .5, .64, grow * pulse, 0, 36, false, 'n' + site.id);
-        if (settings.bloom && activity > .2) emitters.add(site.x, -y, 1.0, .6, .72, .4 * activity * Math.min(1.6, tuning.bloom), 30);
+        pushLight(site.x, -y, 40, (200 + 80 * activity) * Math.sqrt(k), 1.0, .5, .64, grow * pulse * k, 0, 36, false, 'n' + site.id);
+        if (settings.bloom && activity > .2) emitters.add(site.x, -y, 1.0, .6, .72, .4 * activity * k * Math.min(1.6, tuning.bloom), 30 * Math.sqrt(k));
       }
     }
     // sideroforos (ate 6 mais proximos)
@@ -1148,8 +1153,8 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
       for (const p of picked) {
         const carrying = (p.boundIron || 0) > 0;
         const flick = .85 + .15 * Math.sin(time * 5 + (p.phase || 0));
-        if (carrying) pushLight(p.x, -p.y, 18, 120, 1.0, .62, .3, .55 * flick, 0, 16, false, p.id);
-        else pushLight(p.x, -p.y, 18, 110, .35, .95, .78, .42 * flick, 0, 14, false, p.id);
+        if (carrying) pushLight(p.x, -p.y, 18, 120, 1.0, .62, .3, .55 * flick * k, 0, 16, false, p.id);
+        else pushLight(p.x, -p.y, 18, 110, .35, .95, .78, .42 * flick * k, 0, 14, false, p.id);
       }
     }
     // arbusculos (ate 6)
@@ -1160,7 +1165,7 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
         for (const a of net.arbuscules || []) {
           if (n >= 6) break;
           if (!near(a.x) || !(a.maturity > .05) || !(a.life > 0)) continue;
-          pushLight(a.x, -a.y, 16, 110, .82, .58, 1.0, (.2 + .3 * a.maturity) * Math.min(1, a.life), 0, 12, false, 'arb' + Math.round(a.x) + ':' + Math.round(a.y));
+          pushLight(a.x, -a.y, 16, 110, .82, .58, 1.0, (.2 + .3 * a.maturity) * Math.min(1, a.life) * k, 0, 12, false, 'arb' + Math.round(a.x) + ':' + Math.round(a.y));
           n++;
         }
       }
@@ -1173,7 +1178,7 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
         if (n >= 4) break;
         if (!near(f.x) || !(f.growth > .05)) continue;
         const r = (f.radius || 18) * (f.growth || 0);
-        pushLight(f.x, -(f.y - 6), 14, 70 + r * 1.4, .45, 1.0, .85, .22 + .18 * f.growth, 0, 13, false, 'bf' + Math.round(f.x));
+        pushLight(f.x, -(f.y - 6), 14, 70 + r * 1.4, .45, 1.0, .85, (.22 + .18 * f.growth) * k, 0, 13, false, 'bf' + Math.round(f.x));
         n++;
       }
     }
@@ -1266,9 +1271,17 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
     const mood = phaseMood.update(Number(state.campaign?.phase) || 0);
     shared.uAmbient.value.copy(NIGHT_AMBIENT).lerp(DAY_AMBIENT, daylight).multiplyScalar(tuning.ambient);
     // na superficie (dia) a tinta da fase quase nao entra
-    const moodW = 1 - daylight * .85;
-    shared.uAmbient.value.multiply(new THREE.Color(1 + (mood.ambient[0] - 1) * moodW, 1 + (mood.ambient[1] - 1) * moodW, 1 + (mood.ambient[2] - 1) * moodW));
-    shared.uFogColor.value.copy(BASE_FOG).lerp(new THREE.Color(mood.fog[0], mood.fog[1], mood.fog[2]), moodW);
+    const moodW = (1 - daylight * .85) * tuning.mood;
+    shared.uAmbient.value.multiply(new THREE.Color(
+      Math.max(.2, 1 + (mood.ambient[0] - 1) * moodW),
+      Math.max(.2, 1 + (mood.ambient[1] - 1) * moodW),
+      Math.max(.2, 1 + (mood.ambient[2] - 1) * moodW),
+    ));
+    shared.uFogColor.value.setRGB(
+      Math.max(0, BASE_FOG.r + (mood.fog[0] - BASE_FOG.r) * moodW),
+      Math.max(0, BASE_FOG.g + (mood.fog[1] - BASE_FOG.g) * moodW),
+      Math.max(0, BASE_FOG.b + (mood.fog[2] - BASE_FOG.b) * moodW),
+    );
     shared.uFogDensity.value = .0026 * tuning.fog * (1 + (mood.fogScale - 1) * moodW);
     if (daylight > .02) pushLight(camCX - visW * .3, camCY + visH * 1.4, 1400, 9000, 1, .95, .86, .72 * daylight, 0, 200);
     const ys = (level.platforms || []).map(p => p.y).filter(Number.isFinite);
@@ -1668,11 +1681,11 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
     finalPass.material.uniforms.uExposure.value = tuning.exposure;
     {
       const m = phaseMood.current;
-      const w = 1 - daylight * .85;
+      const w = (1 - daylight * .85) * tuning.mood;
       const fu = finalPass.material.uniforms;
       fu.uMoodShadow.value.set(1 + (m.shadow[0] - 1) * w, 1 + (m.shadow[1] - 1) * w, 1 + (m.shadow[2] - 1) * w);
       fu.uMoodLight.value.set(1 + (m.light[0] - 1) * w, 1 + (m.light[1] - 1) * w, 1 + (m.light[2] - 1) * w);
-      fu.uMoodVignette.value = m.vignette * w;
+      fu.uMoodVignette.value = Math.min(1, m.vignette * w);
       fu.uMoodSat.value = 1 + (m.sat - 1) * w;
     }
     {
@@ -1766,7 +1779,9 @@ const PANEL_SLIDERS = [
   ['shafts', 'Feixes', 0, 4, .05],
   ['fog', 'Névoa de profundidade', 0, 3, .05],
   ['penumbra', 'Penumbra das sombras (0 = dura)', 0, 2, .05],
-  ['moisture', 'Umidade (filmes de água, gotas)', 0, 2, .05],
+  ['moisture', 'Umidade (filmes de água, gotas)', 0, 3, .05],
+  ['bioLight', 'Luz da biologia (nódulo, sideróforo, arbúsculo, biofilme)', 0, 3, .05],
+  ['mood', 'Clima da fase (temperatura, névoa, vinheta)', 0, 3, .05],
 ];
 
 /**
@@ -1822,16 +1837,16 @@ export function mount25DPanel({ renderer25D, isActive, setActive }) {
       <label class="phase">Fase
         <select data-phase>
           <option value="">—</option>
-          <option value="1">1 · Primeiros passos</option>
-          <option value="2">2 · Recrutar e estabelecer</option>
-          <option value="3">3 · Rhizobium e FBN</option>
-          <option value="4">4 · Azospirillum</option>
-          <option value="5">5 · Micorriza</option>
-          <option value="6">6 · Ferro e biocontrole</option>
-          <option value="7">7 · Trichoderma × Rhizoctonia</option>
-          <option value="8">8 · Fósforo</option>
-          <option value="9">9 · Meloidogyne</option>
-          <option value="10">10 · Ralstonia</option>
+          <option value="1">1 · Recrutar e estabelecer</option>
+          <option value="2">2 · Rhizobium e FBN</option>
+          <option value="3">3 · Azospirillum</option>
+          <option value="4">4 · Micorriza</option>
+          <option value="5">5 · Ferro e biocontrole</option>
+          <option value="6">6 · Trichoderma × Rhizoctonia</option>
+          <option value="7">7 · Fósforo</option>
+          <option value="8">8 · Meloidogyne</option>
+          <option value="9">9 · Ralstonia</option>
+          <option value="10">10 · Ecossistema integrado</option>
         </select>
       </label>
       <label class="phase">Resolução da GPU
@@ -2018,7 +2033,7 @@ export function mount25DPanel({ renderer25D, isActive, setActive }) {
     try {
       sessionStorage.setItem('miguelito:campaign:v2', JSON.stringify({
         seed: 'demo-25d', phase,
-        unlocks: { doubleJump: true, dash: true, pulse: true, jetpack: true },
+        unlocks: { doubleJump: true, dash: true, pulse: true, jetpack: true, phosphateSolubilization: true, mycorrhizaStructures: true, azospirillumRoots: true },
         totalScore: 0, history: [], narrationSeen: [],
       }));
     } catch (_) {}
