@@ -702,7 +702,13 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
     // a converter cada pixel. Com isto ligado a textura sobe como esta e o
     // shader desfaz a multiplicacao (uPremult), como ja faz no modo nativo.
     premult: (() => { try { return localStorage.getItem('miguelito:25d:premult') === '1'; } catch (_) { return false; } })(),
+    // Camadas como OffscreenCanvas + ImageBitmap: texImage2D a partir de um
+    // <canvas> faz a GPU parar ~9 ms por envio no Chrome/Windows (medido:
+    // 5 envios = 45 ms, 9 envios = 70-96 ms, qualquer tamanho). O caminho
+    // transferToImageBitmap -> texImage2D nao tem essa parada.
+    bitmap: typeof OffscreenCanvas !== 'undefined' && (() => { try { return localStorage.getItem('miguelito:25d:bitmap') !== '0'; } catch (_) { return true; } })(),
   };
+  let builtBitmap = settings.bitmap;
   const gpuTimer = createGpuTimer(renderer.getContext());
   const textures = createTextureCache(renderer);
   let nativeBg = null, nativeTerrain = null;
@@ -722,12 +728,22 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
 
   // ---- camadas 2D do jogo -----------------------------------------------
   function buildLayers() {
+    const useBitmap = Boolean(settings.bitmap) && typeof OffscreenCanvas !== 'undefined';
+    builtBitmap = useBitmap;
     const make = (name, opts, scale = 1) => {
-      const canvas = makeLayerCanvas(Math.max(2, Math.round(W * scale)), Math.max(2, Math.round(H * scale)));
+      const w = Math.max(2, Math.round(W * scale)), h = Math.max(2, Math.round(H * scale));
+      const canvas = useBitmap ? new OffscreenCanvas(w, h) : makeLayerCanvas(w, h);
       // o jogo desenha em pixels logicos (W x H); a escala fica por conta do proxy
       const ctx = createScaledContext(canvas.getContext('2d'), scale, { width: W, height: H });
-      const tex = canvasTexture(canvas, opts);
-      return { name, canvas, ctx, tex, scale };
+      let tex;
+      if (useBitmap) {
+        // a imagem da textura e trocada a cada quadro pelo ImageBitmap da camada
+        tex = canvasTexture(canvas, opts);
+        tex.image = null;
+      } else {
+        tex = canvasTexture(canvas, opts);
+      }
+      return { name, canvas, ctx, tex, scale, bitmap: useBitmap, lastBitmap: null };
     };
     // o fundo e desfocado e enevoado de qualquer forma: meia resolucao basta
     // e corta 3/4 do envio desta camada para a GPU
@@ -1159,7 +1175,7 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
    */
   function renderFrame(drawLayers) {
     const t0 = performance.now();
-    if (!layers || mainCanvas.width !== W || mainCanvas.height !== H || builtScale !== renderScale || builtLayerScale !== layerScale) rebuild();
+    if (!layers || mainCanvas.width !== W || mainCanvas.height !== H || builtScale !== renderScale || builtLayerScale !== layerScale || builtBitmap !== Boolean(settings.bitmap)) rebuild();
     gpuTimer.begin();
     if (state.level !== lastLevel || (state.level?.seed !== undefined && growthSeed === null)) {
       lastLevel = state.level;
@@ -1219,7 +1235,18 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
     const tUp = performance.now();
     for (const L of settings.native ? [layers.fx, layers.glow, layers.equipment] : [layers.bg, layers.terrain, layers.fx, layers.glow, layers.equipment]) {
       if (L.tex.premultiplyAlpha !== premult) { L.tex.premultiplyAlpha = premult; L.tex.needsUpdate = true; }
-      renderer.initTexture(L.tex);
+      if (L.bitmap) {
+        // o canvas fica em branco depois da transferencia (e limpo no proximo quadro de qualquer jeito)
+        const bmp = L.canvas.transferToImageBitmap();
+        L.tex.image = bmp;
+        L.tex.needsUpdate = true;
+        renderer.initTexture(L.tex);
+        // o bitmap anterior ja subiu no quadro passado: libera a memoria
+        L.lastBitmap?.close?.();
+        L.lastBitmap = bmp;
+      } else {
+        renderer.initTexture(L.tex);
+      }
     }
     stats.uploadMs = performance.now() - tUp;
     meshes.glow.material.uniforms.uPremult.value = premult ? 1 : 0;
@@ -1574,6 +1601,7 @@ export function mount25DPanel({ renderer25D, isActive, setActive }) {
           </select>
         </label>
         <label><input type="checkbox" data-premult> Envio pré-multiplicado (sem conversão por pixel)</label>
+        <label><input type="checkbox" data-bitmap> Camadas via ImageBitmap (sem parada no envio)</label>
       </details>
       <details class="cost"><summary>Teste de custo (2D original)</summary>
         <div class="hint">Desmarque uma parte e veja o FPS do 2D original subir: é quanto ela custa neste aparelho.</div>
@@ -1744,6 +1772,14 @@ export function mount25DPanel({ renderer25D, isActive, setActive }) {
   layerScaleSelect.value = String(renderer25D.layerScale);
   if (layerScaleSelect.value === '') layerScaleSelect.value = '1';
   layerScaleSelect.addEventListener('change', () => { renderer25D.setLayerScale(Number(layerScaleSelect.value)); layerScaleSelect.blur(); });
+  const bitmapBox = panel.querySelector('[data-bitmap]');
+  bitmapBox.checked = Boolean(renderer25D.settings.bitmap);
+  bitmapBox.disabled = typeof OffscreenCanvas === 'undefined';
+  bitmapBox.addEventListener('change', () => {
+    renderer25D.settings.bitmap = bitmapBox.checked;
+    try { localStorage.setItem('miguelito:25d:bitmap', bitmapBox.checked ? '1' : '0'); } catch (_) {}
+    bitmapBox.blur();
+  });
   const premultBox = panel.querySelector('[data-premult]');
   premultBox.checked = Boolean(renderer25D.settings.premult);
   premultBox.addEventListener('change', () => {
@@ -1779,7 +1815,7 @@ export function mount25DPanel({ renderer25D, isActive, setActive }) {
     const gpuText = s.gpuTimerAvailable ? (s.gpuMs === null ? 'GPU …' : `GPU ${s.gpuMs.toFixed(1)} ms`) : 'GPU: sem timer';
     stats.textContent = isActive()
       ? `${fps} fps (2,5D${renderer25D.settings.native ? ' nativo' : ''}) · CPU ${s.ms.toFixed(1)} ms (envio ${(s.uploadMs || 0).toFixed(1)}) · ${gpuText} · ${s.lights} luzes · ${s.sprites} sprites`
-        + ` · camadas ${Math.round(renderer25D.layerScale * 100)}%`
+        + ` · camadas ${Math.round(renderer25D.layerScale * 100)}%${renderer25D.settings.bitmap ? ' bitmap' : ' canvas'}`
         + (renderer25D.settings.native && s.nativeTerrain ? ` · GPU: ${s.nativeBg.quads + s.nativeTerrain.quads} imagens, ${s.nativeBg.segmentsUsed + s.nativeTerrain.segmentsUsed} camadas de vetor, ${s.uploads} envios` : '')
       : `${fps} fps (2D original)`;
   }, 500);
