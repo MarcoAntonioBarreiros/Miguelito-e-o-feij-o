@@ -23,6 +23,8 @@ import { createParticleField } from './particles.js';
 import { SHAFT_PROFILE_GLSL, shaftSourceY, visibleShafts } from './shaft-profile.js';
 import { createNativeLayer, createTextureCache, installCanvasVersions } from './native-layer.js';
 import { createBiofilmLayer } from './biofilm-material.js';
+import { createScaledContext } from './scaled-context.js';
+import { createGpuTimer } from './gpu-timer.js';
 
 const FOV = 32;
 // Padrao = valores calibrados pelo Marco no painel (17/10/2026), mais o
@@ -679,6 +681,12 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
   let renderScale = 1;
   try { const v = Number(localStorage.getItem('miguelito:25d:scale')); if (v >= .4 && v <= 1) renderScale = v; } catch (_) {}
   let builtScale = renderScale;
+  // Resolucao das camadas 2D (o Canvas em que o jogo pinta antes de subir a
+  // GPU). Diagnostico: se o fps acompanha esta escala e nao a da GPU, o custo
+  // esta em rasterizar/enviar as camadas, nao nos shaders.
+  let layerScale = 1;
+  try { const v = Number(localStorage.getItem('miguelito:25d:layer-scale')); if (v >= .4 && v <= 1) layerScale = v; } catch (_) {}
+  let builtLayerScale = layerScale;
   let layers = null;
   let rt = null;
   let bloom = null;
@@ -689,7 +697,13 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
     // Modo nativo: fundo e terreno desenhados pela GPU (imagens do jogo viram
     // texturas que sobem uma vez); so o vetor passa pelo Canvas 2D.
     native: /[?&]nativo=1/.test(location.search) || (() => { try { return localStorage.getItem('miguelito:25d:native') === '1'; } catch (_) { return false; } })(),
+    // Envio pre-multiplicado: o Canvas guarda cor pre-multiplicada pelo alfa;
+    // pedir a textura "desmultiplicada" (padrao do three.js) obriga o navegador
+    // a converter cada pixel. Com isto ligado a textura sobe como esta e o
+    // shader desfaz a multiplicacao (uPremult), como ja faz no modo nativo.
+    premult: (() => { try { return localStorage.getItem('miguelito:25d:premult') === '1'; } catch (_) { return false; } })(),
   };
+  const gpuTimer = createGpuTimer(renderer.getContext());
   const textures = createTextureCache(renderer);
   let nativeBg = null, nativeTerrain = null;
   // camadas nativas so existem quando o modo e ligado (memoria de video)
@@ -709,17 +723,18 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
   // ---- camadas 2D do jogo -----------------------------------------------
   function buildLayers() {
     const make = (name, opts, scale = 1) => {
-      const canvas = makeLayerCanvas(Math.round(W * scale), Math.round(H * scale));
-      const ctx = canvas.getContext('2d');
+      const canvas = makeLayerCanvas(Math.max(2, Math.round(W * scale)), Math.max(2, Math.round(H * scale)));
+      // o jogo desenha em pixels logicos (W x H); a escala fica por conta do proxy
+      const ctx = createScaledContext(canvas.getContext('2d'), scale, { width: W, height: H });
       const tex = canvasTexture(canvas, opts);
       return { name, canvas, ctx, tex, scale };
     };
     // o fundo e desfocado e enevoado de qualquer forma: meia resolucao basta
     // e corta 3/4 do envio desta camada para a GPU
-    const bg = make('bg', {}, .5);
-    const terrain = make('terrain');
-    const fx = make('fx');
-    const equipment = make('equipment');
+    const bg = make('bg', {}, Math.min(.5, layerScale));
+    const terrain = make('terrain', {}, layerScale);
+    const fx = make('fx', {}, layerScale);
+    const equipment = make('equipment', {}, layerScale);
     const captured = [];
     // o canvas do jogo tem o mesmo tamanho das camadas (escala 1)
     const textTarget = () => (textOverlay ? realCtx : null);
@@ -730,7 +745,7 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
     // Camada de brilho: o que o jogo desenha como fonte de luz (a raiz-objetivo
     // e sua aura). Nao passa pela iluminacao: sob a luz da cena a aura virava
     // um tubo solido e a raiz parecia mais grossa.
-    const glow = make('glow');
+    const glow = make('glow', {}, layerScale);
     fxBridge.ctx.__glPlayerEquipment = paint => paintEquipmentOverlay(fx.ctx, equipment.ctx, paint);
     fxBridge.ctx.__glBiofilm = packet => biofilmLayer.capture(fxBridge.ctx, packet);
     return { bg, terrain, fx, glow, equipment, captured, terrainBridge, fxBridge };
@@ -817,6 +832,7 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
   function rebuild() {
     W = mainCanvas.width; H = mainCanvas.height;
     builtScale = renderScale;
+    builtLayerScale = layerScale;
     GW = Math.max(2, Math.round(W * renderScale)); GH = Math.max(2, Math.round(H * renderScale));
     renderer.setSize(GW, GH, false);
     camera.aspect = W / H;
@@ -835,13 +851,17 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
     meshes.equipment = screenMesh(layerMaterial(layers.equipment.tex, {
       depth: 0, lit: .6, volume: .35, detail: .2, gain: 3, lodVolume: 2.0, wrap: .7, spec: .3, rim: .5, glow: .7,
     }));
+    // o texel segue o tamanho real do canvas de cada camada (podem estar em escala)
+    for (const [mesh, L] of [[meshes.terrain, layers.terrain], [meshes.fx, layers.fx], [meshes.equipment, layers.equipment]]) {
+      mesh.material.uniforms.uTexel.value.set(1 / L.canvas.width, 1 / L.canvas.height);
+    }
     meshes.equipment.renderOrder = 52;
     scene.add(meshes.equipment);
     meshes.glow = screenMesh(new THREE.ShaderMaterial({
-      uniforms: { uMap: { value: layers.glow.tex } },
+      uniforms: { uMap: { value: layers.glow.tex }, uPremult: { value: 0 } },
       vertexShader: SCREEN_VERT,
-      fragmentShader: `uniform sampler2D uMap; varying vec2 vUv;
-        void main() { vec4 c = texture2D(uMap, vUv); if (c.a < .003) discard; gl_FragColor = c; }`,
+      fragmentShader: `uniform sampler2D uMap; uniform float uPremult; varying vec2 vUv;
+        void main() { vec4 c = texture2D(uMap, vUv); if (c.a < .003) discard; if (uPremult > .5) c.rgb /= max(c.a, 1e-3); gl_FragColor = c; }`,
       transparent: true, depthTest: false, depthWrite: false,
     }));
     meshes.glow.renderOrder = 42;
@@ -1126,7 +1146,7 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
   // ---- quadro -----------------------------------------------------------
   let lastLevel = null;
   let lastTime = performance.now();
-  const stats = { ms: 0, sprites: 0, lights: 0, segments: 0, fps: 0, goalSparks: 0 };
+  const stats = { ms: 0, sprites: 0, lights: 0, segments: 0, fps: 0, goalSparks: 0, uploadMs: 0, gpuMs: null, gpuTimerAvailable: false };
   let fpsAcc = 0, fpsN = 0;
 
   function toWorldFactory(zoom, camX, camY) {
@@ -1139,7 +1159,8 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
    */
   function renderFrame(drawLayers) {
     const t0 = performance.now();
-    if (!layers || mainCanvas.width !== W || mainCanvas.height !== H || builtScale !== renderScale) rebuild();
+    if (!layers || mainCanvas.width !== W || mainCanvas.height !== H || builtScale !== renderScale || builtLayerScale !== layerScale) rebuild();
+    gpuTimer.begin();
     if (state.level !== lastLevel || (state.level?.seed !== undefined && growthSeed === null)) {
       lastLevel = state.level;
       setupGrowth(state.level);
@@ -1157,8 +1178,7 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
     // 1. o jogo desenha nas tres camadas
     for (const L of settings.native ? [layers.fx, layers.glow, layers.equipment] : [layers.bg, layers.terrain, layers.fx, layers.glow, layers.equipment]) {
       L.ctx.setTransform(1, 0, 0, 1, 0, 0);
-      L.ctx.clearRect(0, 0, L.canvas.width, L.canvas.height);
-      if (L.scale !== 1) L.ctx.setTransform(L.scale, 0, 0, L.scale, 0, 0);
+      L.ctx.clearRect(0, 0, W, H);
     }
     layers.captured.length = 0;
     biofilmLayer.begin();
@@ -1191,12 +1211,26 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
       drawLayers({ bg: layers.bg.ctx, terrain: layers.terrainBridge.ctx, fx: layers.fxBridge.ctx, glow: layers.glow.ctx });
       for (const L of [layers.bg, layers.terrain, layers.fx, layers.glow, layers.equipment]) L.tex.needsUpdate = true;
     }
+    // Envio das camadas a GPU, isolado e cronometrado (senao acontece dentro do
+    // primeiro render que usa cada textura). O tempo aqui e o que o navegador
+    // gasta aceitando texImage2D de um canvas: se for grande, e a copia/
+    // conversao que esta pesando, nao o shader.
+    const premult = Boolean(settings.premult);
+    const tUp = performance.now();
+    for (const L of settings.native ? [layers.fx, layers.glow, layers.equipment] : [layers.bg, layers.terrain, layers.fx, layers.glow, layers.equipment]) {
+      if (L.tex.premultiplyAlpha !== premult) { L.tex.premultiplyAlpha = premult; L.tex.needsUpdate = true; }
+      renderer.initTexture(L.tex);
+    }
+    stats.uploadMs = performance.now() - tUp;
+    meshes.glow.material.uniforms.uPremult.value = premult ? 1 : 0;
+    meshes.fx.material.uniforms.uPremult.value = premult ? 1 : 0;
+    meshes.equipment.material.uniforms.uPremult.value = premult ? 1 : 0;
     const bgTex = native ? rt.bgNative.texture : layers.bg.tex;
     const terrainTex = native ? rt.terrainNative.texture : layers.terrain.tex;
     meshes.bg.material.uniforms.uMap.value = bgTex;
-    meshes.bg.material.uniforms.uPremult.value = native ? 1 : 0;
+    meshes.bg.material.uniforms.uPremult.value = native || premult ? 1 : 0;
     meshes.terrain.material.uniforms.uMap.value = terrainTex;
-    meshes.terrain.material.uniforms.uPremult.value = native ? 1 : 0;
+    meshes.terrain.material.uniforms.uPremult.value = native || premult ? 1 : 0;
     meshes.occTerrain.material.uniforms.uMap.value = terrainTex;
 
     // 2. camera: o plano z=0 coincide exatamente com a vista 2D do jogo
@@ -1393,6 +1427,9 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
     // desenha depois do mundo (cartao da cinematica). Nada volta da GPU.
     setVisible(true);
 
+    gpuTimer.end();
+    stats.gpuMs = gpuTimer.ms;
+    stats.gpuTimerAvailable = gpuTimer.available;
     stats.ms = performance.now() - t0;
     stats.sprites = layers.captured.length;
     stats.lights = active.length;
@@ -1415,6 +1452,11 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
     setRenderScale(v) {
       renderScale = Math.min(1, Math.max(.4, Number(v) || 1));
       try { localStorage.setItem('miguelito:25d:scale', String(renderScale)); } catch (_) {}
+    },
+    get layerScale() { return layerScale; },
+    setLayerScale(v) {
+      layerScale = Math.min(1, Math.max(.4, Number(v) || 1));
+      try { localStorage.setItem('miguelito:25d:layer-scale', String(layerScale)); } catch (_) {}
     },
     stats,
     renderer,
@@ -1521,6 +1563,18 @@ export function mount25DPanel({ renderer25D, isActive, setActive }) {
         </select>
       </label>
       <div class="toggles"></div>
+      <details class="diag" open><summary>Diagnóstico das camadas 2D</summary>
+        <div class="hint">O jogo pinta 4 camadas de Canvas por quadro e as envia à GPU. Se o fps acompanhar esta escala (e não a "Resolução da GPU"), o custo está aí.</div>
+        <label class="phase">Resolução das camadas 2D
+          <select data-layer-scale>
+            <option value="1">100%</option>
+            <option value="0.75">75%</option>
+            <option value="0.6">60%</option>
+            <option value="0.5">50%</option>
+          </select>
+        </label>
+        <label><input type="checkbox" data-premult> Envio pré-multiplicado (sem conversão por pixel)</label>
+      </details>
       <details class="cost"><summary>Teste de custo (2D original)</summary>
         <div class="hint">Desmarque uma parte e veja o FPS do 2D original subir: é quanto ela custa neste aparelho.</div>
         <div class="costs"></div>
@@ -1686,6 +1740,17 @@ export function mount25DPanel({ renderer25D, isActive, setActive }) {
   scaleSelect.value = String(renderer25D.renderScale);
   if (scaleSelect.value === '') scaleSelect.value = '1';
   scaleSelect.addEventListener('change', () => { renderer25D.setRenderScale(Number(scaleSelect.value)); scaleSelect.blur(); });
+  const layerScaleSelect = panel.querySelector('[data-layer-scale]');
+  layerScaleSelect.value = String(renderer25D.layerScale);
+  if (layerScaleSelect.value === '') layerScaleSelect.value = '1';
+  layerScaleSelect.addEventListener('change', () => { renderer25D.setLayerScale(Number(layerScaleSelect.value)); layerScaleSelect.blur(); });
+  const premultBox = panel.querySelector('[data-premult]');
+  premultBox.checked = Boolean(renderer25D.settings.premult);
+  premultBox.addEventListener('change', () => {
+    renderer25D.settings.premult = premultBox.checked;
+    try { localStorage.setItem('miguelito:25d:premult', premultBox.checked ? '1' : '0'); } catch (_) {}
+    premultBox.blur();
+  });
 
   const modeButtons = [...panel.querySelectorAll('[data-mode]')];
   const syncMode = () => modeButtons.forEach(b => b.setAttribute('aria-pressed', String((b.dataset.mode === '25d') === isActive())));
@@ -1711,8 +1776,10 @@ export function mount25DPanel({ renderer25D, isActive, setActive }) {
     (integrated ? '<div class="warn">O navegador está usando a GPU integrada. No Windows: Configurações › Sistema › Tela › Gráficos › navegador → Alto desempenho.</div>' : '');
   setInterval(() => {
     const s = renderer25D.stats;
+    const gpuText = s.gpuTimerAvailable ? (s.gpuMs === null ? 'GPU …' : `GPU ${s.gpuMs.toFixed(1)} ms`) : 'GPU: sem timer';
     stats.textContent = isActive()
-      ? `${fps} fps (2,5D${renderer25D.settings.native ? ' nativo' : ''}) · CPU ${s.ms.toFixed(1)} ms · ${s.lights} luzes · ${s.sprites} sprites`
+      ? `${fps} fps (2,5D${renderer25D.settings.native ? ' nativo' : ''}) · CPU ${s.ms.toFixed(1)} ms (envio ${(s.uploadMs || 0).toFixed(1)}) · ${gpuText} · ${s.lights} luzes · ${s.sprites} sprites`
+        + ` · camadas ${Math.round(renderer25D.layerScale * 100)}%`
         + (renderer25D.settings.native && s.nativeTerrain ? ` · GPU: ${s.nativeBg.quads + s.nativeTerrain.quads} imagens, ${s.nativeBg.segmentsUsed + s.nativeTerrain.segmentsUsed} camadas de vetor, ${s.uploads} envios` : '')
       : `${fps} fps (2D original)`;
   }, 500);
