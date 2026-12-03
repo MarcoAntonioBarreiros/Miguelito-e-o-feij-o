@@ -19,6 +19,7 @@ function createRecordingContext() {
     restore() {},
     beginPath() {},
     closePath() {},
+    clip() {},
     fill() {},
     stroke() {},
     moveTo: record,
@@ -26,6 +27,7 @@ function createRecordingContext() {
     quadraticCurveTo: record,
     bezierCurveTo: record,
     ellipse: record,
+    arc: record,
     createLinearGradient(...args) {
       record(...args);
       return gradient;

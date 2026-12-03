@@ -1,6 +1,7 @@
 const DEFAULT_SEED = 0x4e454352;
 const SPORE_COUNT = 42;
 const HYPHA_COUNT = 7;
+const BUBBLE_COUNT = 9;
 const TILE_WIDTH = 1540;
 const OVERSCAN = 96;
 const TAU = Math.PI * 2;
@@ -46,6 +47,15 @@ export function createNecroticZone({ seed = DEFAULT_SEED, enabled = true } = {})
     alpha: .16 + random() * .18,
   }));
 
+  // Bolhas que sobem do fundo e estouram na superficie (anel de ondulacao).
+  const bubbles = Array.from({ length: BUBBLE_COUNT }, () => ({
+    x: random() * TILE_WIDTH,
+    period: 5 + random() * 7,
+    offset: random() * 12,
+    radius: 1.6 + random() * 2.4,
+    wobble: random() * TAU,
+  }));
+
   let active = Boolean(enabled);
   let elapsed = 0;
   const diagnostics = {
@@ -74,14 +84,129 @@ export function createNecroticZone({ seed = DEFAULT_SEED, enabled = true } = {})
     diagnostics.elapsed = elapsed;
   }
 
+  // Superficie do liquido: tres ondas sobrepostas, duas viajando em sentidos
+  // opostos (a superficie "anda"), amplitude maior na camada de cima.
   function boundaryY(x, top, layer = 0) {
-    const slow = Math.sin(x * .0082 + elapsed * .23 + layer * 1.7);
-    const broad = Math.sin(x * .0029 - elapsed * .12 + layer * 2.4);
+    const slow = Math.sin(x * .0082 + elapsed * .5 + layer * 1.7);
+    const broad = Math.sin(x * .0029 - elapsed * .27 + layer * 2.4);
+    const ripple = Math.sin(x * .021 + elapsed * 1.15 + layer * .9);
     const amplitude = layer === 0 ? 1.65 : 1;
     return top - 7.5
-      + slow * 2.7 * amplitude
-      + broad * 2.4 * amplitude
+      + slow * 5 * amplitude
+      + broad * 4.2 * amplitude
+      + ripple * 1.1 * amplitude
       + layer * 4.8;
+  }
+
+  // Inclinacao da superficie (para o brilho especular seguir a onda).
+  function boundarySlope(x, top) {
+    return (boundaryY(x + 7, top) - boundaryY(x - 7, top)) / 14;
+  }
+
+  // Linha de brilho na superficie: mais forte onde a onda "olha" para a luz
+  // (inclinacao negativa, luz vindo de cima-esquerda) e onde passa a faixa de
+  // reflexo que viaja; e o que faz parecer liquido e nao nevoa.
+  function drawSurfaceSheen(ctx, left, right, top) {
+    const step = 4;
+    ctx.save();
+    ctx.lineCap = 'round';
+    for (let pass = 0; pass < 2; pass++) {
+      ctx.lineWidth = pass === 0 ? 3.2 : 1.1;
+      let prevX = left;
+      let prevY = boundaryY(left, top) + .6;
+      for (let x = left + step; x <= right; x += step) {
+        const y = boundaryY(x, top) + .6;
+        const slope = boundarySlope(x, top);
+        const facing = Math.max(0, Math.min(1, .55 - slope * 2.6));
+        const band = .55 + .45 * Math.sin(x * .011 - elapsed * 1.6);
+        const a = (pass === 0 ? .1 : .34) * facing * band;
+        if (a > .01) {
+          ctx.globalAlpha = a;
+          ctx.strokeStyle = pass === 0 ? '#ff9fc6' : '#ffd6e8';
+          ctx.beginPath();
+          ctx.moveTo(prevX, prevY);
+          ctx.lineTo(x, y);
+          ctx.stroke();
+        }
+        prevX = x; prevY = y;
+      }
+    }
+    ctx.restore();
+  }
+
+  // Faixas claras que ondulam abaixo da superficie (como causticas num tanque
+  // escuro), recortadas pela forma do liquido.
+  function drawCaustics(ctx, left, right, top, bottom) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(left, bottom);
+    ctx.lineTo(left, boundaryY(left, top));
+    for (let x = left; x <= right; x += 40) ctx.lineTo(x, boundaryY(x, top));
+    ctx.lineTo(right, bottom);
+    ctx.closePath();
+    ctx.clip();
+    ctx.lineCap = 'round';
+    for (let band = 0; band < 3; band++) {
+      const depth = 9 + band * 11;
+      const speed = .35 + band * .12;
+      ctx.lineWidth = 2.2 - band * .4;
+      ctx.strokeStyle = band === 0 ? '#d45a92' : band === 1 ? '#a8396f' : '#7a2f5f';
+      ctx.beginPath();
+      let first = true;
+      for (let x = left; x <= right; x += 10) {
+        const y = top + depth
+          + Math.sin(x * .017 + elapsed * speed * 2 + band * 1.3) * 3.2
+          + Math.sin(x * .0065 - elapsed * speed + band) * 2.4;
+        if (first) { ctx.moveTo(x, y); first = false; } else ctx.lineTo(x, y);
+      }
+      ctx.globalAlpha = .16 - band * .035;
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function drawBubbles(ctx, left, right, top, bottom) {
+    const depth = Math.max(40, bottom - top);
+    const firstTile = Math.floor((left - OVERSCAN) / TILE_WIDTH);
+    const lastTile = Math.floor((right + OVERSCAN) / TILE_WIDTH);
+    ctx.save();
+    for (let tile = firstTile; tile <= lastTile; tile++) {
+      const tileX = tile * TILE_WIDTH;
+      for (const b of bubbles) {
+        const x0 = tileX + b.x;
+        if (x0 < left - 20 || x0 > right + 20) continue;
+        const t = positiveModulo(elapsed + b.offset, b.period) / b.period; // 0..1
+        const rise = Math.min(1, t / .82);
+        const y = bottom - rise * (depth - 2) + 8;
+        const surface = boundaryY(x0, top);
+        if (t < .82) {
+          const x = x0 + Math.sin(elapsed * 2.1 + b.wobble) * 1.6;
+          const yy = Math.max(surface + 3, y);
+          const r = b.radius * (.6 + rise * .5);
+          ctx.globalAlpha = .22 + rise * .2;
+          ctx.strokeStyle = '#ff9fc6';
+          ctx.lineWidth = .8;
+          ctx.beginPath();
+          ctx.arc(x, yy, r, 0, TAU);
+          ctx.stroke();
+          ctx.globalAlpha *= .5;
+          ctx.fillStyle = '#ffd6e8';
+          ctx.beginPath();
+          ctx.arc(x - r * .35, yy - r * .35, r * .3, 0, TAU);
+          ctx.fill();
+        } else {
+          // estouro: anel de ondulacao que abre e some na superficie
+          const k = (t - .82) / .18;
+          ctx.globalAlpha = .35 * (1 - k);
+          ctx.strokeStyle = '#ffb7d4';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.ellipse(x0, surface + 1, 2 + k * 11, .8 + k * 3, 0, 0, TAU);
+          ctx.stroke();
+        }
+      }
+    }
+    ctx.restore();
   }
 
   function drawFogLayer(ctx, left, right, top, bottom, layer, color, alpha) {
@@ -211,8 +336,11 @@ export function createNecroticZone({ seed = DEFAULT_SEED, enabled = true } = {})
     drawFogLayer(ctx, left, right, top, bottom, 1, '#8f2854', .26);
     drawFogLayer(ctx, left, right, top, bottom, 2, '#592044', .25);
     drawFogLayer(ctx, left, right, top, bottom, 3, '#34152f', .27);
+    drawCaustics(ctx, left, right, top, bottom);
     drawHyphae(ctx, left, right, top, bottom);
     drawSpores(ctx, left, right, top, bottom);
+    drawBubbles(ctx, left, right, top, bottom);
+    drawSurfaceSheen(ctx, left, right, top);
     ctx.restore();
   }
 
