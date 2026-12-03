@@ -478,11 +478,13 @@ test('o cooldown por instância segura repetição na mesma colônia', () => {
 
 test('o cooldown global vale entre instâncias diferentes', () => {
   const { gameAudio, bio } = harness();
+  // O som de ligacao do ferro e longo (3 s) e toca dentro da calmaria: o
+  // cooldown global subiu para 1,2 s para ele nao se empilhar (3/12/2026).
   bio.play('pseudomonasIronBind', PERTO);
   bio.play('pseudomonasIronBind', PERTO);
-  assert.equal(gameAudio.played.length, 1, 'cooldown global de 0,12 s');
-  bio.update(0.2);
-  bio.play('pseudomonasIronBind', PERTO);
+  assert.equal(gameAudio.played.length, 1, 'cooldown global de 1,2 s');
+  for (let i = 0; i < 6; i++) bio.update(0.25); // o passo do relogio e limitado a 0,25 s
+  bio.play('pseudomonasIronBind', { x: PERTO.x + 40, y: PERTO.y });
   assert.equal(gameAudio.played.length, 2);
 });
 

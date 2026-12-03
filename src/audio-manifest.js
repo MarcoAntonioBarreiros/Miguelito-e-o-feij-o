@@ -270,6 +270,15 @@ const CORE_TRACKS = Object.freeze({
     defaultGain: 0.45,
     preload: 'auto',
   }),
+  playerDash: Object.freeze({
+    id: 'playerDash',
+    src: `${FX}fx_player_dash.ogg`,
+    kind: 'fx',
+    loop: false,
+    // O Dash dura 0,16 s; o arquivo foi cortado em 1,2 s com fade na cauda.
+    defaultGain: 0.5,
+    preload: 'auto',
+  }),
   playerDamage: Object.freeze({
     id: 'playerDamage',
     src: `${FX}fx_player_damage_arcade.ogg`,
@@ -415,7 +424,9 @@ const BIOLOGICAL_TRACK_DEFS = [
 
   // ---- Pseudomonas e sideróforos ------------------------------------------
   ['pseudomonasSiderophoreLaunch', 'fx_pseudomonas_siderophore_launch', 'fx', 0.30, 'pseudomonas'],
-  ['pseudomonasIronBind', 'fx_pseudomonas_iron_bind', 'fx', 0.42, 'pseudomonas'],
+  // Som de absorcao trocado (Marco, 3/12/2026): a ligacao do ferro acontece
+  // dentro da calmaria e o antigo era agudo demais para o clima dela.
+  ['pseudomonasIronBind', 'fx_pseudomonas_iron_bind_calm', 'fx', 0.32, 'pseudomonas'],
   ['pseudomonasIronDelivery', 'fx_pseudomonas_iron_delivery', 'fx', 0.44, 'pseudomonas'],
   ['pseudomonasSuppression', 'loop_pseudomonas_suppression', 'loop', 0.08, 'pseudomonas'],
 
@@ -598,7 +609,7 @@ export const BIOLOGICAL_COOLDOWNS = Object.freeze({
   mycorrhizaRootContact: Object.freeze({ perInstance: 0.18, global: 0 }),
   azospirillumStepMature: Object.freeze({ perInstance: 0.10, global: 0 }),
   phosphateDissolvePartial: Object.freeze({ perInstance: 0.18, global: 0 }),
-  pseudomonasIronBind: Object.freeze({ perInstance: 0, global: 0.12 }),
+  pseudomonasIronBind: Object.freeze({ perInstance: 2.5, global: 1.2 }),
   pseudomonasIronDelivery: Object.freeze({ perInstance: 0, global: 0.12 }),
 });
 

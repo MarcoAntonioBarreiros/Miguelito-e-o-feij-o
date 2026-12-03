@@ -365,6 +365,7 @@ export function createPhysicsSystem({ state, input, entities, hud, audio }) {
     ) {
       player.dashTime = .16;
       player.dashCooldown = .82 * (player.dashCooldownMultiplier || 1);
+      audio.playFx?.('playerDash', { gain: 1, rate: 1 });
       // O Dash tem prioridade sobre a propulsão e trava a reativação até o
       // próximo pouso — senão daria propulsor → dash → propulsor na mesma
       // sequência aérea. A energia restante é PRESERVADA: o jogador não perde a
