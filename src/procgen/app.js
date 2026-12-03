@@ -87,6 +87,7 @@ import { GEOMETRY_ENABLED } from '../render/geometry-preference.js';
 import { vfxParticles } from '../render/vfx-particles.js';
 import { physicsVfx } from '../render/physics-vfx-director.js';
 import { inhibitionHalo } from '../render/inhibition-halo.js';
+import { drawContactShadow } from '../render/contact-shadow.js';
 import { drawThreatRadar } from '../render/threat-radar.js';
 import { installLowTunnels, lowTunnelDiagnostics } from './low-tunnels.js';
 const coarsePointerQuery = window.matchMedia?.('(pointer: coarse)');
@@ -2204,6 +2205,8 @@ function drawWorldLayers25D(layer) {
     });
     layerSwitch.target(layer.fx);
     withCamera(layer.fx, fx => {
+      // sombra de contato do Miguelito: por cima do terreno, por baixo dos organismos
+      drawContactShadow(fx, sim.state);
       renderer.drawWorld({ skipHazards: true });
       rhizoctoniaControl.render(fx);
       ralstoniaControl.render(fx);
@@ -2606,6 +2609,7 @@ function renderWorld() {
       ctx.restore();
     }
     lighting?.renderPlatformDepth(ctx);
+    drawContactShadow(ctx, sim.state);
     drawPhysicsMatter(ctx);
     rhizoctoniaControl.render(ctx);
     ralstoniaControl.render(ctx);
@@ -2665,6 +2669,7 @@ function renderWorldProfiled() {
     P.run('final/superficie', () => phaseFinale.renderWorldLayer(ctx));
     if (!skip.terreno) P.run('terreno (plataformas)', () => { sim.state.level.traversalDebugVisible = showDebug; platformVisuals.drawWorld(ctx); });
     if (!skip.luz) P.run('profundidade das plataformas (luz)', () => lighting?.renderPlatformDepth(ctx));
+    P.run('sombra de contato', () => drawContactShadow(ctx, sim.state));
     P.run('materia com fisica (torroes, fragmentos)', () => drawPhysicsMatter(ctx));
     const subs = [
       ['rhizoctoniaControl', rhizoctoniaControl], ['ralstoniaControl', ralstoniaControl],

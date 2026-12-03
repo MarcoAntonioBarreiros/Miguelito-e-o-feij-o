@@ -1158,7 +1158,7 @@ html.tutorial-open .phase-lab-toggle, html.tutorial-open .phase-lab { display: n
   </div>
 
   <script>
-window.__BEANS_BUILD__ = {"commit":"3ff03f0","subject":"2,5D: plâncton discreto — névoa inteira, sem brilho próprio, desfoque ho","builtAt":"2026-12-03 18:58"};
+window.__BEANS_BUILD__ = {"commit":"59534c8","subject":"2,5D plâncton: desfoque conserva energia por espessura (forma fina some ","builtAt":"2026-12-03 19:11"};
 (() => {
 'use strict';
 const __modules = {
@@ -1225,6 +1225,7 @@ const { GEOMETRY_ENABLED } = __require("src/render/geometry-preference.js");
 const { vfxParticles } = __require("src/render/vfx-particles.js");
 const { physicsVfx } = __require("src/render/physics-vfx-director.js");
 const { inhibitionHalo } = __require("src/render/inhibition-halo.js");
+const { drawContactShadow } = __require("src/render/contact-shadow.js");
 const { drawThreatRadar } = __require("src/render/threat-radar.js");
 const { installLowTunnels, lowTunnelDiagnostics } = __require("src/procgen/low-tunnels.js");
 const coarsePointerQuery = window.matchMedia?.('(pointer: coarse)');
@@ -3331,6 +3332,8 @@ function drawWorldLayers25D(layer) {
     });
     layerSwitch.target(layer.fx);
     withCamera(layer.fx, fx => {
+      // sombra de contato do Miguelito: por cima do terreno, por baixo dos organismos
+      drawContactShadow(fx, sim.state);
       renderer.drawWorld({ skipHazards: true });
       rhizoctoniaControl.render(fx);
       ralstoniaControl.render(fx);
@@ -3733,6 +3736,7 @@ function renderWorld() {
       ctx.restore();
     }
     lighting?.renderPlatformDepth(ctx);
+    drawContactShadow(ctx, sim.state);
     drawPhysicsMatter(ctx);
     rhizoctoniaControl.render(ctx);
     ralstoniaControl.render(ctx);
@@ -3792,6 +3796,7 @@ function renderWorldProfiled() {
     P.run('final/superficie', () => phaseFinale.renderWorldLayer(ctx));
     if (!skip.terreno) P.run('terreno (plataformas)', () => { sim.state.level.traversalDebugVisible = showDebug; platformVisuals.drawWorld(ctx); });
     if (!skip.luz) P.run('profundidade das plataformas (luz)', () => lighting?.renderPlatformDepth(ctx));
+    P.run('sombra de contato', () => drawContactShadow(ctx, sim.state));
     P.run('materia com fisica (torroes, fragmentos)', () => drawPhysicsMatter(ctx));
     const subs = [
       ['rhizoctoniaControl', rhizoctoniaControl], ['ralstoniaControl', ralstoniaControl],
@@ -60740,6 +60745,63 @@ function createPhysicsParticles() {
 
 const physicsParticles = createPhysicsParticles();
 Object.assign(__exports, { createPhysicsParticles, physicsParticles });
+},
+"src/render/contact-shadow.js": (__exports, __require) => {
+// Sombra de contato: oclusao de ambiente debaixo dos pes do Miguelito.
+//
+// Nao depende das luzes dinamicas (o 2,5D projeta as suas): e a mancha escura
+// que qualquer corpo apoiado deixa no solo. Encolhe e clareia com a altura do
+// salto e volta cheia ao pousar — e isso que "cola" o personagem no chao.
+// Desenhada por cima do terreno e por baixo dos organismos, cortada aos
+// limites da plataforma (nao pendura na beirada).
+const TAU = Math.PI * 2;
+
+const REACH = 170;   // altura (px) acima da qual a sombra some
+
+function platformUnder(level, cx, feetY, prefer) {
+  if (prefer && cx >= prefer.x && cx <= prefer.x + prefer.w) return prefer;
+  let best = null;
+  for (const p of level.platforms || []) {
+    if (p.recovery && level.recoveryPlatformsDisabled) continue;
+    if (cx < p.x || cx > p.x + p.w) continue;
+    if (p.y < feetY - 6) continue;
+    if (!best || p.y < best.y) best = p;
+  }
+  return best;
+}
+
+function drawContactShadow(ctx, state) {
+  const player = state?.player;
+  const level = state?.level;
+  if (!player || !level || !player.alive || state.introFall) return;
+  const cx = player.x + player.w / 2;
+  const feetY = player.y + player.h;
+  const plat = platformUnder(level, cx, feetY, player.onGround ? player.supportPlatform : null);
+  if (!plat) return;
+  const height = Math.max(0, plat.y - feetY);
+  if (height > REACH) return;
+  const k = 1 - height / REACH;            // 1 no chao, 0 longe
+  const rx = player.w * (.55 + .3 * k);
+  const ry = rx * .34;
+  const alpha = .24 + .46 * k * k;
+  const y = plat.y + 1;
+  ctx.save();
+  ctx.translate(-(state.cameraX || 0), 0);
+  // nao pendura na beirada: corta a largura da plataforma
+  ctx.beginPath();
+  ctx.rect(plat.x - 2, plat.y - 8, plat.w + 4, 30);
+  ctx.clip();
+  const g = ctx.createRadialGradient(cx, y, 0, cx, y, rx);
+  g.addColorStop(0, `rgba(8,4,2,${alpha})`);
+  g.addColorStop(.55, `rgba(8,4,2,${alpha * .6})`);
+  g.addColorStop(1, 'rgba(8,4,2,0)');
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.ellipse(cx, y, rx, ry, 0, 0, TAU);
+  ctx.fill();
+  ctx.restore();
+}
+Object.assign(__exports, { drawContactShadow });
 },
 "src/render/threat-radar.js": (__exports, __require) => {
 // Radar de patogenos: sinal na borda da tela para cada ameaca fora do quadro.
