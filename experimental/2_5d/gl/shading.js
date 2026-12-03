@@ -37,6 +37,7 @@ export function createSharedUniforms() {
     // umidade global (filmes de agua no terreno): 0 = seco
     uMoisture: { value: 1 },
     uShowMoisture: { value: 0 },
+    uSheets: { value: Array.from({ length: 8 }, () => new THREE.Vector4()) },
     // posicao da camera no mundo GL (para o reflexo do filme de agua)
     uEye: { value: new THREE.Vector3(0, 0, 1000) },
   };
@@ -122,18 +123,47 @@ float vnoise(vec2 p) {
 }
 // Umidade 0..1 num ponto do mundo: manchas de filme de agua que se deslocam
 // devagar (a agua escorre). Quem chama modula pela geometria (reentrancias).
-float moistureAt(vec2 wxy) {
+// Ruido bruto (0..1) das manchas; quem chama binariza com borda definida —
+// uma mancha de agua tem contorno, nao e um degrade.
+float moistureNoise(vec2 wxy) {
   vec2 p = wxy * vec2(.021, .03) + vec2(0.0, uTime * .02);
-  float n = vnoise(p) * .55 + vnoise(p * 2.9 + 3.1) * .3 + vnoise(p * 7.1 + 9.7) * .15;
-  return smoothstep(.5, .74, n);
+  return vnoise(p) * .55 + vnoise(p * 2.9 + 3.1) * .3 + vnoise(p * 7.1 + 9.7) * .15;
+}
+float moistureAt(vec2 wxy) {
+  float n = moistureNoise(wxy);
+  // borda de ~2 px: o ruido varia ~.01 por pixel na escala usada (sem fwidth,
+  // que nao existe neste perfil de GLSL)
+  return smoothstep(.55, .57, n);
+}
+// Laminas de agua formadas pelas gotas no topo das plataformas: (x, y_gl,
+// meia-largura, forca). Devolve a forca da lamina no ponto e, em edge, a
+// linha de borda (o rebordo brilhante da lamina).
+uniform vec4 uSheets[8];
+float sheetAt(vec3 wp, out float edge) {
+  float best = 0.0; edge = 0.0;
+  for (int i = 0; i < 8; i++) {
+    vec4 q = uSheets[i];
+    if (q.w <= 0.0) continue;
+    float dx = abs(wp.x - q.x);
+    float dy = q.y - wp.y;            // positivo = abaixo da superficie (y GL cresce para cima)
+    float inX = 1.0 - smoothstep(q.z - 2.0, q.z + 1.0, dx);
+    float inY = smoothstep(-3.0, 0.0, dy) * (1.0 - smoothstep(5.0, 8.0, dy));
+    float v = q.w * inX * inY;
+    best = max(best, v);
+    float ring = smoothstep(q.z - 4.0, q.z - 1.5, dx) * (1.0 - smoothstep(q.z - .5, q.z + 1.0, dx));
+    edge = max(edge, q.w * ring * inY);
+  }
+  return best;
 }
 
 // wrap: 0 = lambert, 1 = a luz envolve tudo. spec: forca do brilho curto,
 // shine: expoente do brilho (24 = fosco-umido; 100+ = filme de agua),
 // viewDep: 0 = brilho fixo (vista ortogonal), 1 = o reflexo segue a posicao da
 // camera (uEye) — e assim que um filme de agua "anda" quando a camera anda.
-vec3 accumulateLightAtEx(vec3 wp, vec3 N, float wrap, float spec, float shine, float viewDep, vec2 suv, out vec3 rim) {
-  vec3 V = mix(vec3(0.0, 0.0, 1.0), normalize(uEye - wp), viewDep);
+vec3 accumulateLightAtEx(vec3 wp, vec3 N, float wrap, float spec, float shine, float aniso, vec2 suv, out vec3 rim) {
+  // aniso: 0 = brilho redondo; 1 = alongado na horizontal (filme de agua numa
+  // superficie quase plana vista de lado reflete a luz como um risco)
+  vec3 V = vec3(0.0, 0.0, 1.0);
   vec3 sum = vec3(0.0);
   rim = vec3(0.0);
   for (int i = 0; i < MAX_LIGHTS; i++) {
@@ -161,6 +191,7 @@ vec3 accumulateLightAtEx(vec3 wp, vec3 N, float wrap, float spec, float shine, f
     vec3 c = lc.rgb * att * sh * (1.0 - .8 * necroAt(wp));
     sum += c * diff;
     vec3 H = normalize(l + V);
+    H = normalize(vec3(H.x * mix(1.0, .3, aniso), H.y, H.z));
     sum += c * spec * pow(max(dot(N, H), 0.0), shine);
     // contraluz: a borda virada para a luz acende (leitura de silhueta)
     float edge = 1.0 - clamp(N.z, 0.0, 1.0);

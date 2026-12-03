@@ -35,7 +35,7 @@ export const DEFAULT_TUNING = {
   // como esta (escurecimento + orvalho) nao muda a cena o bastante para ficar
   // ligada por padrao; o slider continua para quem quiser.
   exposure: 1.1, ambient: 1.4, lights: 1.95, spriteLight: .55, rim: 3, soil: 1, bloom: 1.15, emission: 1, shafts: 2.1, fog: .6,
-  penumbra: 1.3, moisture: 0,
+  penumbra: 1.3, moisture: 0, liquidReflect: 1,
   // luz que nasce da biologia (nodulo, sideroforo, arbusculo, biofilme) e
   // intensidade do clima de cor por fase — calibrados no painel
   bioLight: 1, mood: 1,
@@ -110,16 +110,21 @@ void main() {
   // dentro do torrao (cover > 0): crosta de cima inclusive — e la que a luz
   // bate e que o molhado se ve; raiz fina e borda externa ficam secas
   float wet = uSky > 0.0 ? uMoisture * moistureAt(wp.xy) * smoothstep(.02, .22, cover) : 0.0;
-  wet = clamp(wet, 0.0, 1.0);
+  // laminas de agua das gotas (topo das plataformas): molhado total + rebordo
+  float sheetEdge = 0.0;
+  float sheet = uSky > 0.0 ? sheetAt(wp, sheetEdge) : 0.0;
+  wet = clamp(max(wet, sheet), 0.0, 1.0);
   // terra molhada: mais escura e puxada para o azul; o brilho vem SO das
   // luzes (especular curto e duro, na cor da luz) e do orvalho (pontos
   // desenhados fora do shader, que acendem perto das luzes). O "reflexo que
   // anda com a camera" nao existe numa vista lateral de plano: a camera so
   // translada e as normais olham para ela — nao se ve, entao saiu.
-  albedo *= mix(vec3(1.0), vec3(.62, .74, .92), wet);
+  albedo *= mix(vec3(1.0), vec3(.58, .7, .9), wet);
   vec3 rim;
-  vec3 light = accumulateLightEx(wp, N, uWrap, uSpec + 4.0 * wet, mix(24.0, 56.0, wet), 0.0, rim);
-  vec3 wetSheen = vec3(0.0);
+  // nas manchas o brilho e alongado (aniso) e duro; o rebordo da lamina ganha
+  // um fio claro proporcional a luz que chega (nao brilha no escuro)
+  vec3 light = accumulateLightEx(wp, N, uWrap, uSpec + 5.0 * wet, mix(24.0, 48.0, wet), wet, rim);
+  vec3 wetSheen = sheetEdge * (light + uAmbient * .6) * vec3(.75, .9, 1.0) * 1.4;
   if (uShowMoisture > .5) { gl_FragColor = vec4(mix(vec3(.08), vec3(0.0, 1.0, 1.0), wet) * c.a, c.a); return; }
   // oclusao de cavidade: o miolo do volume recebe menos luz ambiente que a borda
   float dome = textureLod(uMap, vUv, uLodVolume + 1.0).a;
@@ -386,6 +391,10 @@ uniform float uMoodSat;
 // intensidade); uViewport = tamanho do jogo em pixels
 uniform vec4 uCalm[4];
 uniform vec2 uViewport;
+// liquido necrotico: ate 4 faixas em pixels do jogo (x0, x1, y da superficie,
+// profundidade do reflexo); a superficie reflete o que esta acima dela
+uniform vec4 uLiquid[4];
+uniform float uLiquidReflect;
 varying vec2 vUv;
 float calmWeight(vec2 uv) {
   vec2 px = vec2(uv.x, 1.0 - uv.y) * uViewport;
@@ -419,6 +428,30 @@ void main() {
   col.r = texture(uScene, uv + cc * ca).r;
   col.g = texture(uScene, uv).g;
   col.b = texture(uScene, uv - cc * ca).b;
+  // reflexo na superficie do liquido necrotico: espelho vertical do que esta
+  // acima, ondulado pelo tempo, mais forte junto da superficie e sumindo com
+  // a profundidade; tingido de roxo porque o liquido absorve
+  if (uLiquidReflect > 0.0) {
+    vec2 px = vec2(uv.x, 1.0 - uv.y) * uViewport;
+    for (int i = 0; i < 4; i++) {
+      vec4 q = uLiquid[i];
+      if (q.w <= 0.0) continue;
+      if (px.x < q.x || px.x > q.y) continue;
+      float below = px.y - q.z;
+      if (below < 0.0 || below > q.w) continue;
+      float wave = sin(px.x * .035 + uTime * 1.7) * 2.2 + sin(px.x * .011 - uTime * .9) * 3.5;
+      float wobble = sin(px.x * .09 + uTime * 2.3 + below * .12) * (1.0 + below * .04);
+      // espelho comprimido (1 px abaixo = 1,8 px acima): a faixa de liquido e
+      // baixa e, a 1:1, so refletiria o que esta a poucos px da superficie
+      vec2 rpx = vec2(px.x + wobble, q.z - below * 1.8 + wave);
+      vec2 ruv = vec2(rpx.x / uViewport.x, 1.0 - rpx.y / uViewport.y);
+      if (ruv.y < 0.0 || ruv.y > 1.0) continue;
+      vec3 refl = texture(uScene, ruv).rgb;
+      float k = (1.0 - smoothstep(0.0, q.w, below)) * uLiquidReflect;
+      k *= .3 + .7 * smoothstep(0.0, 6.0, below);
+      col = mix(col, refl * vec3(.95, .55, .85) + col * vec3(.2, .08, .18), k * .75);
+    }
+  }
   col *= uExposure;
   vec3 mapped = shoulder(col);
   // grade: sombras puxadas para verde-azulado, luzes levemente quentes
@@ -1019,6 +1052,8 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
       uMoodShadow: { value: new THREE.Vector3(.92, 1.02, 1.06) },
       uMoodLight: { value: new THREE.Vector3(1.04, 1.0, .95) },
       uMoodVignette: { value: 0 }, uMoodSat: { value: 1 },
+      uLiquid: { value: Array.from({ length: 4 }, () => new THREE.Vector4()) },
+      uLiquidReflect: { value: 1 },
       uCalm: { value: [0, 1, 2, 3].map(() => new THREE.Vector4(0, 0, 0, 0)) },
       uViewport: { value: new THREE.Vector2(W, H) },
     },
@@ -1236,10 +1271,42 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
   // nucleos emissivos — custo nulo; a quantidade segue a umidade do painel.
   const drips = [];
   let dripTime = null;
+  // Laminas de agua no topo das plataformas: cada gota que pousa cria ou
+  // engorda uma; elas secam em ~45 s. Lidas pelo shader (uSheets).
+  const sheets = [];
+  function addSheet(x, y) {
+    const near = sheets.find(sh => Math.abs(sh.y - y) < 1 && Math.abs(sh.x - x) < sh.halfW + 22);
+    if (near) {
+      // engorda para o lado da gota e recarrega
+      near.x += (x - near.x) * .25;
+      near.halfW = Math.min(64, near.halfW + 7);
+      near.strength = 1;
+      return near;
+    }
+    if (sheets.length >= 8) sheets.sort((a, b) => a.strength - b.strength).shift();
+    const sh = { x, y, halfW: 9, strength: 1 };
+    sheets.push(sh);
+    return sh;
+  }
+  function updateSheets(dt) {
+    for (let i = sheets.length - 1; i >= 0; i--) {
+      const sh = sheets[i];
+      sh.strength -= dt / 45;
+      if (sh.strength < .35) sh.halfW = Math.max(4, sh.halfW - dt * 1.2);
+      if (sh.strength <= 0) sheets.splice(i, 1);
+    }
+    const u = shared.uSheets.value;
+    for (let i = 0; i < u.length; i++) {
+      const sh = sheets[i];
+      if (!sh) { u[i].set(0, 0, 0, 0); continue; }
+      u[i].set(sh.x, -sh.y, sh.halfW, Math.min(1, sh.strength * 1.3));
+    }
+  }
   function collectDrips(time, camCX, camCY, visW, visH) {
     const dt = dripTime === null ? 0 : Math.min(.1, Math.max(0, time - dripTime));
     dripTime = time;
     const moisture = tuning.moisture;
+    updateSheets(dt);
     if (!(moisture > 0)) { drips.length = 0; return; }
     const level = state.level || {};
     const plats = level.platforms || [];
@@ -1271,7 +1338,7 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
           if (d.x < p.x || d.x > p.x + p.w) continue;
           if (p.y >= d.y && p.y <= ny) { if (!landed || p.y < landed.y) landed = p; }
         }
-        if (landed) { d.y = landed.y; d.stage = 2; d.t = 0; }
+        if (landed) { d.y = landed.y; d.stage = 2; d.t = 0; addSheet(d.x, landed.y); }
         else d.y = ny;
         if (d.y > y1 + 40) { drips.splice(i, 1); continue; }
         // o rastro: a gota e um ponto com uma cauda curta para cima
@@ -1781,6 +1848,14 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
         slots[i].set((zone.x - camX) * zoom, (zone.y - camY) * zoom, zone.radius * zoom, zone.intensity);
       }
       finalPass.material.uniforms.uViewport.value.set(W, H);
+      const liq = finalPass.material.uniforms.uLiquid.value;
+      const hazards = (state.level?.hazards || []).filter(h => h.x + h.w > camX && h.x < camX + W / zoom).slice(0, 4);
+      for (let i = 0; i < liq.length; i++) {
+        const h = hazards[i];
+        if (!h) { liq[i].set(0, 0, 0, 0); continue; }
+        liq[i].set((h.x - camX) * zoom, (h.x + h.w - camX) * zoom, (h.y - camY) * zoom, 90 * zoom);
+      }
+      finalPass.material.uniforms.uLiquidReflect.value = tuning.liquidReflect ?? 1;
     }
     for (const b of batches.values()) {
       b.mesh.material.uniforms.uLightScale.value = tuning.spriteLight;
@@ -1860,6 +1935,7 @@ const PANEL_SLIDERS = [
   ['fog', 'Névoa de profundidade', 0, 3, .05],
   ['penumbra', 'Penumbra das sombras (0 = dura)', 0, 2, .05],
   ['moisture', 'Umidade (filmes de água, gotas)', 0, 3, .05],
+  ['liquidReflect', 'Reflexo no líquido necrótico', 0, 2, .05],
   ['bioLight', 'Luz da biologia (nódulo, sideróforo, arbúsculo, biofilme)', 0, 3, .05],
   ['mood', 'Clima da fase (temperatura, névoa, vinheta)', 0, 3, .05],
 ];
