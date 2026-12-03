@@ -35,7 +35,7 @@
     "test:signature": "node --test tests/signature-challenge.test.js",
     "test:meloidogyne": "node --test tests/meloidogyne-female-senescence.test.js",
     "test:rhizoctonia-mycelium": "node --test tests/rhizoctonia-mycelium.test.js",
-    "test:phase-six": "node --test tests/phase-six-tutorial.test.js",
+    "test:phase-six": "node --test tests/phase-six-tutorial.test.js tests/phase-six-practice-focus.test.js",
     "test:phase-two-fbn": "node --test tests/phase-two-fbn-gate.test.js",
     "test:phase-seven-deposit": "node --test tests/phase-seven-deposit-gate.test.js tests/phase-seven-mycorrhiza-guarantee.test.js",
     "test:hud": "node --test tests/hud-visual-weight.test.js",

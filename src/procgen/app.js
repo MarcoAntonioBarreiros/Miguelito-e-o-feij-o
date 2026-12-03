@@ -312,6 +312,7 @@ const OBJECTIVE_LABELS = {
   averageVascularTransport: 'Preserve o transporte vascular',
   preservedVascularRootCount: 'Preserve raízes com transporte funcional',
   recoveredRootCount: 'Recupere uma raiz danificada',
+  neutralizedRhizoctoniaCount: 'Neutralize dois focos de Rhizoctonia com Trichoderma',
   rootPhosphateStock: 'Entregue fósforo à raiz-alvo',
   solubilizedPhosphateDepositCount: 'Solubilize o depósito de fosfato',
   totalFixationRate: 'Ative a fixação de nitrogênio',
