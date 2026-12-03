@@ -61,7 +61,10 @@ uniform float uRim;
 uniform float uGlow;
 uniform float uSky;        // terreno: quanto escurece com a terra acima do pixel
 uniform float uPremult;    // 1 = camada veio da GPU (cor pre-multiplicada)
+uniform float uDecode;     // 1 = textura RGBA8 comum: converte sRGB->linear aqui
 varying vec2 vUv;
+
+vec3 decodeLayer(vec3 c) { return uDecode > .5 ? pow(c, vec3(2.2)) : c; }
 
 float heightAt(vec2 p) {
   float a = textureLod(uMap, p, uLodVolume).a;
@@ -74,6 +77,7 @@ void main() {
   vec4 c = textureLod(uMap, vUv, uLodBlur);
   if (c.a < .004) discard;
   if (uPremult > .5) c.rgb /= max(c.a, 1e-3);
+  c.rgb = decodeLayer(c.rgb);
   vec3 albedo = c.rgb;
   vec2 e = uTexel * exp2(uLodVolume) * .9;
   float hx = heightAt(vUv + vec2(e.x, 0.0)) - heightAt(vUv - vec2(e.x, 0.0));
@@ -116,7 +120,7 @@ void main() {
   // destacadas e topo de plataforma nao emitem: eram eles que, somados ao
   // bloom, lavavam os sprites em volta.
   vec4 around = textureLod(uMap, vUv, 4.5);
-  float aroundLum = dot(around.rgb, vec3(.2126, .7152, .0722));
+  float aroundLum = dot(decodeLayer(around.rgb), vec3(.2126, .7152, .0722));
   float pointLike = smoothstep(.12, .45, lum * c.a - aroundLum);
   float solid = smoothstep(.5, .9, c.a);
   col += albedo * uGlow * smoothstep(.45, .85, lum) * smoothstep(.15, .45, sat) * pointLike * solid;
@@ -706,9 +710,19 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
     // <canvas> faz a GPU parar ~9 ms por envio no Chrome/Windows (medido:
     // 5 envios = 45 ms, 9 envios = 70-96 ms, qualquer tamanho). O caminho
     // transferToImageBitmap -> texImage2D nao tem essa parada.
-    bitmap: typeof OffscreenCanvas !== 'undefined' && (() => { try { return localStorage.getItem('miguelito:25d:bitmap') !== '0'; } catch (_) { return true; } })(),
+    // (desligado por padrao: no Chrome o ImageBitmap chega invertido na vertical — a tratar)
+    bitmap: typeof OffscreenCanvas !== 'undefined' && (() => { try { return localStorage.getItem('miguelito:25d:bitmap') === '1'; } catch (_) { return false; } })(),
+    // Texturas das camadas como RGBA8 comum em vez de SRGB8_ALPHA8 (a
+    // conversao sRGB->linear passa para o shader). Hipotese: o formato sRGB
+    // tira o envio canvas->textura do caminho rapido da GPU no Chrome/ANGLE.
+    linearLayers: (() => { try { return localStorage.getItem('miguelito:25d:linear-layers') === '1'; } catch (_) { return false; } })(),
+    // Mipmaps das camadas (o relevo da luz le niveis borrados; sem eles a luz
+    // achata — so para medir o custo do generateMipmap por quadro).
+    layerMips: (() => { try { return localStorage.getItem('miguelito:25d:layer-mips') !== '0'; } catch (_) { return true; } })(),
   };
   let builtBitmap = settings.bitmap;
+  let builtLinear = settings.linearLayers;
+  let builtMips = settings.layerMips;
   const gpuTimer = createGpuTimer(renderer.getContext());
   const textures = createTextureCache(renderer);
   let nativeBg = null, nativeTerrain = null;
@@ -730,7 +744,10 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
   function buildLayers() {
     const useBitmap = Boolean(settings.bitmap) && typeof OffscreenCanvas !== 'undefined';
     builtBitmap = useBitmap;
-    const make = (name, opts, scale = 1) => {
+    builtLinear = Boolean(settings.linearLayers);
+    builtMips = Boolean(settings.layerMips);
+    const make = (name, baseOpts, scale = 1) => {
+      const opts = { ...baseOpts, srgb: !builtLinear, mips: builtMips };
       const w = Math.max(2, Math.round(W * scale)), h = Math.max(2, Math.round(H * scale));
       const canvas = useBitmap ? new OffscreenCanvas(w, h) : makeLayerCanvas(w, h);
       // o jogo desenha em pixels logicos (W x H); a escala fica por conta do proxy
@@ -788,6 +805,7 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
         uGlow: { value: o.glow ?? 0 },
         uSky: { value: o.sky ?? 0 },
         uPremult: { value: 0 },
+        uDecode: { value: 0 },
       },
       vertexShader: SCREEN_VERT,
       fragmentShader: LAYER_FRAG,
@@ -874,10 +892,10 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
     meshes.equipment.renderOrder = 52;
     scene.add(meshes.equipment);
     meshes.glow = screenMesh(new THREE.ShaderMaterial({
-      uniforms: { uMap: { value: layers.glow.tex }, uPremult: { value: 0 } },
+      uniforms: { uMap: { value: layers.glow.tex }, uPremult: { value: 0 }, uDecode: { value: 0 } },
       vertexShader: SCREEN_VERT,
-      fragmentShader: `uniform sampler2D uMap; uniform float uPremult; varying vec2 vUv;
-        void main() { vec4 c = texture2D(uMap, vUv); if (c.a < .003) discard; if (uPremult > .5) c.rgb /= max(c.a, 1e-3); gl_FragColor = c; }`,
+      fragmentShader: `uniform sampler2D uMap; uniform float uPremult; uniform float uDecode; varying vec2 vUv;
+        void main() { vec4 c = texture2D(uMap, vUv); if (c.a < .003) discard; if (uPremult > .5) c.rgb /= max(c.a, 1e-3); if (uDecode > .5) c.rgb = pow(c.rgb, vec3(2.2)); gl_FragColor = c; }`,
       transparent: true, depthTest: false, depthWrite: false,
     }));
     meshes.glow.renderOrder = 42;
@@ -1175,7 +1193,7 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
    */
   function renderFrame(drawLayers) {
     const t0 = performance.now();
-    if (!layers || mainCanvas.width !== W || mainCanvas.height !== H || builtScale !== renderScale || builtLayerScale !== layerScale || builtBitmap !== Boolean(settings.bitmap)) rebuild();
+    if (!layers || mainCanvas.width !== W || mainCanvas.height !== H || builtScale !== renderScale || builtLayerScale !== layerScale || builtBitmap !== Boolean(settings.bitmap) || builtLinear !== Boolean(settings.linearLayers) || builtMips !== Boolean(settings.layerMips)) rebuild();
     gpuTimer.begin();
     if (state.level !== lastLevel || (state.level?.seed !== undefined && growthSeed === null)) {
       lastLevel = state.level;
@@ -1250,6 +1268,7 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
     }
     stats.uploadMs = performance.now() - tUp;
     meshes.glow.material.uniforms.uPremult.value = premult ? 1 : 0;
+    for (const m of [meshes.bg, meshes.terrain, meshes.fx, meshes.equipment, meshes.glow]) m.material.uniforms.uDecode.value = builtLinear ? 1 : 0;
     meshes.fx.material.uniforms.uPremult.value = premult ? 1 : 0;
     meshes.equipment.material.uniforms.uPremult.value = premult ? 1 : 0;
     const bgTex = native ? rt.bgNative.texture : layers.bg.tex;
@@ -1601,7 +1620,9 @@ export function mount25DPanel({ renderer25D, isActive, setActive }) {
           </select>
         </label>
         <label><input type="checkbox" data-premult> Envio pré-multiplicado (sem conversão por pixel)</label>
-        <label><input type="checkbox" data-bitmap> Camadas via ImageBitmap (sem parada no envio)</label>
+        <label><input type="checkbox" data-bitmap> Camadas via ImageBitmap (teste; imagem invertida por ora)</label>
+        <label><input type="checkbox" data-linear> Texturas das camadas sem sRGB (decodifica no shader)</label>
+        <label><input type="checkbox" data-mips> Mipmaps das camadas (desligar achata a luz; só para medir)</label>
       </details>
       <details class="cost"><summary>Teste de custo (2D original)</summary>
         <div class="hint">Desmarque uma parte e veja o FPS do 2D original subir: é quanto ela custa neste aparelho.</div>
@@ -1780,6 +1801,16 @@ export function mount25DPanel({ renderer25D, isActive, setActive }) {
     try { localStorage.setItem('miguelito:25d:bitmap', bitmapBox.checked ? '1' : '0'); } catch (_) {}
     bitmapBox.blur();
   });
+  for (const [sel, key, store, def] of [['[data-linear]', 'linearLayers', 'miguelito:25d:linear-layers', false], ['[data-mips]', 'layerMips', 'miguelito:25d:layer-mips', true]]) {
+    const box = panel.querySelector(sel);
+    box.checked = Boolean(renderer25D.settings[key]);
+    box.addEventListener('change', () => {
+      renderer25D.settings[key] = box.checked;
+      try { localStorage.setItem(store, box.checked ? '1' : '0'); } catch (_) {}
+      box.blur();
+    });
+    void def;
+  }
   const premultBox = panel.querySelector('[data-premult]');
   premultBox.checked = Boolean(renderer25D.settings.premult);
   premultBox.addEventListener('change', () => {
@@ -1815,7 +1846,7 @@ export function mount25DPanel({ renderer25D, isActive, setActive }) {
     const gpuText = s.gpuTimerAvailable ? (s.gpuMs === null ? 'GPU …' : `GPU ${s.gpuMs.toFixed(1)} ms`) : 'GPU: sem timer';
     stats.textContent = isActive()
       ? `${fps} fps (2,5D${renderer25D.settings.native ? ' nativo' : ''}) · CPU ${s.ms.toFixed(1)} ms (envio ${(s.uploadMs || 0).toFixed(1)}) · ${gpuText} · ${s.lights} luzes · ${s.sprites} sprites`
-        + ` · camadas ${Math.round(renderer25D.layerScale * 100)}%${renderer25D.settings.bitmap ? ' bitmap' : ' canvas'}`
+        + ` · camadas ${Math.round(renderer25D.layerScale * 100)}%${renderer25D.settings.bitmap ? ' bitmap' : ' canvas'}${renderer25D.settings.linearLayers ? ' rgba8' : ' srgb'}${renderer25D.settings.layerMips ? '' : ' sem-mips'}`
         + (renderer25D.settings.native && s.nativeTerrain ? ` · GPU: ${s.nativeBg.quads + s.nativeTerrain.quads} imagens, ${s.nativeBg.segmentsUsed + s.nativeTerrain.segmentsUsed} camadas de vetor, ${s.uploads} envios` : '')
       : `${fps} fps (2D original)`;
   }, 500);
