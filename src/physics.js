@@ -378,6 +378,8 @@ export function createPhysicsSystem({ state, input, entities, hud, audio }) {
     player.x += player.vx * dt;
     const maxX = level.endX !== undefined ? level.endX : PLAYER_MAX_X;
     player.x = clamp(player.x, 0, maxX - player.w);
+    const wasAirborne = !player.onGround;
+    const impactVy = player.vy;
     player.onGround = false;
     // Quem sustentou o pouso deste quadro. A recarga da mochila usa ESTA
     // referência, não proximidade geométrica: pisar de raspão perto de uma raiz
@@ -476,11 +478,20 @@ export function createPhysicsSystem({ state, input, entities, hud, audio }) {
         }
       }
     }
+    // Pouso com impacto: evento visual (torroes saltam dos pes), proporcional
+    // a velocidade de queda. So quando vinha do ar — andar nao dispara.
+    if (player.onGround && wasAirborne && impactVy > 140) {
+      entities.event?.('land', player.x + player.w / 2, player.y + player.h, { vy: impactVy, vx: player.vx, facing: player.facing });
+    }
     // Pousar libera a trava herdada do Dash/dano da sequência aérea anterior.
     if (player.onGround) player.jetpackLockedUntilGround = false;
     updateJetpackRecharge(player, dt);
 
-    if (player.y > 760 || level.hazards.some(h => rects(player, h))) {
+    const liquid = level.hazards.find(h => rects(player, h));
+    if (player.y > 760 || liquid) {
+      if (liquid && player.alive && state.gameState === 'play') {
+        entities.event?.('necroticFall', player.x + player.w / 2, liquid.y, { liquid, vx: player.vx, vy: player.vy });
+      }
       entities.damagePlayer?.(player.maxVitality || 5, 'queda na zona hostil', { fatal: true, invuln: 0 });
       return;
     }

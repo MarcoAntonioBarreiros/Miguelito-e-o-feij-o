@@ -246,6 +246,7 @@ export function createTrichodermaRhizoctoniaControl({ state, entities, colonies 
     state.player.hope += 5.2;
     entities.burst(point.x, point.y, '#8df0a8', 46, 225);
     entities.burst(point.x, point.y, '#ff8297', 30, 175);
+    entities.event?.('lysis', point.x, point.y, { color: '#ff8297', sporeColor: '#8df0a8' });
     narrate(state, 'tricho.mycoparasitism-done');
   }
 

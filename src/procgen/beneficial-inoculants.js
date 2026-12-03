@@ -177,6 +177,7 @@ export function createBeneficialInoculants({ state, input, ecology, entities }) 
           cloud.recruitedBeneficials.add(agent.id);
           const profile = PROFILES[agent.type];
           entities.burst(agent.x, agent.y, profile.color, 12, 92);
+          entities.event?.('recruit', cloud.x, cloud.y, { color: profile.color, type: agent.type, agentId: agent.id });
           // UMA confirmação por nuvem. Uma nuvem recruta vários agentes no mesmo
           // quadro; um som por célula viraria seis cópias sobrepostas do mesmo
           // arquivo. `alreadyFollowing` acima já garante que renovar o tempo de

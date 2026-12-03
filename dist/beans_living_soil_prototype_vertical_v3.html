@@ -1158,7 +1158,7 @@ html.tutorial-open .phase-lab-toggle, html.tutorial-open .phase-lab { display: n
   </div>
 
   <script>
-window.__BEANS_BUILD__ = {"commit":"90b77a6","subject":"2,5D: reflexo na superfície do líquido necrótico; umidade v2 (manchas co","builtAt":"2026-12-03 16:39"};
+window.__BEANS_BUILD__ = {"commit":"22bc97c","subject":"2,5D: remove a umidade (shader, orvalhos e controle) — decisão do Marco ","builtAt":"2026-12-03 17:22"};
 (() => {
 'use strict';
 const __modules = {
@@ -1223,6 +1223,7 @@ const { createPhaseFinale, FINALE_HARVEST_SECONDS, phaseFinaleSeconds } = __requ
 const { rhizosphereSurfaceY } = __require("src/render/rhizosphere-geometry.js");
 const { GEOMETRY_ENABLED } = __require("src/render/geometry-preference.js");
 const { vfxParticles } = __require("src/render/vfx-particles.js");
+const { physicsVfx } = __require("src/render/physics-vfx-director.js");
 const { drawThreatRadar } = __require("src/render/threat-radar.js");
 const { installLowTunnels, lowTunnelDiagnostics } = __require("src/procgen/low-tunnels.js");
 const coarsePointerQuery = window.matchMedia?.('(pointer: coarse)');
@@ -1981,6 +1982,7 @@ let finaleVfxMode = 'idle';
 // Estado do zoom do primeiro nodulo (ver updateNodulationShowcase).
 const nodShow = { phase: 'idle', site: null, t: 0, from: null, back: 0, stalled: 0, after: 0 };
 window.miguelitoVfx = vfxParticles;
+window.miguelitoPhysicsVfx = physicsVfx;
 const phaseFinale = createPhaseFinale({
   state: sim.state,
   cameraView,
@@ -2584,6 +2586,7 @@ function initGame({ announce = false } = {}) {
   pathogenArrival.reset();
   phaseFinale.reset();
   vfxParticles.clear();
+  physicsVfx.clear();
   finaleVfxMode = 'idle';
   stopNodulationShowcase();
   sim.state.campaign = campaign;
@@ -3347,6 +3350,7 @@ function drawWorldLayers25D(layer) {
       sim.bacillusBioprotection.render(fx);
       sim.phosphateSolubilization.render(fx);
       fixedBlockRuntime.render(fx);
+      drawPhysicsMatter(fx);
       platformVisuals.renderLabel(fx);
       drawNoduleCaption(fx);
     });
@@ -3637,6 +3641,13 @@ function announceLowTunnel() {
 
 function drawEventParticles(target) {
   vfxParticles.render(target, sim.state.cameraX || 0, sim.state.visibleWorldWidth || canvas.width);
+  physicsVfx.particles.render(target, sim.state.cameraX || 0, 'light', sim.state.time || 0);
+}
+// Materia com fisica (torroes, fragmentos, celulas): camada iluminada, na
+// frente do terreno; a parte luminosa (gotas, esporos, aneis) vai com os
+// efeitos de luz em drawEventParticles.
+function drawPhysicsMatter(target) {
+  physicsVfx.particles.render(target, sim.state.cameraX || 0, 'matter', sim.state.time || 0);
 }
 
 function finalRootPoints(goal) {
@@ -3661,7 +3672,7 @@ function updateEventParticles(dt, frozen) {
     if (mode === 'rootPulse') vfxParticles.rootWave(finalRootPoints(sim.state.level?.goal), .9);
     finaleVfxMode = mode;
   }
-  if (!frozen) vfxParticles.update(dt);
+  if (!frozen) { vfxParticles.update(dt); physicsVfx.update(dt, sim.state); }
 }
 
 // Musica da calmaria: entra quando o Miguelito esta dentro de um halo ativo e
@@ -3720,6 +3731,7 @@ function renderWorld() {
       ctx.restore();
     }
     lighting?.renderPlatformDepth(ctx);
+    drawPhysicsMatter(ctx);
     rhizoctoniaControl.render(ctx);
     ralstoniaControl.render(ctx);
     sim.pseudomonasSiderophores.renderDeposits(ctx);
@@ -3778,6 +3790,7 @@ function renderWorldProfiled() {
     P.run('final/superficie', () => phaseFinale.renderWorldLayer(ctx));
     if (!skip.terreno) P.run('terreno (plataformas)', () => { sim.state.level.traversalDebugVisible = showDebug; platformVisuals.drawWorld(ctx); });
     if (!skip.luz) P.run('profundidade das plataformas (luz)', () => lighting?.renderPlatformDepth(ctx));
+    P.run('materia com fisica (torroes, fragmentos)', () => drawPhysicsMatter(ctx));
     const subs = [
       ['rhizoctoniaControl', rhizoctoniaControl], ['ralstoniaControl', ralstoniaControl],
       ['ecology', sim.ecology], ['meloidogyne', sim.meloidogyneLifecycle], ['inoculants', sim.beneficialInoculants],
@@ -8284,6 +8297,12 @@ function createSimulator({
     // Devolve o resultado original (`played` / `queued` / `suppressed` /
     // `rejected`) para quem chama decidir se marca o evento como entregue.
     interactionFx: (trackId, options = {}) => audio.playFx(trackId, options),
+    // Fila de eventos visuais com fisica (render/physics-particles.js): a
+    // simulacao so anota o que aconteceu e onde; o app drena a fila por quadro.
+    // Sem consumidor (testes Node) a fila e esvaziada no passo seguinte.
+    event: (kind, x, y, data = null) => {
+      (state.vfxEvents || (state.vfxEvents = [])).push({ kind, x, y, data });
+    },
     burst: (x, y, color, count, speed) => {
       for (let i = 0; i < count; i++) {
         const angle = Math.random() * Math.PI * 2;
@@ -8469,6 +8488,7 @@ function createSimulator({
     // Antes de qualquer sistema: nenhum loop de uma fase pode atravessar para a
     // seguinte, nem sobreviver a um reinício de campanha.
     entities.audio.stopAll({ fade: 0.20, clearPending: true });
+    state.vfxEvents = [];
     const nextObjectiveAttemptId = (state.level.objectiveProgress?.attemptId || 0) + 1;
     resetPlayer(state.player, state.campaign?.unlocks);
     state.player.alive = true;
@@ -8981,6 +9001,8 @@ function createPhysicsSystem({ state, input, entities, hud, audio }) {
     player.x += player.vx * dt;
     const maxX = level.endX !== undefined ? level.endX : PLAYER_MAX_X;
     player.x = clamp(player.x, 0, maxX - player.w);
+    const wasAirborne = !player.onGround;
+    const impactVy = player.vy;
     player.onGround = false;
     // Quem sustentou o pouso deste quadro. A recarga da mochila usa ESTA
     // referência, não proximidade geométrica: pisar de raspão perto de uma raiz
@@ -9079,11 +9101,20 @@ function createPhysicsSystem({ state, input, entities, hud, audio }) {
         }
       }
     }
+    // Pouso com impacto: evento visual (torroes saltam dos pes), proporcional
+    // a velocidade de queda. So quando vinha do ar — andar nao dispara.
+    if (player.onGround && wasAirborne && impactVy > 140) {
+      entities.event?.('land', player.x + player.w / 2, player.y + player.h, { vy: impactVy, vx: player.vx, facing: player.facing });
+    }
     // Pousar libera a trava herdada do Dash/dano da sequência aérea anterior.
     if (player.onGround) player.jetpackLockedUntilGround = false;
     updateJetpackRecharge(player, dt);
 
-    if (player.y > 760 || level.hazards.some(h => rects(player, h))) {
+    const liquid = level.hazards.find(h => rects(player, h));
+    if (player.y > 760 || liquid) {
+      if (liquid && player.alive && state.gameState === 'play') {
+        entities.event?.('necroticFall', player.x + player.w / 2, liquid.y, { liquid, vx: player.vx, vy: player.vy });
+      }
       entities.damagePlayer?.(player.maxVitality || 5, 'queda na zona hostil', { fatal: true, invuln: 0 });
       return;
     }
@@ -17404,6 +17435,7 @@ function createBeneficialInoculants({ state, input, ecology, entities }) {
           cloud.recruitedBeneficials.add(agent.id);
           const profile = PROFILES[agent.type];
           entities.burst(agent.x, agent.y, profile.color, 12, 92);
+          entities.event?.('recruit', cloud.x, cloud.y, { color: profile.color, type: agent.type, agentId: agent.id });
           // UMA confirmação por nuvem. Uma nuvem recruta vários agentes no mesmo
           // quadro; um som por célula viraria seis cópias sobrepostas do mesmo
           // arquivo. `alreadyFollowing` acima já garante que renovar o tempo de
@@ -30995,6 +31027,9 @@ function createPathogenSurvival({ state, entities, ecology, audio = null }) {
       18 + damage * 8,
       175 + damage * 40,
     );
+    entities.event?.('damage', player.x + player.w / 2, player.y + player.h, {
+      damage, fatal, source, onGround: player.onGround, facing: player.facing,
+    });
 
     if (player.vitality <= 0 || options.fatal) {
       player.vitality = 0;
@@ -56151,6 +56186,7 @@ function createTrichodermaRhizoctoniaControl({ state, entities, colonies }) {
     state.player.hope += 5.2;
     entities.burst(point.x, point.y, '#8df0a8', 46, 225);
     entities.burst(point.x, point.y, '#ff8297', 30, 175);
+    entities.event?.('lysis', point.x, point.y, { color: '#ff8297', sporeColor: '#8df0a8' });
     narrate(state, 'tricho.mycoparasitism-done');
   }
 
@@ -59984,6 +60020,523 @@ function createPainter(view) {
   return { renderWorldLayer, renderOverlay };
 }
 Object.assign(__exports, { renderPhaseFinaleWorldLayer, renderPhaseFinaleOverlay });
+},
+"src/render/physics-vfx-director.js": (__exports, __require) => {
+// Traduz os eventos da simulacao (state.vfxEvents, anotados por
+// entities.event) em particulas com fisica. E o unico lugar que decide "o que
+// acontece visualmente" em cada evento; a simulacao so diz o que ocorreu.
+const { physicsParticles } = __require("src/render/physics-particles.js");
+const NECROTIC = '#a0305f';
+const NECROTIC_DARK = '#6a2452';
+
+function createPhysicsVfxDirector({ particles = physicsParticles } = {}) {
+  const pending = [];   // efeitos agendados {at, fn}
+
+  function schedule(delay, fn) { pending.push({ at: delay, fn }); }
+
+  function handle(ev, state) {
+    const { kind, x, y, data } = ev;
+    if (kind === 'land') {
+      // torroes proporcionais ao impacto; o leque inclina contra o movimento
+      const power = Math.min(1, (data.vy - 140) / 520);
+      const count = Math.round(6 + power * 14);
+      particles.puff(x, y, 4 + Math.round(power * 4), { size: 6 + power * 5, rise: 26 + power * 30 });
+      particles.crumbs(x - 8, y, Math.ceil(count / 2), { power, dir: -.6, spread: .7 });
+      particles.crumbs(x + 8, y, Math.floor(count / 2), { power, dir: .6, spread: .7 });
+      return;
+    }
+    if (kind === 'damage') {
+      if (data.fatal && data.source === 'queda na zona hostil') return; // tratado por necroticFall
+      const count = data.fatal ? 26 : 10 + data.damage * 4;
+      if (data.onGround) {
+        particles.puff(x, y, 4, { size: 7, rise: 30 });
+        particles.crumbs(x, y, count, { power: .8, dir: -data.facing * .8, spread: .8 });
+      }
+      particles.fragments(x, y - 20, data.fatal ? 18 : 6, '#ff8297', { speed: data.fatal ? 260 : 160 });
+      return;
+    }
+    if (kind === 'necroticFall') {
+      // coroa de gotas pesadas do liquido, anel grande na superficie, cuspes tardios
+      const liquid = data.liquid;
+      particles.splash(x, y, 22, NECROTIC, { speed: 470, liquid, spread: .6 });
+      particles.splash(x, y, 16, NECROTIC_DARK, { speed: 330, liquid, spread: .9 });
+      schedule(.28, () => particles.lateDrops(x, y, 4, NECROTIC, liquid));
+      schedule(.55, () => particles.lateDrops(x, y, 3, NECROTIC_DARK, liquid));
+      return;
+    }
+    if (kind === 'lysis') {
+      particles.fragments(x, y, 16, data.color, { speed: 240 });
+      particles.spores(x, y, 22, data.sporeColor, { speed: 80, life: 5 });
+      particles.crumbs(x, y + 6, 6, { power: .5, spread: 1 });
+      return;
+    }
+    if (kind === 'recruit') {
+      const player = state?.player;
+      if (!player) return;
+      const target = () => ({ x: player.x + player.w / 2, y: player.y + player.h / 2 });
+      particles.swarm({ x, y }, target, 7, data.color);
+      return;
+    }
+  }
+
+  function update(dt, state) {
+    const queue = state?.vfxEvents;
+    if (queue && queue.length) {
+      for (const ev of queue) handle(ev, state);
+      queue.length = 0;
+    }
+    for (let i = pending.length - 1; i >= 0; i--) {
+      pending[i].at -= dt;
+      if (pending[i].at <= 0) { const { fn } = pending[i]; pending.splice(i, 1); fn(); }
+    }
+    particles.setLevel(state?.level);
+    particles.update(dt);
+  }
+
+  function clear() { pending.length = 0; particles.clear(); }
+
+  return { update, clear, handle, particles };
+}
+
+const physicsVfx = createPhysicsVfxDirector();
+Object.assign(__exports, { createPhysicsVfxDirector, physicsVfx });
+},
+"src/render/physics-particles.js": (__exports, __require) => {
+// Particulas com fisica: materia que obedece ao terreno.
+//
+// Diferente de vfx-particles.js (luz que voa e some), tudo aqui tem massa:
+// cai com a gravidade do jogo, bate no topo das plataformas, quica, rola, para
+// e fica um tempo no chao antes de sumir. Tres familias:
+//
+//   crumb   torrao/grao de solo — escuro, borda clara em cima (a luz da crosta)
+//   drop    gota de liquido — brilho proprio; ao bater em superficie liquida
+//           abre um anel; ao bater em solo esborra em goticulas
+//   spore   esporo/celula — browniano + deriva, gruda na primeira superficie
+//   cell    celula em enxame (corre-e-cambalhota) convergindo para um alvo
+//
+// Coordenadas de mundo. `update` recebe as plataformas e os hazards da fase;
+// `render` recebe o contexto com a camera aplicada e o passe ('matter' desenha
+// torroes e celulas; 'light' desenha gotas, esporos e aneis — no 2,5D cada
+// passe vai para a camada certa).
+const TAU = Math.PI * 2;
+const MAX = 480;
+const GRAVITY = 900;
+const rand = (a, b) => a + Math.random() * (b - a);
+
+function createPhysicsParticles() {
+  const items = [];
+  const rings = [];      // aneis na superficie de liquido
+  let platforms = [];
+  let hazards = [];
+
+  function setLevel(level) {
+    platforms = level?.platforms || [];
+    hazards = level?.hazards || [];
+  }
+
+  function push(p) {
+    if (items.length >= MAX) items.shift();
+    items.push(p);
+    return p;
+  }
+
+  // ---- geracao --------------------------------------------------------------
+
+  // Torroes saltando de um ponto de contato com o solo. `dir` inclina o leque
+  // (0 = simetrico; sinal = para onde o impulso vai). `power` 0..1.
+  function crumbs(x, y, count, { power = 1, dir = 0, spread = .9, tint = 0 } = {}) {
+    for (let i = 0; i < count; i++) {
+      const a = -Math.PI / 2 + (Math.random() - .5) * 2 * spread + dir * .55;
+      const v = rand(60, 260) * (.55 + power * .8);
+      push({
+        kind: 'crumb', x: x + rand(-6, 6), y: y - 1,
+        vx: Math.cos(a) * v, vy: Math.sin(a) * v,
+        r: rand(1.6, 3.6) * (.8 + power * .4), spin: rand(-6, 6), angle: Math.random() * TAU,
+        rest: 0, restMax: rand(1.6, 3.4), age: 0, tint,
+        shade: Math.random(), bounces: 0,
+      });
+    }
+  }
+
+  // Nuvem de po: discos translucidos que crescem e somem (0.45 s). Leitura do
+  // impacto mesmo quando os torroes ja pousaram.
+  function puff(x, y, count = 5, { color = 'rgba(110,78,48,', size = 7, rise = 30 } = {}) {
+    for (let i = 0; i < count; i++) {
+      push({
+        kind: 'puff', x: x + rand(-10, 10), y: y - rand(0, 4), vx: rand(-45, 45), vy: -rand(rise * .4, rise),
+        r: size * rand(.6, 1.2), grow: rand(22, 40), age: 0, life: rand(.35, .55), color,
+      });
+    }
+  }
+
+  // Fragmentos de hifa/tecido: alongados, mais leves que torroes, caem e
+  // quicam. Cor de quem morreu.
+  function fragments(x, y, count, color, { speed = 220 } = {}) {
+    for (let i = 0; i < count; i++) {
+      const a = Math.random() * TAU;
+      const v = rand(.3, 1) * speed;
+      push({
+        kind: 'fragment', x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 80,
+        len: rand(4, 11), w: rand(1.2, 2.4), angle: Math.random() * TAU, spin: rand(-9, 9),
+        color, rest: 0, restMax: rand(1.2, 2.4), age: 0, bounces: 0,
+      });
+    }
+  }
+
+  // Coroa de gotas de liquido saindo de uma superficie (y = superficie).
+  // `liquid` e o rect do hazard: gotas que voltam para dentro dele abrem anel.
+  function splash(x, y, count, color, { speed = 420, liquid = null, spread = .55 } = {}) {
+    for (let i = 0; i < count; i++) {
+      const a = -Math.PI / 2 + (Math.random() - .5) * 2 * spread;
+      const v = rand(.35, 1) * speed;
+      push({
+        kind: 'drop', x: x + rand(-14, 14), y,
+        vx: Math.cos(a) * v, vy: Math.sin(a) * v,
+        r: rand(1.2, 3.8) * (Math.random() < .35 ? .6 : 1), color, liquid, age: 0, rest: 0, restMax: .35, bounces: 0,
+        sticky: false, lit: true,
+      });
+    }
+    rings.push({ x, y, r: 4, max: 30 + count * 1.2, t: 0, color, liquid });
+  }
+
+  // Gotas tardias (liquido viscoso cuspindo depois do impacto).
+  function lateDrops(x, y, count, color, liquid) {
+    for (let i = 0; i < count; i++) {
+      push({
+        kind: 'drop', x: x + rand(-10, 10), y, vx: rand(-60, 60), vy: rand(-320, -160),
+        r: rand(2.4, 4.4), color, liquid, age: 0, rest: 0, restMax: .35, bounces: 0, sticky: false, lit: true,
+      });
+    }
+  }
+
+  // Esporos: nascem num ponto, derivam com browniano e grudam onde tocam.
+  function spores(x, y, count, color, { speed = 70, life = 5 } = {}) {
+    for (let i = 0; i < count; i++) {
+      const a = Math.random() * TAU;
+      const v = rand(.2, 1) * speed;
+      push({
+        kind: 'spore', x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 20,
+        r: rand(.8, 1.5), color, age: 0, life: life * rand(.7, 1.3), stuck: false, phase: Math.random() * TAU,
+      });
+    }
+  }
+
+  // Enxame: celulas saem de `from` e convergem para `target()` (funcao que
+  // devolve {x,y}) em corre-e-cambalhota. Somem ao chegar.
+  function swarm(from, target, count, color) {
+    for (let i = 0; i < count; i++) {
+      const a = Math.random() * TAU;
+      push({
+        kind: 'cell', x: from.x + Math.cos(a) * rand(0, 26), y: from.y + Math.sin(a) * rand(0, 18),
+        heading: a, speed: rand(110, 190), run: rand(.2, .6), target, color,
+        age: 0, life: 6, len: rand(2.6, 4.2), phase: Math.random() * TAU,
+      });
+    }
+  }
+
+  // ---- fisica ---------------------------------------------------------------
+
+  function landingPlatform(x, prevY, y) {
+    let best = null;
+    for (const p of platforms) {
+      if (x < p.x || x > p.x + p.w) continue;
+      if (prevY <= p.y + 1 && y >= p.y - 1) {
+        if (!best || p.y < best.y) best = p;
+      }
+    }
+    return best;
+  }
+
+  function liquidAt(x, y) {
+    for (const h of hazards) {
+      if (x >= h.x && x <= h.x + h.w && y >= h.y) return h;
+    }
+    return null;
+  }
+
+  function stepHeavy(p, dt) {
+    if (p.rest > 0) {
+      p.rest += dt;
+      return p.rest > p.restMax + .6;
+    }
+    const prevY = p.y;
+    p.vy += GRAVITY * dt;
+    p.vx *= (1 - .6 * dt);
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+    p.angle += p.spin * dt;
+    const liquid = p.kind === 'drop' ? liquidAt(p.x, p.y) : null;
+    if (liquid && p.vy > 0) {
+      rings.push({ x: p.x, y: liquid.y, r: 1.5, max: 6 + p.r * 2.5, t: 0, color: p.color, liquid });
+      return true;
+    }
+    if (p.vy > 0) {
+      const plat = landingPlatform(p.x, prevY, p.y);
+      if (plat) {
+        p.y = plat.y;
+        if (p.kind === 'drop') {
+          // esborra: 2-3 goticulas pequenas e a gota vira mancha curta
+          if (!p.sticky && p.r > 1.6) {
+            for (let i = 0; i < 2; i++) push({
+              kind: 'drop', x: p.x, y: p.y - 1, vx: rand(-90, 90), vy: rand(-150, -60),
+              r: p.r * .45, color: p.color, liquid: null, age: 0, rest: 0, restMax: .3, bounces: 1, sticky: true, lit: p.lit,
+            });
+          }
+          p.rest = .001; p.vx = 0; p.vy = 0;
+          return false;
+        }
+        p.bounces++;
+        if (Math.abs(p.vy) < 70 || p.bounces > 3) {
+          p.rest = .001; p.vy = 0; p.vx = 0; p.spin = 0;
+          p.angle = p.kind === 'fragment' ? (Math.round(p.angle / Math.PI) * Math.PI) : p.angle;
+        } else {
+          p.vy = -p.vy * (p.kind === 'fragment' ? .18 : .28);
+          p.vx *= .55;
+          p.spin *= .5;
+        }
+      }
+    }
+    p.age += dt;
+    return p.age > 6 || p.y > 2200;
+  }
+
+  function stepSpore(p, dt) {
+    p.age += dt;
+    if (p.age > p.life) return true;
+    if (p.stuck) return false;
+    const prevY = p.y;
+    p.vx += (Math.random() - .5) * 240 * dt;
+    p.vy += (Math.random() - .5) * 240 * dt + 14 * dt;
+    p.vx *= (1 - 1.4 * dt); p.vy *= (1 - 1.4 * dt);
+    p.x += p.vx * dt; p.y += p.vy * dt;
+    if (p.vy > 0 && landingPlatform(p.x, prevY, p.y)) { p.stuck = true; p.y = prevY; }
+    return false;
+  }
+
+  function stepCell(p, dt) {
+    p.age += dt;
+    if (p.age > p.life) return true;
+    const t = p.target();
+    const dx = t.x - p.x, dy = t.y - p.y;
+    const d = Math.hypot(dx, dy);
+    if (d < 14) return true;
+    p.run -= dt;
+    if (p.run <= 0) {
+      // cambalhota: nova direcao, puxada para o alvo
+      const want = Math.atan2(dy, dx);
+      p.heading = want + (Math.random() - .5) * 1.6;
+      p.run = rand(.18, .5);
+    }
+    // correcao suave durante a corrida
+    const want = Math.atan2(dy, dx);
+    let diff = want - p.heading; diff = Math.atan2(Math.sin(diff), Math.cos(diff));
+    p.heading += diff * 2.2 * dt;
+    p.x += Math.cos(p.heading) * p.speed * dt;
+    p.y += Math.sin(p.heading) * p.speed * dt;
+    return false;
+  }
+
+  function update(dt) {
+    if (!items.length && !rings.length) return;
+    for (let i = items.length - 1; i >= 0; i--) {
+      const p = items[i];
+      let dead;
+      if (p.kind === 'spore') dead = stepSpore(p, dt);
+      else if (p.kind === 'puff') { p.age += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.r += p.grow * dt; dead = p.age > p.life; }
+      else if (p.kind === 'cell') dead = stepCell(p, dt);
+      else dead = stepHeavy(p, dt);
+      if (dead) items.splice(i, 1);
+    }
+    for (let i = rings.length - 1; i >= 0; i--) {
+      const r = rings[i];
+      r.t += dt;
+      r.r += (r.max - r.r) * 3.2 * dt + 18 * dt;
+      if (r.t > .9) rings.splice(i, 1);
+    }
+  }
+
+  // ---- desenho --------------------------------------------------------------
+
+  function restAlpha(p) {
+    return p.rest > 0 ? Math.max(0, 1 - Math.max(0, p.rest - p.restMax) / .6) : 1;
+  }
+
+  function drawCrumb(ctx, p) {
+    const a = restAlpha(p);
+    if (a <= 0) return;
+    ctx.globalAlpha = a;
+    const k = p.shade;
+    ctx.save();
+    ctx.translate(p.x, p.y - (p.rest > 0 ? p.r * .6 : 0));
+    ctx.rotate(p.angle);
+    // corpo escuro (paleta do solo), levemente irregular
+    ctx.fillStyle = k < .5 ? '#2c1a10' : k < .8 ? '#3a2115' : '#4a2c1b';
+    ctx.beginPath();
+    ctx.moveTo(-p.r, p.r * .3);
+    ctx.lineTo(-p.r * .5, -p.r);
+    ctx.lineTo(p.r * .6, -p.r * .8);
+    ctx.lineTo(p.r, p.r * .2);
+    ctx.lineTo(p.r * .2, p.r);
+    ctx.closePath();
+    ctx.fill();
+    // borda clara em cima (luz da crosta)
+    ctx.strokeStyle = 'rgba(214,170,110,.75)';
+    ctx.lineWidth = .9;
+    ctx.beginPath();
+    ctx.moveTo(-p.r * .5, -p.r);
+    ctx.lineTo(p.r * .6, -p.r * .8);
+    ctx.stroke();
+    ctx.restore();
+    ctx.globalAlpha = 1;
+  }
+
+  function drawFragment(ctx, p) {
+    const a = restAlpha(p);
+    if (a <= 0) return;
+    ctx.save();
+    ctx.globalAlpha = a;
+    ctx.translate(p.x, p.y - (p.rest > 0 ? p.w * .5 : 0));
+    ctx.rotate(p.angle);
+    ctx.strokeStyle = p.color;
+    ctx.lineWidth = p.w;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-p.len / 2, 0);
+    ctx.lineTo(p.len / 2, 0);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,255,255,.55)';
+    ctx.lineWidth = p.w * .4;
+    ctx.beginPath();
+    ctx.moveTo(-p.len / 2, -p.w * .3);
+    ctx.lineTo(p.len * .1, -p.w * .3);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawDrop(ctx, p) {
+    const a = restAlpha(p);
+    if (a <= 0) return;
+    ctx.save();
+    ctx.globalAlpha = a;
+    const stretch = p.rest > 0 ? .5 : 1 + Math.min(1.4, Math.hypot(p.vx, p.vy) / 380);
+    const ang = p.rest > 0 ? 0 : Math.atan2(p.vy, p.vx) + Math.PI / 2;
+    ctx.translate(p.x, p.y - (p.rest > 0 ? 0 : 0));
+    ctx.rotate(ang);
+    // gota cheia e pesada: corpo solido, so um ponto de brilho (sem contorno
+    // claro inteiro, que leria como bolha)
+    ctx.fillStyle = p.color;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, p.r * (p.rest > 0 ? 1.6 : 1), p.r * stretch, 0, 0, TAU);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,220,240,.28)';
+    ctx.lineWidth = .6;
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(255,255,255,.75)';
+    ctx.beginPath();
+    ctx.ellipse(-p.r * .3, -p.r * .45 * stretch, Math.max(.5, p.r * .28), Math.max(.5, p.r * .2), 0, 0, TAU);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawSpore(ctx, p, time) {
+    const a = Math.min(1, (p.life - p.age) / 1.2);
+    ctx.save();
+    ctx.globalAlpha = a * (.75 + .25 * Math.sin(time * 5 + p.phase));
+    ctx.fillStyle = p.color;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.r, 0, TAU);
+    ctx.fill();
+    ctx.globalAlpha *= .22;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.r * 1.9, 0, TAU);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawCell(ctx, p, time) {
+    ctx.save();
+    ctx.translate(p.x, p.y);
+    ctx.rotate(p.heading);
+    ctx.fillStyle = p.color;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, p.len, p.len * .45, 0, 0, TAU);
+    ctx.fill();
+    // flagelo: senoide curta atras da celula
+    ctx.strokeStyle = p.color;
+    ctx.globalAlpha = .7;
+    ctx.lineWidth = .8;
+    ctx.beginPath();
+    ctx.moveTo(-p.len, 0);
+    for (let i = 1; i <= 5; i++) {
+      ctx.lineTo(-p.len - i * 1.8, Math.sin(time * 28 + p.phase + i * 1.3) * 1.6);
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawPuff(ctx, p) {
+    const k = p.age / p.life;
+    ctx.save();
+    ctx.globalAlpha = (1 - k) * .42;
+    const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, p.r);
+    g.addColorStop(0, p.color + '.9)');
+    g.addColorStop(.55, p.color + '.45)');
+    g.addColorStop(1, p.color + '0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.r, 0, TAU);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawRing(ctx, r) {
+    const k = Math.min(1, r.t / .9);
+    ctx.save();
+    ctx.globalAlpha = (1 - k) * .9;
+    ctx.strokeStyle = r.color;
+    ctx.lineWidth = 1.6 - k;
+    ctx.beginPath();
+    ctx.ellipse(r.x, r.y, r.r, Math.max(1, r.r * .28), 0, 0, TAU);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,220,240,.7)';
+    ctx.lineWidth = .8;
+    ctx.beginPath();
+    ctx.ellipse(r.x, r.y - .6, r.r * .92, Math.max(1, r.r * .26), 0, Math.PI, TAU);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function render(ctx, cameraX = 0, pass = 'all', time = 0) {
+    if (!items.length && !rings.length) return;
+    ctx.save();
+    ctx.translate(-cameraX, 0);
+    const matter = pass === 'all' || pass === 'matter';
+    const light = pass === 'all' || pass === 'light';
+    for (const p of items) {
+      if (p.kind === 'puff') { if (matter) drawPuff(ctx, p); }
+      else if (p.kind === 'crumb') { if (matter) drawCrumb(ctx, p); }
+      else if (p.kind === 'fragment') { if (matter) drawFragment(ctx, p); }
+      else if (p.kind === 'cell') { if (matter) drawCell(ctx, p, time); }
+      else if (p.kind === 'drop') { if (p.lit ? matter : light) drawDrop(ctx, p); }
+      else if (p.kind === 'spore') { if (light) drawSpore(ctx, p, time); }
+    }
+    for (const r of rings) if (r.liquid ? matter : light) drawRing(ctx, r);
+    ctx.restore();
+  }
+
+  function clear() { items.length = 0; rings.length = 0; }
+
+  return {
+    setLevel, update, render, clear,
+    crumbs, fragments, splash, lateDrops, spores, swarm, puff,
+    get count() { return items.length; },
+    get items() { return items; },
+    get rings() { return rings; },
+  };
+}
+
+const physicsParticles = createPhysicsParticles();
+Object.assign(__exports, { createPhysicsParticles, physicsParticles });
 },
 "src/render/threat-radar.js": (__exports, __require) => {
 // Radar de patogenos: sinal na borda da tela para cada ameaca fora do quadro.

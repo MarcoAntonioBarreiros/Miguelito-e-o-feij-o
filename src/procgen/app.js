@@ -85,6 +85,7 @@ import { createPhaseFinale, FINALE_HARVEST_SECONDS, phaseFinaleSeconds } from '.
 import { rhizosphereSurfaceY } from '../render/rhizosphere-geometry.js';
 import { GEOMETRY_ENABLED } from '../render/geometry-preference.js';
 import { vfxParticles } from '../render/vfx-particles.js';
+import { physicsVfx } from '../render/physics-vfx-director.js';
 import { drawThreatRadar } from '../render/threat-radar.js';
 import { installLowTunnels, lowTunnelDiagnostics } from './low-tunnels.js';
 const coarsePointerQuery = window.matchMedia?.('(pointer: coarse)');
@@ -854,6 +855,7 @@ let finaleVfxMode = 'idle';
 // Estado do zoom do primeiro nodulo (ver updateNodulationShowcase).
 const nodShow = { phase: 'idle', site: null, t: 0, from: null, back: 0, stalled: 0, after: 0 };
 window.miguelitoVfx = vfxParticles;
+window.miguelitoPhysicsVfx = physicsVfx;
 const phaseFinale = createPhaseFinale({
   state: sim.state,
   cameraView,
@@ -1457,6 +1459,7 @@ function initGame({ announce = false } = {}) {
   pathogenArrival.reset();
   phaseFinale.reset();
   vfxParticles.clear();
+  physicsVfx.clear();
   finaleVfxMode = 'idle';
   stopNodulationShowcase();
   sim.state.campaign = campaign;
@@ -2220,6 +2223,7 @@ function drawWorldLayers25D(layer) {
       sim.bacillusBioprotection.render(fx);
       sim.phosphateSolubilization.render(fx);
       fixedBlockRuntime.render(fx);
+      drawPhysicsMatter(fx);
       platformVisuals.renderLabel(fx);
       drawNoduleCaption(fx);
     });
@@ -2510,6 +2514,13 @@ function announceLowTunnel() {
 
 function drawEventParticles(target) {
   vfxParticles.render(target, sim.state.cameraX || 0, sim.state.visibleWorldWidth || canvas.width);
+  physicsVfx.particles.render(target, sim.state.cameraX || 0, 'light', sim.state.time || 0);
+}
+// Materia com fisica (torroes, fragmentos, celulas): camada iluminada, na
+// frente do terreno; a parte luminosa (gotas, esporos, aneis) vai com os
+// efeitos de luz em drawEventParticles.
+function drawPhysicsMatter(target) {
+  physicsVfx.particles.render(target, sim.state.cameraX || 0, 'matter', sim.state.time || 0);
 }
 
 function finalRootPoints(goal) {
@@ -2534,7 +2545,7 @@ function updateEventParticles(dt, frozen) {
     if (mode === 'rootPulse') vfxParticles.rootWave(finalRootPoints(sim.state.level?.goal), .9);
     finaleVfxMode = mode;
   }
-  if (!frozen) vfxParticles.update(dt);
+  if (!frozen) { vfxParticles.update(dt); physicsVfx.update(dt, sim.state); }
 }
 
 // Musica da calmaria: entra quando o Miguelito esta dentro de um halo ativo e
@@ -2593,6 +2604,7 @@ function renderWorld() {
       ctx.restore();
     }
     lighting?.renderPlatformDepth(ctx);
+    drawPhysicsMatter(ctx);
     rhizoctoniaControl.render(ctx);
     ralstoniaControl.render(ctx);
     sim.pseudomonasSiderophores.renderDeposits(ctx);
@@ -2651,6 +2663,7 @@ function renderWorldProfiled() {
     P.run('final/superficie', () => phaseFinale.renderWorldLayer(ctx));
     if (!skip.terreno) P.run('terreno (plataformas)', () => { sim.state.level.traversalDebugVisible = showDebug; platformVisuals.drawWorld(ctx); });
     if (!skip.luz) P.run('profundidade das plataformas (luz)', () => lighting?.renderPlatformDepth(ctx));
+    P.run('materia com fisica (torroes, fragmentos)', () => drawPhysicsMatter(ctx));
     const subs = [
       ['rhizoctoniaControl', rhizoctoniaControl], ['ralstoniaControl', ralstoniaControl],
       ['ecology', sim.ecology], ['meloidogyne', sim.meloidogyneLifecycle], ['inoculants', sim.beneficialInoculants],

@@ -239,6 +239,9 @@ export function createPathogenSurvival({ state, entities, ecology, audio = null 
       18 + damage * 8,
       175 + damage * 40,
     );
+    entities.event?.('damage', player.x + player.w / 2, player.y + player.h, {
+      damage, fatal, source, onGround: player.onGround, facing: player.facing,
+    });
 
     if (player.vitality <= 0 || options.fatal) {
       player.vitality = 0;

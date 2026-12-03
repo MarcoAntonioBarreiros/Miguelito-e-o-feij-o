@@ -152,6 +152,12 @@ export function createSimulator({
     // Devolve o resultado original (`played` / `queued` / `suppressed` /
     // `rejected`) para quem chama decidir se marca o evento como entregue.
     interactionFx: (trackId, options = {}) => audio.playFx(trackId, options),
+    // Fila de eventos visuais com fisica (render/physics-particles.js): a
+    // simulacao so anota o que aconteceu e onde; o app drena a fila por quadro.
+    // Sem consumidor (testes Node) a fila e esvaziada no passo seguinte.
+    event: (kind, x, y, data = null) => {
+      (state.vfxEvents || (state.vfxEvents = [])).push({ kind, x, y, data });
+    },
     burst: (x, y, color, count, speed) => {
       for (let i = 0; i < count; i++) {
         const angle = Math.random() * Math.PI * 2;
@@ -337,6 +343,7 @@ export function createSimulator({
     // Antes de qualquer sistema: nenhum loop de uma fase pode atravessar para a
     // seguinte, nem sobreviver a um reinício de campanha.
     entities.audio.stopAll({ fade: 0.20, clearPending: true });
+    state.vfxEvents = [];
     const nextObjectiveAttemptId = (state.level.objectiveProgress?.attemptId || 0) + 1;
     resetPlayer(state.player, state.campaign?.unlocks);
     state.player.alive = true;
