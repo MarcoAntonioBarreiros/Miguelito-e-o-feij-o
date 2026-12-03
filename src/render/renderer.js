@@ -515,7 +515,7 @@ export function createRenderer({
     const juveniles = state.level?.nematodeJuveniles || [];
     const overlay = target => {
       drawJetpack(player, time, target);
-      afflictions.draw(target, player, time, juveniles);
+      afflictions.draw(target, player, time, juveniles, sprite?.silhouette?.() || null);
     };
     if (typeof ctx.__glPlayerEquipment === 'function') ctx.__glPlayerEquipment(overlay);
     else overlay(ctx);

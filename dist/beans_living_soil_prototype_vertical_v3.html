@@ -1158,7 +1158,7 @@ html.tutorial-open .phase-lab-toggle, html.tutorial-open .phase-lab { display: n
   </div>
 
   <script>
-window.__BEANS_BUILD__ = {"commit":"6b88d6f","subject":"Normal map: faixa de pele restrita (matiz 16–42°, saturação ≤ .52) — a c","builtAt":"2026-12-03 21:07"};
+window.__BEANS_BUILD__ = {"commit":"7056ed3","subject":"Hifas no Miguelito enrolam no corpo: espiral em volta de perna, tronco, ","builtAt":"2026-12-03 21:18"};
 (() => {
 'use strict';
 const __modules = {
@@ -48655,7 +48655,7 @@ function createRenderer({
     const juveniles = state.level?.nematodeJuveniles || [];
     const overlay = target => {
       drawJetpack(player, time, target);
-      afflictions.draw(target, player, time, juveniles);
+      afflictions.draw(target, player, time, juveniles, sprite?.silhouette?.() || null);
     };
     if (typeof ctx.__glPlayerEquipment === 'function') ctx.__glPlayerEquipment(overlay);
     else overlay(ctx);
@@ -49923,11 +49923,71 @@ function createPlayerSprite(skin) {
       index * frameWidth, 0, frameWidth, frameHeight,
       left, top, drawWidth, drawHeight,
     );
+    lastFrame = { sheet, name: sheet.name || lastDrawn, index, left, top, drawWidth, drawHeight, frameWidth, frameHeight };
     return true;
+  }
+
+  // Silhueta do quadro em exibicao, em coordenadas locais (origem no centro do
+  // jogador, antes do espelhamento): por linha, ate dois trechos opacos
+  // (pernas separadas) com centro e meia-largura. E com isso que as hifas
+  // grudadas acompanham a respiracao e a corrida: elas seguem a borda real do
+  // desenho, quadro a quadro. Calculada uma vez por quadro da folha e guardada.
+  let lastFrame = null;
+  const alphaCache = new Map();      // folha -> Uint8Array de alfa
+  const silhouetteCache = new Map(); // "folha:quadro" -> linhas
+  function sheetAlpha(sheet) {
+    let a = alphaCache.get(sheet);
+    if (a) return a;
+    const img = sheet.image;
+    const w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
+    if (!w || !h || typeof document === 'undefined') return null;
+    const c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    const g = c.getContext('2d', { willReadFrequently: true });
+    g.drawImage(img, 0, 0);
+    const d = g.getImageData(0, 0, w, h).data;
+    a = { w, h, data: new Uint8Array(w * h) };
+    for (let i = 0, j = 3; i < w * h; i++, j += 4) a.data[i] = d[j];
+    alphaCache.set(sheet, a);
+    return a;
+  }
+  function silhouette() {
+    if (!lastFrame) return null;
+    const { sheet, name, index, left, top, drawWidth, drawHeight, frameWidth, frameHeight } = lastFrame;
+    const key = `${name}:${index}`;
+    let rows = silhouetteCache.get(key);
+    if (rows) return rows;
+    const a = sheetAlpha(sheet);
+    if (!a) return null;
+    const sx = drawWidth / frameWidth, sy = drawHeight / frameHeight;
+    const step = Math.max(1, Math.round(2 / sy));   // ~2 px locais por linha
+    rows = [];
+    for (let r = 0; r < frameHeight; r += step) {
+      const runs = [];
+      let start = -1;
+      const base = r * a.w + index * frameWidth;
+      for (let c = 0; c <= frameWidth; c++) {
+        const on = c < frameWidth && a.data[base + c] > 128;
+        if (on && start < 0) start = c;
+        if (!on && start >= 0) {
+          const last = runs[runs.length - 1];
+          // junta buracos pequenos (tracos finos, vao entre dedos)
+          if (last && start - last.end < 4 / sx) last.end = c; else runs.push({ start, end: c });
+          start = -1;
+        }
+      }
+      const good = runs.filter(q => (q.end - q.start) * sx >= 3).sort((p, q) => (q.end - q.start) - (p.end - p.start)).slice(0, 2)
+        .sort((p, q) => p.start - q.start)
+        .map(q => ({ cx: left + (q.start + q.end) / 2 * sx, hw: (q.end - q.start) / 2 * sx }));
+      rows.push({ y: top + (r + .5) * sy, runs: good });
+    }
+    silhouetteCache.set(key, rows);
+    return rows;
   }
 
   return {
     draw,
+    silhouette,
     attachment(name) { return lastAttachments[name] ? { ...lastAttachments[name] } : null; },
     // Exposto para teste: a escolha de estado e regra de jogo (a chegada ganha
     // do dano) e merece ser verificada sem depender de canvas.
@@ -50848,8 +50908,20 @@ function createPlayerAfflictions() {
   // Perfil do corpo do Miguelito em coordenadas locais (origem no centro,
   // 32x48): meia-largura e centro de cada "cilindro" por altura. E em volta
   // destes cilindros que as hifas se enrolam — pernas, tronco, pescoco, cabeca.
+  let silhouette = null;   // linhas do quadro em exibicao (player-sprite.silhouette)
   function bodyProfile(y, leg) {
-    // medido na folha idle (altura visivel 72 px: pes em +24, topo em -48)
+    // 1) silhueta real do quadro, quando o sprite a fornece: acompanha a
+    //    respiracao e a corrida
+    if (silhouette && silhouette.length) {
+      let best = null, bd = 1e9;
+      for (const row of silhouette) { const d = Math.abs(row.y - y); if (d < bd) { bd = d; best = row; } }
+      if (best && bd < 4 && best.runs.length) {
+        const runs = best.runs;
+        const run = runs.length === 2 ? (leg < 0 ? runs[0] : runs[1]) : runs[0];
+        return { cx: run.cx, hw: Math.max(2.5, run.hw * .92) };
+      }
+    }
+    // 2) perfil fixo, medido na folha idle (altura visivel 72 px: pes em +24, topo em -48)
     if (y > 3) return { cx: leg * 4.5, hw: 4.3 };                            // perna
     if (y > -1) { const u = (3 - y) / 4; return { cx: leg * 4.5 * (1 - u), hw: 4.3 + (10 - 4.3) * u }; }
     if (y > -14) return { cx: 0, hw: 10 };                                   // tronco (camisa)
@@ -51109,7 +51181,8 @@ function createPlayerAfflictions() {
   }
 
   /** Desenha tudo; `ctx` ja esta no centro do jogador, escalado pelo facing. */
-  function draw(ctx, player, time, juveniles = []) {
+  function draw(ctx, player, time, juveniles = [], frameSilhouette = null) {
+    silhouette = frameSilhouette;
     const { c, r, cx, cy } = step(player, time);
     drawWorldBits(ctx, player, cx, cy);
     drawRhizoctonia(ctx, r, time);
@@ -54543,9 +54616,10 @@ function skinMask(d, alpha, w, h) {
       else hue = (r - g) / (max - min) + 4;
       hue = (hue * 60 + 360) % 360;
     }
-    // pele do Miguelito: matiz 24-32 graus, saturacao .3-.4 (medido na folha);
-    // a calca e vermelho-salmao (8 graus, saturacao .6-.7) e fica de fora
-    skin[i] = max > .55 && sat > .18 && sat < .52 && hue >= 16 && hue <= 42 ? 1 : 0;
+    // pele do Miguelito: matiz 24-36 graus, saturacao .4-.6 (medido nas folhas
+    // idle e run); a calca e vermelho-salmao (matiz 8-12) e fica de fora pelo
+    // matiz, nao pela saturacao
+    skin[i] = max > .55 && sat > .18 && sat < .68 && hue >= 18 && hue <= 42 ? 1 : 0;
   }
   // componentes conexos; so os grandes (rosto) contam
   const minArea = Math.round((h * .06) * (h * .06));

@@ -79,8 +79,20 @@ export function createPlayerAfflictions() {
   // Perfil do corpo do Miguelito em coordenadas locais (origem no centro,
   // 32x48): meia-largura e centro de cada "cilindro" por altura. E em volta
   // destes cilindros que as hifas se enrolam — pernas, tronco, pescoco, cabeca.
+  let silhouette = null;   // linhas do quadro em exibicao (player-sprite.silhouette)
   function bodyProfile(y, leg) {
-    // medido na folha idle (altura visivel 72 px: pes em +24, topo em -48)
+    // 1) silhueta real do quadro, quando o sprite a fornece: acompanha a
+    //    respiracao e a corrida
+    if (silhouette && silhouette.length) {
+      let best = null, bd = 1e9;
+      for (const row of silhouette) { const d = Math.abs(row.y - y); if (d < bd) { bd = d; best = row; } }
+      if (best && bd < 4 && best.runs.length) {
+        const runs = best.runs;
+        const run = runs.length === 2 ? (leg < 0 ? runs[0] : runs[1]) : runs[0];
+        return { cx: run.cx, hw: Math.max(2.5, run.hw * .92) };
+      }
+    }
+    // 2) perfil fixo, medido na folha idle (altura visivel 72 px: pes em +24, topo em -48)
     if (y > 3) return { cx: leg * 4.5, hw: 4.3 };                            // perna
     if (y > -1) { const u = (3 - y) / 4; return { cx: leg * 4.5 * (1 - u), hw: 4.3 + (10 - 4.3) * u }; }
     if (y > -14) return { cx: 0, hw: 10 };                                   // tronco (camisa)
@@ -340,7 +352,8 @@ export function createPlayerAfflictions() {
   }
 
   /** Desenha tudo; `ctx` ja esta no centro do jogador, escalado pelo facing. */
-  function draw(ctx, player, time, juveniles = []) {
+  function draw(ctx, player, time, juveniles = [], frameSilhouette = null) {
+    silhouette = frameSilhouette;
     const { c, r, cx, cy } = step(player, time);
     drawWorldBits(ctx, player, cx, cy);
     drawRhizoctonia(ctx, r, time);

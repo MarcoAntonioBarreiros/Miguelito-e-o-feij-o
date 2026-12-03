@@ -248,11 +248,71 @@ export function createPlayerSprite(skin) {
       index * frameWidth, 0, frameWidth, frameHeight,
       left, top, drawWidth, drawHeight,
     );
+    lastFrame = { sheet, name: sheet.name || lastDrawn, index, left, top, drawWidth, drawHeight, frameWidth, frameHeight };
     return true;
+  }
+
+  // Silhueta do quadro em exibicao, em coordenadas locais (origem no centro do
+  // jogador, antes do espelhamento): por linha, ate dois trechos opacos
+  // (pernas separadas) com centro e meia-largura. E com isso que as hifas
+  // grudadas acompanham a respiracao e a corrida: elas seguem a borda real do
+  // desenho, quadro a quadro. Calculada uma vez por quadro da folha e guardada.
+  let lastFrame = null;
+  const alphaCache = new Map();      // folha -> Uint8Array de alfa
+  const silhouetteCache = new Map(); // "folha:quadro" -> linhas
+  function sheetAlpha(sheet) {
+    let a = alphaCache.get(sheet);
+    if (a) return a;
+    const img = sheet.image;
+    const w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
+    if (!w || !h || typeof document === 'undefined') return null;
+    const c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    const g = c.getContext('2d', { willReadFrequently: true });
+    g.drawImage(img, 0, 0);
+    const d = g.getImageData(0, 0, w, h).data;
+    a = { w, h, data: new Uint8Array(w * h) };
+    for (let i = 0, j = 3; i < w * h; i++, j += 4) a.data[i] = d[j];
+    alphaCache.set(sheet, a);
+    return a;
+  }
+  function silhouette() {
+    if (!lastFrame) return null;
+    const { sheet, name, index, left, top, drawWidth, drawHeight, frameWidth, frameHeight } = lastFrame;
+    const key = `${name}:${index}`;
+    let rows = silhouetteCache.get(key);
+    if (rows) return rows;
+    const a = sheetAlpha(sheet);
+    if (!a) return null;
+    const sx = drawWidth / frameWidth, sy = drawHeight / frameHeight;
+    const step = Math.max(1, Math.round(2 / sy));   // ~2 px locais por linha
+    rows = [];
+    for (let r = 0; r < frameHeight; r += step) {
+      const runs = [];
+      let start = -1;
+      const base = r * a.w + index * frameWidth;
+      for (let c = 0; c <= frameWidth; c++) {
+        const on = c < frameWidth && a.data[base + c] > 128;
+        if (on && start < 0) start = c;
+        if (!on && start >= 0) {
+          const last = runs[runs.length - 1];
+          // junta buracos pequenos (tracos finos, vao entre dedos)
+          if (last && start - last.end < 4 / sx) last.end = c; else runs.push({ start, end: c });
+          start = -1;
+        }
+      }
+      const good = runs.filter(q => (q.end - q.start) * sx >= 3).sort((p, q) => (q.end - q.start) - (p.end - p.start)).slice(0, 2)
+        .sort((p, q) => p.start - q.start)
+        .map(q => ({ cx: left + (q.start + q.end) / 2 * sx, hw: (q.end - q.start) / 2 * sx }));
+      rows.push({ y: top + (r + .5) * sy, runs: good });
+    }
+    silhouetteCache.set(key, rows);
+    return rows;
   }
 
   return {
     draw,
+    silhouette,
     attachment(name) { return lastAttachments[name] ? { ...lastAttachments[name] } : null; },
     // Exposto para teste: a escolha de estado e regra de jogo (a chegada ganha
     // do dano) e merece ser verificada sem depender de canvas.

@@ -129,9 +129,10 @@ function skinMask(d, alpha, w, h) {
       else hue = (r - g) / (max - min) + 4;
       hue = (hue * 60 + 360) % 360;
     }
-    // pele do Miguelito: matiz 24-32 graus, saturacao .3-.4 (medido na folha);
-    // a calca e vermelho-salmao (8 graus, saturacao .6-.7) e fica de fora
-    skin[i] = max > .55 && sat > .18 && sat < .52 && hue >= 16 && hue <= 42 ? 1 : 0;
+    // pele do Miguelito: matiz 24-36 graus, saturacao .4-.6 (medido nas folhas
+    // idle e run); a calca e vermelho-salmao (matiz 8-12) e fica de fora pelo
+    // matiz, nao pela saturacao
+    skin[i] = max > .55 && sat > .18 && sat < .68 && hue >= 18 && hue <= 42 ? 1 : 0;
   }
   // componentes conexos; so os grandes (rosto) contam
   const minArea = Math.round((h * .06) * (h * .06));
