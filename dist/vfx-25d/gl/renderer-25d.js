@@ -31,11 +31,9 @@ const FOV = 32;
 // Padrao = valores calibrados pelo Marco no painel (17/10/2026), mais o
 // gradiente de luz dentro do solo (novo).
 export const DEFAULT_TUNING = {
-  // rim 3 e penumbra 1.3: escolha do Marco (3/12/2026). moisture 0: a umidade
-  // como esta (escurecimento + orvalho) nao muda a cena o bastante para ficar
-  // ligada por padrao; o slider continua para quem quiser.
+  // rim 3 e penumbra 1.3: escolha do Marco (3/12/2026).
   exposure: 1.1, ambient: 1.4, lights: 1.95, spriteLight: .55, rim: 3, soil: 1, bloom: 1.15, emission: 1, shafts: 2.1, fog: .6,
-  penumbra: 1.3, moisture: 0, liquidReflect: 1,
+  penumbra: 1.3, liquidReflect: 1,
   // luz que nasce da biologia (nodulo, sideroforo, arbusculo, biofilme) e
   // intensidade do clima de cor por fase — calibrados no painel
   bioLight: 1, mood: 1,
@@ -104,28 +102,8 @@ void main() {
     }
     cover = above / 6.0;
   }
-  // Filme de agua: manchas que escurecem a terra e devolvem um brilho curto e
-  // duro (expoente alto) na cor da luz; o seco fica como era.
-  // so no corpo do torrao (terra acima): raiz fina e crosta exposta ficam secas
-  // dentro do torrao (cover > 0): crosta de cima inclusive — e la que a luz
-  // bate e que o molhado se ve; raiz fina e borda externa ficam secas
-  float wet = uSky > 0.0 ? uMoisture * moistureAt(wp.xy) * smoothstep(.02, .22, cover) : 0.0;
-  // laminas de agua das gotas (topo das plataformas): molhado total + rebordo
-  float sheetEdge = 0.0;
-  float sheet = uSky > 0.0 ? sheetAt(wp, sheetEdge) : 0.0;
-  wet = clamp(max(wet, sheet), 0.0, 1.0);
-  // terra molhada: mais escura e puxada para o azul; o brilho vem SO das
-  // luzes (especular curto e duro, na cor da luz) e do orvalho (pontos
-  // desenhados fora do shader, que acendem perto das luzes). O "reflexo que
-  // anda com a camera" nao existe numa vista lateral de plano: a camera so
-  // translada e as normais olham para ela — nao se ve, entao saiu.
-  albedo *= mix(vec3(1.0), vec3(.58, .7, .9), wet);
   vec3 rim;
-  // nas manchas o brilho e alongado (aniso) e duro; o rebordo da lamina ganha
-  // um fio claro proporcional a luz que chega (nao brilha no escuro)
-  vec3 light = accumulateLightEx(wp, N, uWrap, uSpec + 5.0 * wet, mix(24.0, 48.0, wet), wet, rim);
-  vec3 wetSheen = sheetEdge * (light + uAmbient * .6) * vec3(.75, .9, 1.0) * 1.4;
-  if (uShowMoisture > .5) { gl_FragColor = vec4(mix(vec3(.08), vec3(0.0, 1.0, 1.0), wet) * c.a, c.a); return; }
+  vec3 light = accumulateLight(wp, N, uWrap, uSpec, rim);
   // oclusao de cavidade: o miolo do volume recebe menos luz ambiente que a borda
   float dome = textureLod(uMap, vUv, uLodVolume + 1.0).a;
   float ao = mix(1.0, mix(.55, 1.0, 1.0 - dome * dome), uAO);
@@ -139,7 +117,7 @@ void main() {
   }
   float necroW = necroAt(wp);
   vec3 lit = albedo * (uAmbient * ao * (1.0 - .55 * necroW) + light) + rim * albedo * uRim * (1.0 - .6 * necroW);
-  lit += wetSheen * (1.0 - .7 * necroW);
+
   lit = necroTint(lit, necroW);
   float calmW = calmAt(wp);
   lit += albedo * CALM_AMBIENT * calmW * mix(1.0, ao, .5);
@@ -795,7 +773,7 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
     lighting: true, shadows: true, volumetric: true, bloom: true, growth: true,
     particles: true, grade: true, sprites: true,
     showNormals: false,
-    showMoisture: false,
+
     particlesBeam: (() => { try { return localStorage.getItem('miguelito:25d:particles-core') !== '0'; } catch (_) { return true; } })(),
     // Modo nativo: fundo e terreno desenhados pela GPU (imagens do jogo viram
     // texturas que sobem uma vez); so o vetor passa pelo Canvas 2D.
@@ -1072,10 +1050,7 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
   for (const p of particles) scene.add(p.points);
   const emitters = createEmitters();
   scene.add(emitters.points);
-  // Orvalho: gotas miudas presas na superficie dos torroes, que so acendem
-  // onde chega luz (a lanterna, um exsudato) — e o reflexo que denuncia agua.
-  const dewEmitters = createEmitters(140);
-  scene.add(dewEmitters.points);
+
   // Separate fixed budget: these fourteen goal indicators cannot displace
   // biological emitters or disappear when their shared batch is full.
   const goalEmitters = createEmitters(28);
@@ -1266,141 +1241,6 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
     stats.bioLights = lights.length - before;
   }
 
-  // Gotas: a agua que escorre pelo solo pinga do lado de baixo das raizes/
-  // torroes, cai e espirra no proximo apoio. Pouca coisa (ate 18 gotas) e so
-  // nucleos emissivos — custo nulo; a quantidade segue a umidade do painel.
-  const drips = [];
-  let dripTime = null;
-  // Laminas de agua no topo das plataformas: cada gota que pousa cria ou
-  // engorda uma; elas secam em ~45 s. Lidas pelo shader (uSheets).
-  const sheets = [];
-  function addSheet(x, y) {
-    const near = sheets.find(sh => Math.abs(sh.y - y) < 1 && Math.abs(sh.x - x) < sh.halfW + 22);
-    if (near) {
-      // engorda para o lado da gota e recarrega
-      near.x += (x - near.x) * .25;
-      near.halfW = Math.min(64, near.halfW + 7);
-      near.strength = 1;
-      return near;
-    }
-    if (sheets.length >= 8) sheets.sort((a, b) => a.strength - b.strength).shift();
-    const sh = { x, y, halfW: 9, strength: 1 };
-    sheets.push(sh);
-    return sh;
-  }
-  function updateSheets(dt) {
-    for (let i = sheets.length - 1; i >= 0; i--) {
-      const sh = sheets[i];
-      sh.strength -= dt / 45;
-      if (sh.strength < .35) sh.halfW = Math.max(4, sh.halfW - dt * 1.2);
-      if (sh.strength <= 0) sheets.splice(i, 1);
-    }
-    const u = shared.uSheets.value;
-    for (let i = 0; i < u.length; i++) {
-      const sh = sheets[i];
-      if (!sh) { u[i].set(0, 0, 0, 0); continue; }
-      u[i].set(sh.x, -sh.y, sh.halfW, Math.min(1, sh.strength * 1.3));
-    }
-  }
-  function collectDrips(time, camCX, camCY, visW, visH) {
-    const dt = dripTime === null ? 0 : Math.min(.1, Math.max(0, time - dripTime));
-    dripTime = time;
-    const moisture = tuning.moisture;
-    updateSheets(dt);
-    if (!(moisture > 0)) { drips.length = 0; return; }
-    const level = state.level || {};
-    const plats = level.platforms || [];
-    const x0 = camCX - visW * .6, x1 = camCX + visW * .6;
-    const y0 = camCY - visH * .6, y1 = camCY + visH * .6;
-    // nascimento: ~0,9 gota/s por tela com umidade 1
-    if (drips.length < 18 && Math.random() < dt * 1.5 * moisture) {
-      const vis = plats.filter(p => Number.isFinite(p.h) && p.x + p.w > x0 && p.x < x1 && p.y + p.h > y0 && p.y + p.h < y1);
-      if (vis.length) {
-        const p = vis[(Math.random() * vis.length) | 0];
-        const x = p.x + 8 + Math.random() * Math.max(1, p.w - 16);
-        drips.push({ x, y: p.y + p.h - 1, vy: 0, stage: 0, t: 0, hang: .5 + Math.random() * .9 });
-      }
-    }
-    for (let i = drips.length - 1; i >= 0; i--) {
-      const d = drips[i];
-      d.t += dt;
-      if (d.stage === 0) {
-        // pendurada: cresce ate soltar
-        if (d.t >= d.hang) { d.stage = 1; d.t = 0; }
-        const g = Math.min(1, d.t / d.hang);
-        emitters.add(d.x, -(d.y + g * 2), .62, .86, 1.0, .7 + .8 * g, 4 + 4.5 * g);
-      } else if (d.stage === 1) {
-        d.vy += 1100 * dt;
-        const ny = d.y + d.vy * dt;
-        // pousa no primeiro apoio abaixo
-        let landed = null;
-        for (const p of plats) {
-          if (d.x < p.x || d.x > p.x + p.w) continue;
-          if (p.y >= d.y && p.y <= ny) { if (!landed || p.y < landed.y) landed = p; }
-        }
-        if (landed) { d.y = landed.y; d.stage = 2; d.t = 0; addSheet(d.x, landed.y); }
-        else d.y = ny;
-        if (d.y > y1 + 40) { drips.splice(i, 1); continue; }
-        // o rastro: a gota e um ponto com uma cauda curta para cima
-        emitters.add(d.x, -d.y, .62, .86, 1.0, 1.5, 7);
-        emitters.add(d.x, -(d.y - Math.min(12, d.vy * .014)), .62, .86, 1.0, .45, 5);
-      } else {
-        // espirro: alarga e apaga; uma luzinha azulada no chao por um instante
-        const k = d.t / .28;
-        if (k >= 1) { drips.splice(i, 1); continue; }
-        emitters.add(d.x, -(d.y - 1), .7, .9, 1.0, 1.2 * (1 - k), 7 + 16 * k);
-        if (k < .6) pushLight(d.x, -(d.y - 6), 22, 110, .6, .85, 1.0, 1.3 * (1 - k / .6), 0, 8, false, null);
-      }
-    }
-  }
-
-  // Orvalho nas superficies: pontos deterministicos por plataforma (nascem do
-  // hash da posicao, nao mudam de quadro a quadro), na crosta de cima e um
-  // pouco no corpo. Cada gota brilha com a luz que chega nela — soma das luzes
-  // ativas com a atenuacao delas — e cintila devagar. Sem luz perto, quase
-  // nada: orvalho no escuro nao se ve, e o que se ve e o reflexo.
-  const dewHash = (a, b) => { const x = Math.sin(a * 12.9898 + b * 78.233) * 43758.5453; return x - Math.floor(x); };
-  function collectDew(time, active, camCX, camCY, visW, visH) {
-    dewEmitters.begin();
-    const moisture = tuning.moisture;
-    if (!(moisture > 0)) { dewEmitters.end(GH / visH); return; }
-    const plats = state.level?.platforms || [];
-    const x0 = camCX - visW * .55, x1 = camCX + visW * .55;
-    const y0 = camCY - visH * .55, y1 = camCY + visH * .55;
-    let budget = 140;
-    for (const p of plats) {
-      if (budget <= 0) break;
-      if (!Number.isFinite(p.h) || p.x + p.w < x0 || p.x > x1 || p.y + p.h < y0 || p.y > y1) continue;
-      const seed = Math.round(p.x) * .013 + Math.round(p.y) * .071;
-      const n = Math.min(budget, Math.round(p.w / 34 * Math.min(2, moisture)));
-      for (let i = 0; i < n; i++) {
-        const h1 = dewHash(seed, i), h2 = dewHash(seed + 1.7, i), h3 = dewHash(seed + 3.3, i);
-        // 70 % na crosta de cima, 30 % pelo corpo
-        const onTop = h3 < .7;
-        const x = p.x + 8 + h1 * Math.max(1, p.w - 16);
-        const y = onTop ? p.y + 2 + h2 * 3 : p.y + 10 + h2 * Math.max(4, p.h - 16);
-        if (x < x0 || x > x1) continue;
-        // luz que chega na gota
-        let lit = 0;
-        for (const L of active) {
-          const dx = L.x - x, dy = L.y + y;
-          const d = Math.hypot(dx, dy);
-          if (d > L.r) continue;
-          const q = d / L.r;
-          const att = (1 - q * q) * (1 - q * q);
-          lit += att * (L.cr + L.cg + L.cb) / 3;
-        }
-        const tw = .7 + .3 * Math.sin(time * (1.3 + h1 * 1.1) + h2 * 20);
-        const intensity = Math.min(1.8, (.04 + 1.6 * lit) * tw) * Math.min(1.5, moisture);
-        if (intensity < .05) continue;
-        dewEmitters.add(x, -y, .74, .9, 1.0, intensity, 2.6 + h2 * 1.6);
-        budget--;
-      }
-    }
-    stats.dew = 140 - budget;
-    dewEmitters.end(GH / visH);
-  }
-
   function collectLights(time, camCX, camCY, visW, visH) {
     lights.length = 0;
     emitters.begin();
@@ -1522,7 +1362,6 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
       }
     }
     collectBiologyLights(time, camCX, visW);
-    collectDrips(time, camCX, camCY, visW, visH);
     // pulso solubilizador: a bola de luz ilumina por onde passa (e na mao,
     // enquanto carrega)
     (level.phosphateShots || []).forEach((shot, i) => {
@@ -1549,7 +1388,7 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
   // ---- quadro -----------------------------------------------------------
   let lastLevel = null;
   let lastTime = performance.now();
-  const stats = { ms: 0, sprites: 0, lights: 0, segments: 0, fps: 0, goalSparks: 0, uploadMs: 0, gpuMs: null, gpuTimerAvailable: false, bioLights: 0, dew: 0 };
+  const stats = { ms: 0, sprites: 0, lights: 0, segments: 0, fps: 0, goalSparks: 0, uploadMs: 0, gpuMs: null, gpuTimerAvailable: false, bioLights: 0 };
   let fpsAcc = 0, fpsN = 0;
 
   function toWorldFactory(zoom, camX, camY) {
@@ -1723,7 +1562,6 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
       }
     }
     emitters.end(GH / visH);
-    collectDew(time, active, cx, cy, visW, visH);
     // Na superficie o fundo repete partes do primeiro plano (planta, ceu):
     // desfoque e nevoa ali viravam um halo azul em volta das folhas.
     meshes.bg.material.uniforms.uLodBlur.value = .3 * (1 - daylight);
@@ -1770,9 +1608,7 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
     // copia escura da planta deslocada no ceu ("visao dupla")
     visPass.material.uniforms.uCast.value = settings.shadows && daylight < .3 ? 1 : 0;
     visPass.material.uniforms.uPenumbra.value = tuning.penumbra;
-    // na superficie (ceu desenhado na camada do terreno) nao ha terra molhada
-    shared.uMoisture.value = tuning.moisture * (1 - daylight);
-    shared.uShowMoisture.value = settings.showMoisture ? 1 : 0;
+    // umidade = intensidade da agua desenhada (procgen/water.js), nao shader
     meshes.fx.material.uniforms.uGlow.value = .9 * tuning.emission;
     visPass.material.uniforms.uSoil.value = 9 * tuning.soil;
     renderer.setRenderTarget(rt.vis);
@@ -1934,7 +1770,6 @@ const PANEL_SLIDERS = [
   ['shafts', 'Feixes', 0, 4, .05],
   ['fog', 'Névoa de profundidade', 0, 3, .05],
   ['penumbra', 'Penumbra das sombras (0 = dura)', 0, 2, .05],
-  ['moisture', 'Umidade (filmes de água, gotas)', 0, 3, .05],
   ['liquidReflect', 'Reflexo no líquido necrótico', 0, 2, .05],
   ['bioLight', 'Luz da biologia (nódulo, sideróforo, arbúsculo, biofilme)', 0, 3, .05],
   ['mood', 'Clima da fase (temperatura, névoa, vinheta)', 0, 3, .05],
@@ -2037,7 +1872,7 @@ export function mount25DPanel({ renderer25D, isActive, setActive }) {
       <details class="normals"><summary>Normal maps dos sprites</summary>
         <div class="hint">Cada folha usa o <code>_n.png</code> pintado à mão quando está listada em <code>assets/normal-maps.json</code>; senão, o relevo gerado da própria arte. "Baixar gerado" entrega esse relevo como PNG para servir de base à pintura.</div>
         <label><input type="checkbox" data-show-normals> Mostrar normal maps no lugar da arte (depuração)</label>
-        <label><input type="checkbox" data-show-moisture> Mostrar manchas de umidade em ciano (depuração)</label>
+
         <div class="sheets"></div>
       </details>
       <details><summary>Calibrar luz</summary>
@@ -2257,8 +2092,7 @@ export function mount25DPanel({ renderer25D, isActive, setActive }) {
   {
     const showBox = panel.querySelector('[data-show-normals]');
     showBox.addEventListener('change', () => { renderer25D.settings.showNormals = showBox.checked; });
-    const wetBox = panel.querySelector('[data-show-moisture]');
-    wetBox.addEventListener('change', () => { renderer25D.settings.showMoisture = wetBox.checked; });
+
     const list = panel.querySelector('.sheets');
     let lastSig = '';
     setInterval(() => {
@@ -2298,7 +2132,7 @@ export function mount25DPanel({ renderer25D, isActive, setActive }) {
     const s = renderer25D.stats;
     const gpuText = s.gpuTimerAvailable ? (s.gpuMs === null ? 'GPU …' : `GPU ${s.gpuMs.toFixed(1)} ms`) : 'GPU: sem timer';
     stats.textContent = isActive()
-      ? `${fps} fps (2,5D${renderer25D.settings.native ? ' nativo' : ''}) · CPU ${s.ms.toFixed(1)} ms (envio ${(s.uploadMs || 0).toFixed(1)}) · ${gpuText} · ${s.lights} luzes (${s.bioLights || 0} da biologia) · ${s.dew || 0} orvalhos · ${s.sprites} sprites`
+      ? `${fps} fps (2,5D${renderer25D.settings.native ? ' nativo' : ''}) · CPU ${s.ms.toFixed(1)} ms (envio ${(s.uploadMs || 0).toFixed(1)}) · ${gpuText} · ${s.lights} luzes (${s.bioLights || 0} da biologia) · ${s.sprites} sprites`
         + ` · camadas ${Math.round(renderer25D.layerScale * 100)}%${renderer25D.settings.bitmap ? ' bitmap' : ' canvas'}${renderer25D.settings.linearLayers ? ' rgba8' : ' srgb'}${renderer25D.settings.layerMips ? '' : ' sem-mips'}`
         + (renderer25D.settings.native && s.nativeTerrain ? ` · GPU: ${s.nativeBg.quads + s.nativeTerrain.quads} imagens, ${s.nativeBg.segmentsUsed + s.nativeTerrain.segmentsUsed} camadas de vetor, ${s.uploads} envios` : '')
       : `${fps} fps (2D original)`;

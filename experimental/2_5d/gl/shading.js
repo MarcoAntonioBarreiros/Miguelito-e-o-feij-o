@@ -34,10 +34,7 @@ export function createSharedUniforms() {
     uCalmZones: { value: Array.from({ length: 4 }, () => new THREE.Vector4()) },
     // necrose (Ralstonia, zona necrotica): ate 6 zonas em mundo GL (x, y, raio, forca)
     uNecroZones: { value: Array.from({ length: 6 }, () => new THREE.Vector4()) },
-    // umidade global (filmes de agua no terreno): 0 = seco
-    uMoisture: { value: 1 },
-    uShowMoisture: { value: 0 },
-    uSheets: { value: Array.from({ length: 8 }, () => new THREE.Vector4()) },
+
     // posicao da camera no mundo GL (para o reflexo do filme de agua)
     uEye: { value: new THREE.Vector3(0, 0, 1000) },
   };
@@ -59,8 +56,6 @@ uniform float uLightingOn;
 uniform float uShadowsOn;
 uniform vec4 uCalmZones[4];
 uniform vec4 uNecroZones[6];
-uniform float uMoisture;
-uniform float uShowMoisture; // depuracao: pinta as manchas molhadas de ciano
 uniform vec3 uEye;
 
 // Calmaria (Pseudomonas + Bacillus): 0..1 no ponto do mundo, borda suave.
@@ -104,56 +99,6 @@ float shadowFor(float slotPlusOne, vec2 suv) {
   vec4 v = texture(uVis, suv);
   int s = int(slotPlusOne + .5) - 1;
   return s == 0 ? v.r : s == 1 ? v.g : s == 2 ? v.b : v.a;
-}
-
-// Ruido de valor em 2D (mundo), para o filme de umidade: barato, continuo.
-// Hash SEM seno: fract(sin(x)) quebra em float32 quando x e grande (longe do
-// inicio da fase as coordenadas de mundo passam de milhares, e o seno vira
-// degraus — manchas retangulares). O dominio e dobrado (mod) por seguranca.
-float vhash(vec2 p) {
-  p = fract(p * vec2(.1031, .1030));
-  p += dot(p, p.yx + 33.33);
-  return fract((p.x + p.y) * p.x);
-}
-float vnoise(vec2 p) {
-  p = mod(p, 1024.0);
-  vec2 i = floor(p), f = fract(p);
-  f = f * f * (3.0 - 2.0 * f);
-  return mix(mix(vhash(i), vhash(i + vec2(1.0, 0.0)), f.x), mix(vhash(i + vec2(0.0, 1.0)), vhash(i + vec2(1.0, 1.0)), f.x), f.y);
-}
-// Umidade 0..1 num ponto do mundo: manchas de filme de agua que se deslocam
-// devagar (a agua escorre). Quem chama modula pela geometria (reentrancias).
-// Ruido bruto (0..1) das manchas; quem chama binariza com borda definida —
-// uma mancha de agua tem contorno, nao e um degrade.
-float moistureNoise(vec2 wxy) {
-  vec2 p = wxy * vec2(.021, .03) + vec2(0.0, uTime * .02);
-  return vnoise(p) * .55 + vnoise(p * 2.9 + 3.1) * .3 + vnoise(p * 7.1 + 9.7) * .15;
-}
-float moistureAt(vec2 wxy) {
-  float n = moistureNoise(wxy);
-  // borda de ~2 px: o ruido varia ~.01 por pixel na escala usada (sem fwidth,
-  // que nao existe neste perfil de GLSL)
-  return smoothstep(.55, .57, n);
-}
-// Laminas de agua formadas pelas gotas no topo das plataformas: (x, y_gl,
-// meia-largura, forca). Devolve a forca da lamina no ponto e, em edge, a
-// linha de borda (o rebordo brilhante da lamina).
-uniform vec4 uSheets[8];
-float sheetAt(vec3 wp, out float edge) {
-  float best = 0.0; edge = 0.0;
-  for (int i = 0; i < 8; i++) {
-    vec4 q = uSheets[i];
-    if (q.w <= 0.0) continue;
-    float dx = abs(wp.x - q.x);
-    float dy = q.y - wp.y;            // positivo = abaixo da superficie (y GL cresce para cima)
-    float inX = 1.0 - smoothstep(q.z - 2.0, q.z + 1.0, dx);
-    float inY = smoothstep(-3.0, 0.0, dy) * (1.0 - smoothstep(5.0, 8.0, dy));
-    float v = q.w * inX * inY;
-    best = max(best, v);
-    float ring = smoothstep(q.z - 4.0, q.z - 1.5, dx) * (1.0 - smoothstep(q.z - .5, q.z + 1.0, dx));
-    edge = max(edge, q.w * ring * inY);
-  }
-  return best;
 }
 
 // wrap: 0 = lambert, 1 = a luz envolve tudo. spec: forca do brilho curto,
