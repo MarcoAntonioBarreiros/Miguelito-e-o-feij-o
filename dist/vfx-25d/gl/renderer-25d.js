@@ -16,7 +16,7 @@
 import * as THREE from '../vendor/three.bundle.min.js';
 import { createBridgeContext, paintEquipmentOverlay } from './ctx-bridge.js';
 import { writeSpritePlanePositions } from './sprite-plane.js';
-import { generateSpriteNormalMap, loadAuthoredNormal } from './sprite-normals.js';
+import { authoredNormalSheets, generateSpriteNormalMap, loadAuthoredNormal, sheetKey } from './sprite-normals.js';
 import { LIGHTING_GLSL, MAX_LIGHTS, createSharedUniforms } from './shading.js';
 import { createGrowthLayer, hashString } from './growth.js';
 import { createParticleField } from './particles.js';
@@ -167,6 +167,7 @@ uniform float uHasNormal;
 uniform float uFloor;     // piso de leitura: a arte nunca some no escuro
 uniform float uRimGain;
 uniform float uLightScale;
+uniform float uShowNormal; // depuracao: mostra o normal map em vez da arte
 varying vec2 vUv;
 varying vec2 vU;
 varying vec2 vV;
@@ -178,6 +179,7 @@ void main() {
   if (a < .01) discard;
   c.rgb /= max(c.a, 1e-4);
   vec3 n = uHasNormal > .5 ? texture(uNormal, vUv).xyz * 2.0 - 1.0 : vec3(0.0, 0.0, 1.0);
+  if (uShowNormal > .5) { gl_FragColor = vec4((n * .5 + .5) * a, a); return; }
   vec3 N = normalize(n.x * vec3(vU, 0.0) + n.y * vec3(vV, 0.0) + vec3(0.0, 0.0, n.z));
   vec3 rim;
   vec3 light = accumulateLight(vWorld + vec3(0.0, 0.0, 6.0), N, .55, .12, rim);
@@ -507,6 +509,7 @@ function createSpriteBatch(image, shared, maxTexture) {
       uFloor: { value: .26 },
       uRimGain: { value: .3 },
       uLightScale: { value: 1 },
+      uShowNormal: { value: 0 },
     },
     vertexShader: SPRITE_VERT,
     fragmentShader: SPRITE_FRAG,
@@ -536,14 +539,19 @@ function createSpriteBatch(image, shared, maxTexture) {
   mesh.renderOrder = 50;
 
   let count = 0;
-  // normal map: pintado a mao (<folha>_n.png) se existir, senao gerado
+  // normal map: pintado a mao (<folha>_n.png, listado em assets/normal-maps.json)
+  // se existir, senao gerado da propria arte
+  const info = { key: sheetKey(image.src), source: 'pendente', map: null, generated: null };
   (async () => {
-    // normal map pintado a mao so e procurado quando pedido (?normais=arquivo):
-    // sem isso cada folha geraria um 404 no console.
-    const wantsAuthored = /[?&]normais=arquivo/.test(location.search);
+    const mode = (location.search.match(/[?&]normais=(\w+)/) || [])[1];
+    const listed = mode === 'gerado' ? false : (await authoredNormalSheets()).has(info.key);
+    const wantsAuthored = mode === 'arquivo' || listed;
     const authored = wantsAuthored ? await loadAuthoredNormal(image.src) : null;
+    if (listed && !authored) console.warn(`[2,5D] normal map listado em assets/normal-maps.json mas não encontrado: ${info.key.replace(/\.png$/i, '_n.png')}`);
     const run = () => {
       const nm = authored || generateSpriteNormalMap(image);
+      info.source = authored ? 'pintado' : 'gerado';
+      info.map = nm;
       const nt = new THREE.Texture(nm);
       nt.colorSpace = THREE.NoColorSpace;
       nt.generateMipmaps = true;
@@ -557,6 +565,14 @@ function createSpriteBatch(image, shared, maxTexture) {
 
   return {
     mesh, occMesh,
+    info,
+    // o normal map gerado como PNG, para servir de base a pintura a mao
+    generatedBlob() {
+      return new Promise(resolve => {
+        const c = info.generated || (info.generated = generateSpriteNormalMap(image));
+        c.toBlob(resolve, 'image/png');
+      });
+    },
     begin() { count = 0; },
     add(s, toWorld) {
       if (count >= cap) return;
@@ -718,6 +734,7 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
   const settings = {
     lighting: true, shadows: true, volumetric: true, bloom: true, growth: true,
     particles: true, grade: true, sprites: true,
+    showNormals: false,
     particlesBeam: (() => { try { return localStorage.getItem('miguelito:25d:particles-core') !== '0'; } catch (_) { return true; } })(),
     // Modo nativo: fundo e terreno desenhados pela GPU (imagens do jogo viram
     // texturas que sobem uma vez); so o vetor passa pelo Canvas 2D.
@@ -1600,7 +1617,10 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
       }
       finalPass.material.uniforms.uViewport.value.set(W, H);
     }
-    for (const b of batches.values()) b.mesh.material.uniforms.uLightScale.value = tuning.spriteLight;
+    for (const b of batches.values()) {
+      b.mesh.material.uniforms.uLightScale.value = tuning.spriteLight;
+      b.mesh.material.uniforms.uShowNormal.value = settings.showNormals ? 1 : 0;
+    }
     renderer.setRenderTarget(null);
     finalPass.render(renderer);
 
@@ -1641,6 +1661,8 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
     },
     stats,
     renderer,
+    // folhas de sprite em uso e a origem do normal map de cada uma
+    get spriteSheets() { return [...batches.values()].map(b => ({ key: b.info.key, source: b.info.source, batch: b })); },
     toggle(name) { if (name in settings) settings[name] = !settings[name]; return settings[name]; },
   };
 }
@@ -1712,6 +1734,10 @@ export function mount25DPanel({ renderer25D, isActive, setActive }) {
       #panel-25d .gpu{color:#9fc9c4;font-weight:500;word-break:break-word}
       #panel-25d .warn{color:#ffd28a;font-weight:500}
       #panel-25d .hint{margin-top:4px;color:#7fa9a4;font-weight:500}
+      #panel-25d .sheets{display:grid;grid-template-columns:1fr auto auto;gap:3px 8px;align-items:center;margin-top:6px}
+      #panel-25d .sheets .src-pintado{color:#9ff0a6}
+      #panel-25d .sheets .src-gerado{color:#c9d8d6}
+      #panel-25d .sheets button{border:1px solid rgba(108,231,223,.35);background:transparent;color:#dff7f4;border-radius:6px;padding:2px 6px;font:inherit;font-size:11px;cursor:pointer}
       #panel-25d[hidden]{display:none}
     </style>
     <h2><button type="button" class="collapse" aria-expanded="true">Rizosfera 2,5D <span>▾</span></button></h2>
@@ -1763,6 +1789,11 @@ export function mount25DPanel({ renderer25D, isActive, setActive }) {
       <details class="cost"><summary>Teste de custo (2D original)</summary>
         <div class="hint">Desmarque uma parte e veja o FPS do 2D original subir: é quanto ela custa neste aparelho.</div>
         <div class="costs"></div>
+      </details>
+      <details class="normals"><summary>Normal maps dos sprites</summary>
+        <div class="hint">Cada folha usa o <code>_n.png</code> pintado à mão quando está listada em <code>assets/normal-maps.json</code>; senão, o relevo gerado da própria arte. "Baixar gerado" entrega esse relevo como PNG para servir de base à pintura.</div>
+        <label><input type="checkbox" data-show-normals> Mostrar normal maps no lugar da arte (depuração)</label>
+        <div class="sheets"></div>
       </details>
       <details><summary>Calibrar luz</summary>
         <div class="sliders"></div>
@@ -1977,6 +2008,40 @@ export function mount25DPanel({ renderer25D, isActive, setActive }) {
   let frames = 0, since = performance.now(), fps = 0;
   const tick = now => { frames++; if (now - since >= 500) { fps = Math.round(frames * 1000 / (now - since)); frames = 0; since = now; } requestAnimationFrame(tick); };
   requestAnimationFrame(tick);
+  // normal maps: lista as folhas em uso, a origem de cada uma e o botao de baixar
+  {
+    const showBox = panel.querySelector('[data-show-normals]');
+    showBox.addEventListener('change', () => { renderer25D.settings.showNormals = showBox.checked; });
+    const list = panel.querySelector('.sheets');
+    let lastSig = '';
+    setInterval(() => {
+      const sheets = renderer25D.spriteSheets;
+      const sig = sheets.map(sh => sh.key + ':' + sh.source).join('|');
+      if (sig === lastSig) return;
+      lastSig = sig;
+      list.textContent = '';
+      for (const sh of sheets) {
+        const name = document.createElement('span');
+        name.textContent = sh.key.replace(/^assets\//, '');
+        const src = document.createElement('span');
+        src.className = 'src-' + sh.source;
+        src.textContent = sh.source;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.textContent = 'baixar gerado';
+        btn.addEventListener('click', async () => {
+          const blob = await sh.batch.generatedBlob();
+          if (!blob) return;
+          const a = document.createElement('a');
+          a.href = URL.createObjectURL(blob);
+          a.download = sh.key.split('/').pop().replace(/\.png$/i, '_n.png');
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+        });
+        list.append(name, src, btn);
+      }
+    }, 1000);
+  }
   const stats = panel.querySelector('.stats');
   const gpu = panel.querySelector('.gpu');
   const integrated = /intel|uhd|iris|arc\(tm\) graphics|microsoft basic|swiftshader|llvmpipe/i.test(renderer25D.gpuName);

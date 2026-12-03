@@ -44,6 +44,48 @@ camadas via `OffscreenCanvas`/`ImageBitmap`, mipmaps desligados, modo nativo
 (resolução das camadas 2D, formato, mipmaps, tempo de GPU e de envio); as
 chaves de diagnóstico antigas são apagadas ao abrir.
 
+## 0b. Luz que nasce da biologia, clima por fase, penumbra (3/12/2026)
+
+- **Luz da biologia** (`collectBiologyLights` em `renderer-25d.js`, dados via
+  `getBiology()` de `app.js`, só leitura dos `view` dos sistemas): nódulo ativo
+  emite rosa de leghemoglobina pulsando com a fixação (`site.activity`), jovem
+  é pálido, sem atividade apaga; sideróforo de *Pseudomonas* é luz fria
+  azul-esverdeada varrendo o solo (âmbar quando volta carregado de ferro);
+  arbúsculo brilha violeta tênue dentro da raiz; biofilme tem reflexo úmido
+  teal. **Necrose** (`uNecroZones`, até 6, em `shading.js`): focos de
+  *Ralstonia* e a zona necrótica apagam a luz que chega perto (−80 %), baixam
+  o ambiente e esfriam/dessaturam a cor (`necroTint`) nas camadas e nos sprites.
+- **Clima por fase** (`phase-moods.js`): temperatura do ambiente, cor e
+  densidade da névoa, tinta das sombras/luzes no acabamento, saturação e
+  vinheta por fase, interpoladas; na superfície (dia) quase não entram.
+- **Penumbra**: no passe de visibilidade o oclusor é lido num mip proporcional
+  a d_receptor·d_luz/len — sombra de contato nítida, sombra de objeto distante
+  difusa. Slider "Penumbra das sombras" (0 = dura).
+
+### Normal maps pintados à mão (arte do Marco)
+
+O renderizador aceita um normal map por folha de sprite, ao lado dela:
+`assets/miguelito/run.png` → `assets/miguelito/run_n.png`. Para ser usado, a
+folha entra em `assets/normal-maps.json` (`"sheets": ["assets/miguelito/run.png"]`);
+só as listadas são procuradas (sem 404 por folha). Sem o arquivo, vale o relevo
+gerado da própria arte. `?normais=arquivo` tenta em todas; `?normais=gerado`
+ignora todas (para comparar).
+
+Convenção do `_n.png`:
+- mesmo tamanho em pixels e mesma grade de quadros da folha;
+- espaço tangente da imagem: **vermelho = +X para a direita, verde = +Y para
+  BAIXO** (padrão DirectX; no Krita/Photoshop/Substance, escolher "Y−"/DirectX
+  ou inverter o canal verde se o programa exportar em OpenGL), azul = para fora;
+- plano = (128,128,255); o alfa do `_n.png` é ignorado — vale o alfa da folha;
+- o renderizador aplica o mapa com a orientação real do sprite (espelhado,
+  girado), então pinta-se uma vez, no sentido da folha.
+
+Ponto de partida: no painel (`?painel=1`), bloco "Normal maps dos sprites" lista
+as folhas em uso, a origem de cada uma (pintado/gerado) e o botão **baixar
+gerado**, que entrega o relevo automático como PNG para pintar por cima.
+"Mostrar normal maps" troca a arte pelo mapa na tela, para conferir o
+resultado. Fora do navegador, `tools/generate_normals.py` gera o mesmo PNG.
+
 ## 0. Estado atual (17/10/2026) — decisão tomada
 
 - **Caminho escolhido:** manter o jogo original (Canvas 2D) e oferecer os efeitos
@@ -137,7 +179,7 @@ ordem no 2D. O resto está em `experimental/2_5d/gl/` (~1.800 linhas).
 | Comutador de camadas | `layer-switch.js` | o renderizador do jogo desenha num contexto "desviável"; cada parte do quadro vai para uma camada |
 | Três camadas | `app.js → drawWorldLayers25D` | **fundo** (`drawBackground`), **terreno** (`platformVisuals`), **efeitos** (todos os `render(ctx)`), na mesma ordem do 2D |
 | Ponte de sprites | `ctx-bridge.js` | intercepta só os `drawImage` das folhas do Miguelito e dos organismos e os transforma em quads na GPU, com a posição/rotação/espelho do próprio jogo |
-| Normal maps | `sprite-normals.js`, `tools/generate_normals.py` | relevo gerado **da própria arte**: alfa vira volume, luminância vira detalhe. Aceita `<folha>_n.png` pintado à mão com `?normais=arquivo` |
+| Normal maps | `sprite-normals.js`, `tools/generate_normals.py` | relevo gerado **da própria arte**: alfa vira volume, luminância vira detalhe. Aceita `<folha>_n.png` pintado à mão (listado em `assets/normal-maps.json`; ver 0b) |
 | Luz | `shading.js` | até 24 luzes pontuais por quadro: feixes da superfície, lanterna do Miguelito, exsudatos, checkpoints, objetivo e bioluminescência dos organismos (colônia = uma luz) |
 | Terreno relido pela luz | `renderer-25d.js` | o desenho orgânico do jogo (células, solo, pedras) ganha normal derivada no shader: borda superior acende, miolo recebe oclusão |
 | Sombras 2D | `renderer-25d.js` | máscara de oclusão (terreno + sprites) e marcha de raio para 4 luzes por quadro |

@@ -1,0 +1,4 @@
+{
+  "_comentario": "Folhas de sprite que têm normal map pintado à mão ao lado (<folha>_n.png). Só as listadas aqui são procuradas pelo renderizador 2,5D; as outras usam o relevo gerado da própria arte. Convenção: mesmo tamanho e mesma grade de quadros da folha; vermelho = +X para a direita, verde = +Y para BAIXO na imagem (padrão DirectX), azul = para fora; plano = (128,128,255). O alfa do _n.png é ignorado (vale o da folha). Ver experimental/2_5d/README.md, seção 'Normal maps pintados à mão'.",
+  "sheets": []
+}

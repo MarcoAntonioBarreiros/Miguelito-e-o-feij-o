@@ -122,6 +122,33 @@ export function generateSpriteNormalMap(image, { volume = 1, detail = .35 } = {}
   return c;
 }
 
+// Manifesto das folhas com normal map pintado a mao: `assets/normal-maps.json`
+// ({ "sheets": ["assets/miguelito/run.png", …] }). So as folhas listadas
+// procuram o `_n.png` (nada de 404 por folha). Lido uma vez; se faltar, lista
+// vazia. `?normais=arquivo` tenta em todas; `?normais=gerado` ignora todas.
+let manifestPromise = null;
+export function authoredNormalSheets() {
+  if (!manifestPromise) {
+    manifestPromise = (async () => {
+      try {
+        const res = await fetch(new URL('assets/normal-maps.json', document.baseURI));
+        if (!res.ok) return new Set();
+        const json = await res.json();
+        return new Set((json?.sheets || []).map(String));
+      } catch (_) { return new Set(); }
+    })();
+  }
+  return manifestPromise;
+}
+
+export function sheetKey(src) {
+  try {
+    const path = new URL(src, document.baseURI).pathname;
+    const i = path.lastIndexOf('/assets/');
+    return i >= 0 ? path.slice(i + 1) : path.replace(/^\//, '');
+  } catch (_) { return String(src); }
+}
+
 /** Tenta um normal map pintado a mao antes de gerar. */
 export function loadAuthoredNormal(src) {
   return new Promise(resolve => {
