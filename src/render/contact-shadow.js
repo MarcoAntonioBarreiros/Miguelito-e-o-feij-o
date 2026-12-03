@@ -32,23 +32,29 @@ export function drawContactShadow(ctx, state) {
   const height = Math.max(0, plat.y - feetY);
   if (height > REACH) return;
   const k = 1 - height / REACH;            // 1 no chao, 0 longe
-  const rx = player.w * (.55 + .3 * k);
-  const ry = rx * .34;
-  const alpha = .24 + .46 * k * k;
-  const y = plat.y + 1;
+  const rx = player.w * (.75 + .35 * k);
+  const ry = Math.max(2.5, rx * .17);      // bem achatada: fica deitada no solo
+  const alpha = .2 + .4 * k * k;
+  const y = plat.y + ry * .7;              // inteira abaixo da linha do chao
   ctx.save();
   ctx.translate(-(state.cameraX || 0), 0);
-  // nao pendura na beirada: corta a largura da plataforma
+  // nada acima da linha do chao, nada pendurado na beirada
   ctx.beginPath();
-  ctx.rect(plat.x - 2, plat.y - 8, plat.w + 4, 30);
+  ctx.rect(plat.x - 2, plat.y, plat.w + 4, ry * 2.4);
   ctx.clip();
-  const g = ctx.createRadialGradient(cx, y, 0, cx, y, rx);
-  g.addColorStop(0, `rgba(8,4,2,${alpha})`);
-  g.addColorStop(.55, `rgba(8,4,2,${alpha * .6})`);
-  g.addColorStop(1, 'rgba(8,4,2,0)');
+  // difusao: gradiente escalado junto com a elipse (apaga ate zero em todas
+  // as direcoes), queda gaussiana como no halo
+  ctx.translate(cx, y);
+  ctx.scale(1, ry / rx);
+  const g = ctx.createRadialGradient(0, 0, 0, 0, 0, rx);
+  g.addColorStop(0, `rgba(6,3,2,${alpha})`);
+  g.addColorStop(.3, `rgba(6,3,2,${alpha * .7})`);
+  g.addColorStop(.6, `rgba(6,3,2,${alpha * .28})`);
+  g.addColorStop(.85, `rgba(6,3,2,${alpha * .06})`);
+  g.addColorStop(1, 'rgba(6,3,2,0)');
   ctx.fillStyle = g;
   ctx.beginPath();
-  ctx.ellipse(cx, y, rx, ry, 0, 0, TAU);
+  ctx.arc(0, 0, rx, 0, TAU);
   ctx.fill();
   ctx.restore();
 }
