@@ -34,6 +34,8 @@ export function createSharedUniforms() {
     uCalmZones: { value: Array.from({ length: 4 }, () => new THREE.Vector4()) },
     // necrose (Ralstonia, zona necrotica): ate 6 zonas em mundo GL (x, y, raio, forca)
     uNecroZones: { value: Array.from({ length: 6 }, () => new THREE.Vector4()) },
+    // umidade global (filmes de agua no terreno): 0 = seco
+    uMoisture: { value: 1 },
   };
 }
 
@@ -53,6 +55,7 @@ uniform float uLightingOn;
 uniform float uShadowsOn;
 uniform vec4 uCalmZones[4];
 uniform vec4 uNecroZones[6];
+uniform float uMoisture;
 
 // Calmaria (Pseudomonas + Bacillus): 0..1 no ponto do mundo, borda suave.
 float calmAt(vec3 wp) {
@@ -97,8 +100,24 @@ float shadowFor(float slotPlusOne, vec2 suv) {
   return s == 0 ? v.r : s == 1 ? v.g : s == 2 ? v.b : v.a;
 }
 
-// wrap: 0 = lambert, 1 = a luz envolve tudo. spec: forca do brilho curto.
-vec3 accumulateLightAt(vec3 wp, vec3 N, float wrap, float spec, vec2 suv, out vec3 rim) {
+// Ruido de valor em 2D (mundo), para o filme de umidade: barato, continuo.
+float vhash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float vnoise(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(vhash(i), vhash(i + vec2(1.0, 0.0)), f.x), mix(vhash(i + vec2(0.0, 1.0)), vhash(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+// Umidade 0..1 num ponto do mundo: manchas de filme de agua que se deslocam
+// devagar (a agua escorre). Quem chama modula pela geometria (reentrancias).
+float moistureAt(vec2 wxy) {
+  vec2 p = wxy * vec2(.011, .016) + vec2(0.0, uTime * .012);
+  float n = vnoise(p) * .62 + vnoise(p * 2.7 + 3.1) * .38;
+  return smoothstep(.48, .78, n);
+}
+
+// wrap: 0 = lambert, 1 = a luz envolve tudo. spec: forca do brilho curto,
+// shine: expoente do brilho (24 = fosco-umido; 100+ = filme de agua).
+vec3 accumulateLightAtEx(vec3 wp, vec3 N, float wrap, float spec, float shine, vec2 suv, out vec3 rim) {
   vec3 sum = vec3(0.0);
   rim = vec3(0.0);
   for (int i = 0; i < MAX_LIGHTS; i++) {
@@ -126,7 +145,7 @@ vec3 accumulateLightAt(vec3 wp, vec3 N, float wrap, float spec, vec2 suv, out ve
     vec3 c = lc.rgb * att * sh * (1.0 - .8 * necroAt(wp));
     sum += c * diff;
     vec3 H = normalize(l + vec3(0.0, 0.0, 1.0));
-    sum += c * spec * pow(max(dot(N, H), 0.0), 24.0);
+    sum += c * spec * pow(max(dot(N, H), 0.0), shine);
     // contraluz: a borda virada para a luz acende (leitura de silhueta)
     float edge = 1.0 - clamp(N.z, 0.0, 1.0);
     vec2 nxy = N.xy / max(length(N.xy), 1e-4);
@@ -143,10 +162,16 @@ vec3 accumulateLightAt(vec3 wp, vec3 N, float wrap, float spec, vec2 suv, out ve
   rim = 1.3 * (1.0 - exp(-rim / 1.3));
   return 1.3 * (1.0 - exp(-sum / 1.3));
 }
+vec3 accumulateLightAt(vec3 wp, vec3 N, float wrap, float spec, vec2 suv, out vec3 rim) {
+  return accumulateLightAtEx(wp, N, wrap, spec, 24.0, suv, rim);
+}
 
 #ifndef LIGHT_IN_VERTEX
 vec3 accumulateLight(vec3 wp, vec3 N, float wrap, float spec, out vec3 rim) {
   return accumulateLightAt(wp, N, wrap, spec, gl_FragCoord.xy / uResolution, rim);
+}
+vec3 accumulateLightEx(vec3 wp, vec3 N, float wrap, float spec, float shine, out vec3 rim) {
+  return accumulateLightAtEx(wp, N, wrap, spec, shine, gl_FragCoord.xy / uResolution, rim);
 }
 #endif
 

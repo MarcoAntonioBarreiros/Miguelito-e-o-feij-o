@@ -32,7 +32,7 @@ const FOV = 32;
 // gradiente de luz dentro do solo (novo).
 export const DEFAULT_TUNING = {
   exposure: 1.1, ambient: 1.4, lights: 1.95, spriteLight: .55, rim: 1.9, soil: 1, bloom: 1.15, emission: 1, shafts: 2.1, fog: .6,
-  penumbra: 1,
+  penumbra: 1, moisture: 1,
 };
 const TAU = Math.PI * 2;
 
@@ -87,20 +87,30 @@ void main() {
   vec3 N = normalize(vec3(-hx * uGain, -hy * uGain, 1.0));
   vec3 wp = planeWorld(vUv);
   wp.z = uDepth;
-  vec3 rim;
-  vec3 light = accumulateLight(wp, N, uWrap, uSpec, rim);
-  // oclusao de cavidade: o miolo do volume recebe menos luz ambiente que a borda
-  float dome = textureLod(uMap, vUv, uLodVolume + 1.0).a;
-  float ao = mix(1.0, mix(.55, 1.0, 1.0 - dome * dome), uAO);
-  // Profundidade dentro do bloco: terra acima do pixel (amostras para cima na
-  // propria camada). A borda de cima fica clara e o miolo/baixo escurece, como
-  // a luz da cena Unity entrando pela superficie do torrao.
+  // Terra acima do pixel (amostras para cima na propria camada): usada pela
+  // luz que entra pela superficie (uSky) e pela umidade (reentrancias e
+  // baixos do torrao ficam mais molhados que a crosta exposta).
+  float cover = 0.0;
   if (uSky > 0.0) {
     float above = 0.0;
     for (int k = 1; k <= 6; k++) {
       above += textureLod(uMap, vUv + vec2(0.0, .018 * float(k)), 2.0).a;
     }
-    float cover = above / 6.0;
+    cover = above / 6.0;
+  }
+  // Filme de agua: manchas que escurecem a terra e devolvem um brilho curto e
+  // duro (expoente alto) na cor da luz; o seco fica como era.
+  float wet = uSky > 0.0 ? uMoisture * moistureAt(wp.xy) * (.3 + .7 * smoothstep(.05, .7, cover)) : 0.0;
+  wet = clamp(wet, 0.0, 1.0);
+  albedo *= 1.0 - .34 * wet;
+  vec3 rim;
+  vec3 light = accumulateLightEx(wp, N, uWrap, uSpec + 3.2 * wet, mix(24.0, 64.0, wet), rim);
+  // oclusao de cavidade: o miolo do volume recebe menos luz ambiente que a borda
+  float dome = textureLod(uMap, vUv, uLodVolume + 1.0).a;
+  float ao = mix(1.0, mix(.55, 1.0, 1.0 - dome * dome), uAO);
+  // Profundidade dentro do bloco. A borda de cima fica clara e o miolo/baixo
+  // escurece, como a luz da cena Unity entrando pela superficie do torrao.
+  if (uSky > 0.0) {
     float sky = mix(1.0, .28, smoothstep(.15, 1.0, cover) * uSky);
     ao *= sky;
     light *= mix(1.0, sky, .8);
@@ -1187,6 +1197,62 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
     for (let i = necroCount; i < nz.length; i++) nz[i].set(0, 0, 0, 0);
   }
 
+  // Gotas: a agua que escorre pelo solo pinga do lado de baixo das raizes/
+  // torroes, cai e espirra no proximo apoio. Pouca coisa (ate 18 gotas) e so
+  // nucleos emissivos — custo nulo; a quantidade segue a umidade do painel.
+  const drips = [];
+  let dripTime = null;
+  function collectDrips(time, camCX, camCY, visW, visH) {
+    const dt = dripTime === null ? 0 : Math.min(.1, Math.max(0, time - dripTime));
+    dripTime = time;
+    const moisture = tuning.moisture;
+    if (!(moisture > 0)) { drips.length = 0; return; }
+    const level = state.level || {};
+    const plats = level.platforms || [];
+    const x0 = camCX - visW * .6, x1 = camCX + visW * .6;
+    const y0 = camCY - visH * .6, y1 = camCY + visH * .6;
+    // nascimento: ~0,9 gota/s por tela com umidade 1
+    if (drips.length < 18 && Math.random() < dt * .9 * moisture) {
+      const vis = plats.filter(p => Number.isFinite(p.h) && p.x + p.w > x0 && p.x < x1 && p.y + p.h > y0 && p.y + p.h < y1);
+      if (vis.length) {
+        const p = vis[(Math.random() * vis.length) | 0];
+        const x = p.x + 8 + Math.random() * Math.max(1, p.w - 16);
+        drips.push({ x, y: p.y + p.h - 1, vy: 0, stage: 0, t: 0, hang: .5 + Math.random() * .9 });
+      }
+    }
+    for (let i = drips.length - 1; i >= 0; i--) {
+      const d = drips[i];
+      d.t += dt;
+      if (d.stage === 0) {
+        // pendurada: cresce ate soltar
+        if (d.t >= d.hang) { d.stage = 1; d.t = 0; }
+        const g = Math.min(1, d.t / d.hang);
+        emitters.add(d.x, -(d.y + g * 2), .62, .86, 1.0, .5 + .6 * g, 3 + 3.5 * g);
+      } else if (d.stage === 1) {
+        d.vy += 1100 * dt;
+        const ny = d.y + d.vy * dt;
+        // pousa no primeiro apoio abaixo
+        let landed = null;
+        for (const p of plats) {
+          if (d.x < p.x || d.x > p.x + p.w) continue;
+          if (p.y >= d.y && p.y <= ny) { if (!landed || p.y < landed.y) landed = p; }
+        }
+        if (landed) { d.y = landed.y; d.stage = 2; d.t = 0; }
+        else d.y = ny;
+        if (d.y > y1 + 40) { drips.splice(i, 1); continue; }
+        // o rastro: a gota e um ponto com uma cauda curta para cima
+        emitters.add(d.x, -d.y, .62, .86, 1.0, 1.15, 5);
+        emitters.add(d.x, -(d.y - Math.min(10, d.vy * .012)), .62, .86, 1.0, .3, 3.5);
+      } else {
+        // espirro: alarga e apaga; uma luzinha azulada no chao por um instante
+        const k = d.t / .28;
+        if (k >= 1) { drips.splice(i, 1); continue; }
+        emitters.add(d.x, -(d.y - 1), .7, .9, 1.0, .9 * (1 - k), 5 + 12 * k);
+        if (k < .5) pushLight(d.x, -(d.y - 6), 18, 70, .6, .85, 1.0, .9 * (1 - k * 2), 0, 8, false, null);
+      }
+    }
+  }
+
   function collectLights(time, camCX, camCY, visW, visH) {
     lights.length = 0;
     emitters.begin();
@@ -1296,6 +1362,7 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
       }
     }
     collectBiologyLights(time, camCX, visW);
+    collectDrips(time, camCX, camCY, visW, visH);
     // pulso solubilizador: a bola de luz ilumina por onde passa (e na mao,
     // enquanto carrega)
     (level.phosphateShots || []).forEach((shot, i) => {
@@ -1541,6 +1608,7 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
     // copia escura da planta deslocada no ceu ("visao dupla")
     visPass.material.uniforms.uCast.value = settings.shadows && daylight < .3 ? 1 : 0;
     visPass.material.uniforms.uPenumbra.value = tuning.penumbra;
+    shared.uMoisture.value = tuning.moisture;
     meshes.fx.material.uniforms.uGlow.value = .9 * tuning.emission;
     visPass.material.uniforms.uSoil.value = 9 * tuning.soil;
     renderer.setRenderTarget(rt.vis);
@@ -1694,6 +1762,7 @@ const PANEL_SLIDERS = [
   ['shafts', 'Feixes', 0, 4, .05],
   ['fog', 'Névoa de profundidade', 0, 3, .05],
   ['penumbra', 'Penumbra das sombras (0 = dura)', 0, 2, .05],
+  ['moisture', 'Umidade (filmes de água, gotas)', 0, 2, .05],
 ];
 
 /**
