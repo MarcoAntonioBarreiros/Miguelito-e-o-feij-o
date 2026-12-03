@@ -76,56 +76,88 @@ export function createPlayerAfflictions() {
     return { c: shown, r: shownRhizo, cx, cy };
   }
 
-  // Hifas como rede que envolve o corpo: cada uma nasce nos pes/pernas e
-  // caminha para cima mudando de direcao (passeio aleatorio fixo por indice),
-  // com ramos curtos. O comprimento cresce com a contaminacao.
+  // Perfil do corpo do Miguelito em coordenadas locais (origem no centro,
+  // 32x48): meia-largura e centro de cada "cilindro" por altura. E em volta
+  // destes cilindros que as hifas se enrolam — pernas, tronco, pescoco, cabeca.
+  function bodyProfile(y, leg) {
+    // medido na folha idle (altura visivel 72 px: pes em +24, topo em -48)
+    if (y > 3) return { cx: leg * 4.5, hw: 4.3 };                            // perna
+    if (y > -1) { const u = (3 - y) / 4; return { cx: leg * 4.5 * (1 - u), hw: 4.3 + (10 - 4.3) * u }; }
+    if (y > -14) return { cx: 0, hw: 10 };                                   // tronco (camisa)
+    if (y > -17) { const u = (-14 - y) / 3; return { cx: 0, hw: 10 + (5 - 10) * u }; } // ombros -> pescoco
+    if (y > -19) return { cx: 0, hw: 5 };                                    // pescoco
+    const k = (y + 32) / 14;                                                 // cabeca (esfera, centro -32)
+    return { cx: 0, hw: Math.max(3, Math.sqrt(Math.max(0, 1 - k * k)) * 14) };
+  }
+
+  // Hifas que se enrolam no corpo: cada uma nasce num pe e sobe em espiral em
+  // volta do cilindro local (perna -> tronco -> pescoco -> cabeca). A projecao
+  // da espiral e um seno na largura do corpo; a parte que passa por tras fica
+  // quase invisivel, e isso que da a leitura de "enrolado", nao desenhado por
+  // cima. Gavinhas curtas se soltam do corpo nas voltas. O comprimento cresce
+  // com a contaminacao.
   function drawHyphae(ctx, c, time) {
     if (c < .04) return;
-    const n = Math.round(4 + c * 10);
+    const n = Math.round(3 + c * 7);
     ctx.save();
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     for (let i = 0; i < n; i++) {
-      const steps = 3 + Math.round(c * 9 * (.6 + .4 * hash(i + 9)));
-      let x = -10 + hash(i + 1) * 20;
-      let y = 22 - hash(i + 2) * 8;
-      let ang = -Math.PI / 2 + (hash(i + 3) - .5) * 1.2;
-      const pts = [[x, y]];
-      for (let k = 0; k < steps; k++) {
-        ang += (hash(i * 31 + k * 7) - .5) * 1.3 + Math.sin(time * 1.3 + i + k) * .05;
-        ang = clamp(ang, -Math.PI + .35, -.35); // sempre subindo, de lado
-        const len = 4 + hash(i * 13 + k) * 3;
-        x = clamp(x + Math.cos(ang) * len, -14, 14);
-        y = Math.max(-34, y + Math.sin(ang) * len);
-        pts.push([x, y]);
+      const leg = hash(i + 1) < .5 ? -1 : 1;
+      const climb = (12 + c * 58) * (.7 + .3 * hash(i + 9));   // ate onde sobe
+      const period = 16 + hash(i + 4) * 10;                      // px por volta
+      const theta0 = hash(i + 5) * TAU;
+      const dir = hash(i + 6) < .5 ? -1 : 1;
+      const step = 1.6;
+      const pts = [];
+      for (let t = 0; t <= climb; t += step) {
+        const y = 22 - t;
+        const prof = bodyProfile(y, leg);
+        // volta irregular: cada volta tem o seu passo (nao e uma mola)
+        const wrap = Math.floor(t / period);
+        const localPeriod = period * (.75 + .5 * hash(i * 41 + wrap));
+        const theta = theta0 + dir * t / localPeriod * TAU + Math.sin(time * 1.1 + i) * .08;
+        const sway = (hash(i * 31 + Math.floor(t / 6)) - .5) * 1.6;
+        const x = prof.cx + prof.hw * 1.04 * Math.sin(theta) + sway;
+        pts.push({ x, y, depth: Math.cos(theta) });
       }
-      const path = () => {
-        ctx.beginPath();
-        ctx.moveTo(pts[0][0], pts[0][1]);
-        for (let k = 1; k < pts.length - 1; k++) {
-          const mx = (pts[k][0] + pts[k + 1][0]) / 2, my = (pts[k][1] + pts[k + 1][1]) / 2;
-          ctx.quadraticCurveTo(pts[k][0], pts[k][1], mx, my);
-        }
-        const last = pts[pts.length - 1];
-        ctx.lineTo(last[0], last[1]);
-      };
-      ctx.globalAlpha = .55 + c * .4;
-      ctx.strokeStyle = 'rgba(70,24,48,.85)'; ctx.lineWidth = 2.1; path(); ctx.stroke();
-      ctx.strokeStyle = c > .7 ? '#ff9cc0' : '#f4b2cd'; ctx.lineWidth = .95; path(); ctx.stroke();
-      // ramos curtos
-      for (let k = 2; k < pts.length - 1; k += 3) {
-        if (hash(i * 17 + k) < .45) continue;
-        const [bx, by] = pts[k];
-        const dir = hash(i * 5 + k) < .5 ? -1 : 1;
-        ctx.strokeStyle = '#f4b2cd'; ctx.lineWidth = .8;
-        ctx.beginPath(); ctx.moveTo(bx, by);
-        ctx.quadraticCurveTo(bx + dir * 3, by - 1.5, bx + dir * 5.5, by - 4 + Math.sin(time * 2 + i + k) * .6);
+      // trechos de frente e de tras, cada um com o seu alfa
+      const drawRun = (from, to, front) => {
+        if (to - from < 1) return;
+        ctx.globalAlpha = (front ? .6 + c * .4 : .14);
+        ctx.strokeStyle = 'rgba(70,24,48,.85)'; ctx.lineWidth = front ? 2.2 : 1.6;
+        ctx.beginPath(); ctx.moveTo(pts[from].x, pts[from].y);
+        for (let k = from + 1; k <= to; k++) ctx.lineTo(pts[k].x, pts[k].y);
         ctx.stroke();
+        ctx.strokeStyle = c > .7 ? '#ff9cc0' : '#f4b2cd'; ctx.lineWidth = front ? 1 : .7;
+        ctx.stroke();
+      };
+      let runStart = 0;
+      for (let k = 1; k < pts.length; k++) {
+        const front = pts[k].depth >= 0;
+        if ((pts[k - 1].depth >= 0) !== front) { drawRun(runStart, k, pts[k - 1].depth >= 0); runStart = k - 1; }
       }
-      if (i % 3 === 0) {
-        const last = pts[pts.length - 1];
+      drawRun(runStart, pts.length - 1, pts[pts.length - 1].depth >= 0);
+      // gavinhas: saem do corpo nas voltas da frente, tangentes, curvando para cima
+      for (let k = 6; k < pts.length - 2; k += 7) {
+        if (hash(i * 17 + k) < .5 || pts[k].depth < .4) continue;
+        const p = pts[k];
+        const out = Math.sign(p.x - bodyProfile(p.y, leg).cx) || 1;
+        const len = 3 + hash(i * 5 + k) * 4;
+        ctx.globalAlpha = .55 + c * .35;
+        ctx.strokeStyle = '#f4b2cd'; ctx.lineWidth = .8;
+        ctx.beginPath(); ctx.moveTo(p.x, p.y);
+        ctx.quadraticCurveTo(p.x + out * len * .7, p.y - len * .2, p.x + out * len, p.y - len * .8 + Math.sin(time * 2 + i + k) * .6);
+        ctx.stroke();
         ctx.fillStyle = '#ffd1e2';
-        ctx.beginPath(); ctx.arc(last[0], last[1], 1 + c * .7, 0, TAU); ctx.fill();
+        ctx.beginPath(); ctx.arc(p.x + out * len, p.y - len * .8, .8, 0, TAU); ctx.fill();
+      }
+      // ponta que cresce
+      const last = pts[pts.length - 1];
+      if (last.depth >= 0) {
+        ctx.globalAlpha = .9;
+        ctx.fillStyle = '#ffd1e2';
+        ctx.beginPath(); ctx.arc(last.x, last.y, 1 + c * .7, 0, TAU); ctx.fill();
       }
     }
     // penugem: pontinhos de micelio no corpo quando a contaminacao e alta
@@ -250,25 +282,35 @@ export function createPlayerAfflictions() {
       ctx.beginPath(); ctx.ellipse(x, y, 2.4 + r * 3.2, 1.6 + r * 2, hash(i + 72) * 3, 0, TAU); ctx.fill();
       ctx.strokeStyle = 'rgba(214,170,110,.75)'; ctx.lineWidth = .9; ctx.stroke();
     }
-    // hifas com ramos a 90 graus
+    // hifas com ramos a 90 graus: sobem enroladas na perna e no tronco
+    // (mesmo perfil do corpo das hifas de contaminacao), com volta mais lenta
     const n = 2 + Math.round(r * 7);
     for (let i = 0; i < n; i++) {
-      let x = -10 + hash(i + 80) * 20;
-      let y = 23 - hash(i + 81) * 4;
-      const steps = 2 + Math.round(r * 6 * (.6 + .4 * hash(i + 82)));
-      const pts = [[x, y]];
+      const leg = hash(i + 80) < .5 ? -1 : 1;
+      const theta0 = hash(i + 83) * TAU;
+      const dir = hash(i + 84) < .5 ? -1 : 1;
+      const period = 22 + hash(i + 85) * 12;
+      const y0 = 23 - hash(i + 81) * 4;
+      const climb = (6 + r * 36) * (.6 + .4 * hash(i + 82));
+      const at = yy => { const p = bodyProfile(yy, leg); const th = theta0 + dir * (23 - yy) / period * TAU; return p.cx + p.hw * 1.02 * Math.sin(th); };
+      const pts = [];
       const branches = [];
-      for (let k = 0; k < steps; k++) {
-        const len = 4 + hash(i * 11 + k) * 2.5;
-        x = clamp(x + (hash(i * 7 + k) - .5) * 5.5, -13, 13);
-        y = Math.max(-14, y - len);
+      for (let t = 0; t <= climb; t += 2) {
+        const y = y0 - t;
+        const x = at(y) + (hash(i * 7 + Math.floor(t / 8)) - .5) * 1.2;
         pts.push([x, y]);
-        if (k > 0 && hash(i * 19 + k) > .72) branches.push([x, y, hash(i * 23 + k) < .5 ? -1 : 1, 2.5 + hash(i * 29 + k) * 3]);
+        if (t > 6 && pts.length % 5 === 0 && hash(i * 19 + pts.length) > .78 && branches.length < 2) {
+          branches.push([x, y, Math.sign(x - bodyProfile(y, leg).cx) || 1, 2.5 + hash(i * 29 + pts.length) * 3]);
+        }
       }
       const stroke = (color, width) => {
         ctx.strokeStyle = color; ctx.lineWidth = width;
         ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]);
-        for (let k = 1; k < pts.length; k++) ctx.lineTo(pts[k][0], pts[k][1]);
+        for (let k = 1; k < pts.length - 1; k++) {
+          const mx = (pts[k][0] + pts[k + 1][0]) / 2, my = (pts[k][1] + pts[k + 1][1]) / 2;
+          ctx.quadraticCurveTo(pts[k][0], pts[k][1], mx, my);
+        }
+        ctx.lineTo(pts[pts.length - 1][0], pts[pts.length - 1][1]);
         for (const [bx, by, dir, len] of branches) {
           // quase em angulo reto, curvando para cima na ponta
           ctx.moveTo(bx, by);
