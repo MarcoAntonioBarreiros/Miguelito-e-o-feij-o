@@ -45,7 +45,12 @@ export function createPseudomonasSiderophores({ state, entities, ecology, inocul
 
   function ensureDeposits() {
     const list = deposits();
-    if (list.length) return;
+    // Depósitos AUTORAIS (o Fe³⁺ da lição de contenção da fase 9, por exemplo)
+    // já estão na lista quando o nível nasce. Eles não substituem os
+    // procedurais: sem este filtro a fase 9 (e a 10) ficava com UM depósito
+    // de ferro na rota inteira, e a Pseudomonas sem o que capturar.
+    if (list.some(deposit => !deposit.authored)) return;
+    const before = list.length;
     const candidates = (state.level.platforms || []).filter(platform => (
       !platform.recovery
       && !platform.final
@@ -79,7 +84,7 @@ export function createPseudomonasSiderophores({ state, entities, ecology, inocul
       });
     });
 
-    if (!list.length && candidates.length) {
+    if (list.length === before && candidates.length) {
       const platform = candidates[Math.floor(candidates.length / 2)];
       list.push({
         id: `iron-fallback-${Math.round(platform.x)}`,
