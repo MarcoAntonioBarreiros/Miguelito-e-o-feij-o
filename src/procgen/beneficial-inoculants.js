@@ -74,7 +74,10 @@ function nearestSupport(state, x, y, maxDistance = 190) {
 
 export function createBeneficialInoculants({ state, input, ecology, entities }) {
   const colonies = [];
-  const followDuration = 30;
+  // 30 s nao davam para levar um organismo de uma raiz a outra com saltos no
+  // meio (fase 7: da micorriza ate a raiz transportadora). 45 s e tempo de
+  // percurso, nao de estoque: o limite continua em maxFollowers/maxPerSpecies.
+  const followDuration = 45;
   const maxFollowers = 8;
   const maxPerSpecies = 3;
   let nextColonyId = 1;

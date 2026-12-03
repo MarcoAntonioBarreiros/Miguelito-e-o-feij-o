@@ -3,6 +3,7 @@
 // desenhar a mesma coisa a partir dos mesmos dados.
 import { drawPhosphateCrystalCluster } from '../phosphate-crystals.js';
 import { drawPhosphateLaunchRing, drawPhosphateOrb, drawPhosphateTrail } from '../phosphate-orb.js';
+import { drawWorldLabel } from '../world-label.js';
 
 const TAU = Math.PI * 2;
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
@@ -31,6 +32,16 @@ function createPainter(view) {
         ctx.beginPath();
         ctx.arc(pool.x + Math.cos(angle) * (15 + i % 3 * 5), pool.y + Math.sin(angle) * (9 + i % 2 * 5), 2.2, 0, TAU);
         ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+      // A poca sabe o que lhe falta (absorptionState) e ate hoje so o Phase Lab
+      // lia isso. Sem o aviso o jogador via o fosfato brilhando e nao sabia
+      // que a proxima jogada e inocular micorriza numa raiz proxima.
+      if (pool.absorptionState === 'waiting-mycorrhiza') {
+        const pulse = .7 + .3 * Math.sin(state.time * 2.2);
+        drawWorldLabel(ctx, pool.x, pool.y - 30, 'P solúvel: inocule micorriza numa raiz próxima', {
+          color: '#f2b4ff', font: '800 11px Inter,system-ui', alpha: pulse, glow: 8,
+        });
       }
     }
     // O fosfato viaja entre dois pontos reais: a poca solubilizada e a colonia

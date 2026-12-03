@@ -1158,7 +1158,7 @@ html.tutorial-open .phase-lab-toggle, html.tutorial-open .phase-lab { display: n
   </div>
 
   <script>
-window.__BEANS_BUILD__ = {"commit":"15472fe","subject":"Fe³⁺ procedural volta às fases 9 e 10: o depósito autoral da contenção n","builtAt":"2026-12-03 12:26"};
+window.__BEANS_BUILD__ = {"commit":"1331a0e","subject":"2,5D: Fe³⁺ escondido não acende","builtAt":"2026-12-03 12:29"};
 (() => {
 'use strict';
 const __modules = {
@@ -17300,7 +17300,10 @@ function nearestSupport(state, x, y, maxDistance = 190) {
 
 function createBeneficialInoculants({ state, input, ecology, entities }) {
   const colonies = [];
-  const followDuration = 30;
+  // 30 s nao davam para levar um organismo de uma raiz a outra com saltos no
+  // meio (fase 7: da micorriza ate a raiz transportadora). 45 s e tempo de
+  // percurso, nao de estoque: o limite continua em maxFollowers/maxPerSpecies.
+  const followDuration = 45;
   const maxFollowers = 8;
   const maxPerSpecies = 3;
   let nextColonyId = 1;
@@ -32322,23 +32325,17 @@ function applyPhaseSevenPhosphateGeometry(level, phase, config = null) {
   rootPlatform.phosphateTarget = true;
   rootPlatform.phosphateStock = 0;
 
+  // So a colonia de Bacillus (fonte do pulso). A antiga colonia autoral de
+  // micorriza na mesma plataforma era um resto do desenho "ponte": ficava a
+  // quatro plataformas da poca, fora do alcance, e so confundia — parecia uma
+  // micorriza "ja inoculada" que nao se podia capturar. A micorriza da fase e
+  // o ORGANISMO vagante garantido abaixo, que o jogador recruta e inocula.
   level.authoredBeneficialColonies = [
     {
       id: 'phase-7-solubilizer-colony',
       type: 'bacillus',
       platform: colonyPlatform,
       x: colonyPlatform.x + colonyPlatform.w * .58,
-      y: colonyPlatform.y - 8,
-      sourceCount: 5,
-      vigor: 1,
-      growth: 1,
-      rechargeIntensity: .35,
-    },
-    {
-      id: 'phase-7-bridge-mycorrhiza',
-      type: 'myco',
-      platform: colonyPlatform,
-      x: colonyPlatform.x + colonyPlatform.w * .25,
       y: colonyPlatform.y - 8,
       sourceCount: 5,
       vigor: 1,
@@ -32367,7 +32364,63 @@ function applyPhaseSevenPhosphateGeometry(level, phase, config = null) {
   // Nao existe rota autoral: o transporte so acontece se o jogador inocular uma
   // micorriza numa raiz ao alcance da poca. A raiz-alvo fica marcada como
   // destino esperado, mas nada nela e funcional por decreto.
+  ensurePhaseSevenMycorrhizaEncounter(level);
   return level;
+}
+
+// A micorriza que transporta precisa EXISTIR perto de onde e util. Ate aqui ela
+// so entrava pelo sorteio procedural — um tipo em sete, numa posicao qualquer
+// da fase (chunks 7, 10, 11 em tres seeds), e os seguidores recrutados duram
+// poucos segundos: do chunk 10 de volta a poca nao se chega a tempo. Prova
+// final obrigatoria nao pode depender disso.
+//
+// Encontro autoral ancorado (o perfil de movimento do myco e micelio parado)
+// na raiz transportadora do deposito — a raiz a <= 320 px da poca em que a
+// colonia precisa nascer — mais um exsudato garantido ao lado, porque recrutar
+// e inocular gastam exsudato e ha seed com tres na fase inteira.
+function ensurePhaseSevenMycorrhizaEncounter(level) {
+  const deposit = (level.phosphateDeposits || []).find(item => item.id === 'phase-7-phosphate-deposit');
+  const root = deposit?.transportRoot;
+  if (!root) return null;
+  level.authoredEncounters = level.authoredEncounters || [];
+  if (level.authoredEncounters.some(entry => entry.id === 'myco' && entry.phaseSevenTransport)) {
+    return level.authoredEncounters.find(entry => entry.id === 'myco' && entry.phaseSevenTransport);
+  }
+  // Lado da raiz oposto ao deposito, para o esporo nao nascer dentro da rocha.
+  const depositCenter = deposit.x + deposit.w / 2;
+  const rootCenter = root.x + root.w / 2;
+  const lateral = depositCenter >= rootCenter ? .34 : .66;
+  const encounter = {
+    id: 'myco',
+    x: root.x + root.w * lateral,
+    y: root.y - 100,
+    r: 155,
+    territory: 620,
+    collect: false,
+    logicIndex: root.logicIndex,
+    source: 'phase-seven-transport',
+    phaseSevenTransport: true,
+    requiresSeenCardId: null,
+    tetherUntilSeen: true,
+    tetherRadius: 165,
+  };
+  level.authoredEncounters.push(encounter);
+
+  level.exudates = level.exudates || [];
+  const hasExudateHere = level.exudates.some(item => (
+    !item.taken && Math.abs(item.x - encounter.x) <= root.w && Math.abs(item.y - root.y) <= 120
+  ));
+  if (!hasExudateHere) {
+    level.exudates.push({
+      id: 'p7-mycorrhiza-recruitment-exudate',
+      logicIndex: root.logicIndex,
+      x: root.x + root.w * (lateral < .5 ? .18 : .82),
+      y: root.y - 34,
+      taken: false,
+      authored: true,
+    });
+  }
+  return encounter;
 }
 
 function pointOnRoute(points, progress) {
@@ -32750,7 +32803,7 @@ function createPhosphateSolubilization({
     },
   };
 }
-Object.assign(__exports, { isColonizableTransportRoot, finalizePhosphateStockCapacity, findTransportRootFor, ensureTransportRoot, attachTransportRoot, createPhosphateDepositAt, applyPhaseSevenPhosphateGeometry, createPhosphateSolubilization });
+Object.assign(__exports, { isColonizableTransportRoot, finalizePhosphateStockCapacity, findTransportRootFor, ensureTransportRoot, attachTransportRoot, createPhosphateDepositAt, applyPhaseSevenPhosphateGeometry, ensurePhaseSevenMycorrhizaEncounter, createPhosphateSolubilization });
 },
 "src/render/systems/phosphate-solubilization-canvas.js": (__exports, __require) => {
 // Desenho Canvas 2D do sistema; a logica fica em src/procgen. Recebe `view`
@@ -32758,6 +32811,7 @@ Object.assign(__exports, { isColonizableTransportRoot, finalizePhosphateStockCap
 // desenhar a mesma coisa a partir dos mesmos dados.
 const { drawPhosphateCrystalCluster } = __require("src/render/phosphate-crystals.js");
 const { drawPhosphateLaunchRing, drawPhosphateOrb, drawPhosphateTrail } = __require("src/render/phosphate-orb.js");
+const { drawWorldLabel } = __require("src/render/world-label.js");
 const TAU = Math.PI * 2;
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 
@@ -32785,6 +32839,16 @@ function createPainter(view) {
         ctx.beginPath();
         ctx.arc(pool.x + Math.cos(angle) * (15 + i % 3 * 5), pool.y + Math.sin(angle) * (9 + i % 2 * 5), 2.2, 0, TAU);
         ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+      // A poca sabe o que lhe falta (absorptionState) e ate hoje so o Phase Lab
+      // lia isso. Sem o aviso o jogador via o fosfato brilhando e nao sabia
+      // que a proxima jogada e inocular micorriza numa raiz proxima.
+      if (pool.absorptionState === 'waiting-mycorrhiza') {
+        const pulse = .7 + .3 * Math.sin(state.time * 2.2);
+        drawWorldLabel(ctx, pool.x, pool.y - 30, 'P solúvel: inocule micorriza numa raiz próxima', {
+          color: '#f2b4ff', font: '800 11px Inter,system-ui', alpha: pulse, glow: 8,
+        });
       }
     }
     // O fosfato viaja entre dois pontos reais: a poca solubilizada e a colonia

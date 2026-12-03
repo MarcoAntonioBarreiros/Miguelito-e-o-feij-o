@@ -299,23 +299,17 @@ export function applyPhaseSevenPhosphateGeometry(level, phase, config = null) {
   rootPlatform.phosphateTarget = true;
   rootPlatform.phosphateStock = 0;
 
+  // So a colonia de Bacillus (fonte do pulso). A antiga colonia autoral de
+  // micorriza na mesma plataforma era um resto do desenho "ponte": ficava a
+  // quatro plataformas da poca, fora do alcance, e so confundia — parecia uma
+  // micorriza "ja inoculada" que nao se podia capturar. A micorriza da fase e
+  // o ORGANISMO vagante garantido abaixo, que o jogador recruta e inocula.
   level.authoredBeneficialColonies = [
     {
       id: 'phase-7-solubilizer-colony',
       type: 'bacillus',
       platform: colonyPlatform,
       x: colonyPlatform.x + colonyPlatform.w * .58,
-      y: colonyPlatform.y - 8,
-      sourceCount: 5,
-      vigor: 1,
-      growth: 1,
-      rechargeIntensity: .35,
-    },
-    {
-      id: 'phase-7-bridge-mycorrhiza',
-      type: 'myco',
-      platform: colonyPlatform,
-      x: colonyPlatform.x + colonyPlatform.w * .25,
       y: colonyPlatform.y - 8,
       sourceCount: 5,
       vigor: 1,
@@ -344,7 +338,63 @@ export function applyPhaseSevenPhosphateGeometry(level, phase, config = null) {
   // Nao existe rota autoral: o transporte so acontece se o jogador inocular uma
   // micorriza numa raiz ao alcance da poca. A raiz-alvo fica marcada como
   // destino esperado, mas nada nela e funcional por decreto.
+  ensurePhaseSevenMycorrhizaEncounter(level);
   return level;
+}
+
+// A micorriza que transporta precisa EXISTIR perto de onde e util. Ate aqui ela
+// so entrava pelo sorteio procedural — um tipo em sete, numa posicao qualquer
+// da fase (chunks 7, 10, 11 em tres seeds), e os seguidores recrutados duram
+// poucos segundos: do chunk 10 de volta a poca nao se chega a tempo. Prova
+// final obrigatoria nao pode depender disso.
+//
+// Encontro autoral ancorado (o perfil de movimento do myco e micelio parado)
+// na raiz transportadora do deposito — a raiz a <= 320 px da poca em que a
+// colonia precisa nascer — mais um exsudato garantido ao lado, porque recrutar
+// e inocular gastam exsudato e ha seed com tres na fase inteira.
+export function ensurePhaseSevenMycorrhizaEncounter(level) {
+  const deposit = (level.phosphateDeposits || []).find(item => item.id === 'phase-7-phosphate-deposit');
+  const root = deposit?.transportRoot;
+  if (!root) return null;
+  level.authoredEncounters = level.authoredEncounters || [];
+  if (level.authoredEncounters.some(entry => entry.id === 'myco' && entry.phaseSevenTransport)) {
+    return level.authoredEncounters.find(entry => entry.id === 'myco' && entry.phaseSevenTransport);
+  }
+  // Lado da raiz oposto ao deposito, para o esporo nao nascer dentro da rocha.
+  const depositCenter = deposit.x + deposit.w / 2;
+  const rootCenter = root.x + root.w / 2;
+  const lateral = depositCenter >= rootCenter ? .34 : .66;
+  const encounter = {
+    id: 'myco',
+    x: root.x + root.w * lateral,
+    y: root.y - 100,
+    r: 155,
+    territory: 620,
+    collect: false,
+    logicIndex: root.logicIndex,
+    source: 'phase-seven-transport',
+    phaseSevenTransport: true,
+    requiresSeenCardId: null,
+    tetherUntilSeen: true,
+    tetherRadius: 165,
+  };
+  level.authoredEncounters.push(encounter);
+
+  level.exudates = level.exudates || [];
+  const hasExudateHere = level.exudates.some(item => (
+    !item.taken && Math.abs(item.x - encounter.x) <= root.w && Math.abs(item.y - root.y) <= 120
+  ));
+  if (!hasExudateHere) {
+    level.exudates.push({
+      id: 'p7-mycorrhiza-recruitment-exudate',
+      logicIndex: root.logicIndex,
+      x: root.x + root.w * (lateral < .5 ? .18 : .82),
+      y: root.y - 34,
+      taken: false,
+      authored: true,
+    });
+  }
+  return encounter;
 }
 
 function pointOnRoute(points, progress) {

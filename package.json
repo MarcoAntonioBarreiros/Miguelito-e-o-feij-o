@@ -37,7 +37,7 @@
     "test:rhizoctonia-mycelium": "node --test tests/rhizoctonia-mycelium.test.js",
     "test:phase-six": "node --test tests/phase-six-tutorial.test.js",
     "test:phase-two-fbn": "node --test tests/phase-two-fbn-gate.test.js",
-    "test:phase-seven-deposit": "node --test tests/phase-seven-deposit-gate.test.js",
+    "test:phase-seven-deposit": "node --test tests/phase-seven-deposit-gate.test.js tests/phase-seven-mycorrhiza-guarantee.test.js",
     "test:hud": "node --test tests/hud-visual-weight.test.js",
     "test:player-skin": "node --test tests/player-skin.test.js",
     "test:player-tuning": "node --test tests/player-tuning.test.js",
