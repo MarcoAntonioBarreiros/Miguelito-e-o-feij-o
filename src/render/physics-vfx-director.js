@@ -15,11 +15,15 @@ export function createPhysicsVfxDirector({ particles = physicsParticles } = {}) 
     const { kind, x, y, data } = ev;
     if (kind === 'land') {
       // torroes proporcionais ao impacto; o leque inclina contra o movimento
+      // poeira em todo pouso; torroes so em queda alta (impacto forte), poucos
+      // — pulo comum nao espalha terra (ajuste do Marco, 3/12/2026)
       const power = Math.min(1, (data.vy - 140) / 520);
-      const count = Math.round(6 + power * 14);
       particles.puff(x, y, 4 + Math.round(power * 4), { size: 6 + power * 5, rise: 26 + power * 30 });
-      particles.crumbs(x - 8, y, Math.ceil(count / 2), { power, dir: -.6, spread: .7 });
-      particles.crumbs(x + 8, y, Math.floor(count / 2), { power, dir: .6, spread: .7 });
+      if (data.vy > 430) {
+        const count = Math.round(3 + power * 5);
+        particles.crumbs(x - 8, y, Math.ceil(count / 2), { power: power * .8, dir: -.6, spread: .7 });
+        particles.crumbs(x + 8, y, Math.floor(count / 2), { power: power * .8, dir: .6, spread: .7 });
+      }
       return;
     }
     if (kind === 'damage') {

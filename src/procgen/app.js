@@ -86,6 +86,7 @@ import { rhizosphereSurfaceY } from '../render/rhizosphere-geometry.js';
 import { GEOMETRY_ENABLED } from '../render/geometry-preference.js';
 import { vfxParticles } from '../render/vfx-particles.js';
 import { physicsVfx } from '../render/physics-vfx-director.js';
+import { inhibitionHalo } from '../render/inhibition-halo.js';
 import { drawThreatRadar } from '../render/threat-radar.js';
 import { installLowTunnels, lowTunnelDiagnostics } from './low-tunnels.js';
 const coarsePointerQuery = window.matchMedia?.('(pointer: coarse)');
@@ -856,6 +857,7 @@ let finaleVfxMode = 'idle';
 const nodShow = { phase: 'idle', site: null, t: 0, from: null, back: 0, stalled: 0, after: 0 };
 window.miguelitoVfx = vfxParticles;
 window.miguelitoPhysicsVfx = physicsVfx;
+window.miguelitoHalo = inhibitionHalo;
 const phaseFinale = createPhaseFinale({
   state: sim.state,
   cameraView,

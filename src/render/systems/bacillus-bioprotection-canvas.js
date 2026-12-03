@@ -2,6 +2,7 @@
 // (dados vivos do sistema, so leitura) para que outro renderizador possa
 // desenhar a mesma coisa a partir dos mesmos dados.
 import { W } from '../../core/constants.js';
+import { inhibitionHalo } from '../inhibition-halo.js';
 import { drawBacillusBiofilm } from '../bacillus-biofilm.js';
 
 const TAU = Math.PI * 2;
@@ -143,6 +144,19 @@ function createPainter(view) {
     ctx.translate(-state.cameraX, 0);
     for (const entry of colonyStates.values()) {
       if (entry.colony.x < state.cameraX - 230 || entry.colony.x > state.cameraX + visibleWidth + 230) continue;
+      // zona de antibiose (lipopeptideos): mesmo halo organico da Pseudomonas,
+      // em tracos curtos ambar; raio identico ao da logica (applyAntibiosis)
+      const active = ['adhesion', 'matrix', 'mature', 'antibiosis', 'sporulating', 'germinating'].includes(entry.mode)
+        && entry.maturity >= .68 && entry.antibioticReserve > .015;
+      if (active) {
+        const colony = entry.colony;
+        inhibitionHalo.draw(ctx, {
+          id: `antibiosis:${colony.id ?? `${Math.round(colony.x)}:${Math.round(colony.y)}`}`,
+          x: colony.x, y: colony.y, radius: 82 + entry.maturity * 42 + (colony.sourceCount || 1) * 11,
+          time: state.time, color: '#ffd77e', strength: entry.activePressure > .06 ? 1 : .6,
+          shape: 'dash', perPulse: 30, pulseEvery: 1.3, travel: 2.6,
+        });
+      }
       drawBacillusBiofilm(ctx, { entry }, state.time);
       drawSpores(ctx, entry);
       drawReserve(ctx, entry);

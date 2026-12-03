@@ -4,6 +4,8 @@
 import { W } from '../../core/constants.js';
 import { drawGlow } from '../glow-sprite.js';
 
+import { inhibitionHalo } from '../inhibition-halo.js';
+
 const TAU = Math.PI * 2;
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 
@@ -110,15 +112,17 @@ function createPainter(view) {
     if (entry.ironReserve <= .03) return;
     const colony = entry.colony;
     const radius = colony.radius * (1.05 + clamp(entry.ironReserve, 0, 1) * .65);
+    // zona de acao dos sideroforos: halo organico (clareira + frentes de
+    // moleculas que se apagam na borda), no lugar do circulo tracejado
+    inhibitionHalo.draw(ctx, {
+      id: `siderophore:${colony.id ?? `${Math.round(colony.x)}:${Math.round(colony.y)}`}`,
+      x: colony.x, y: colony.y, radius, time: state.time,
+      color: '#d5ff6d',
+      strength: entry.activePressure > .06 ? 1 : .6,
+      shape: 'dot', perPulse: 34, pulseEvery: 1.1, travel: 2.8,
+    });
     ctx.save();
     ctx.translate(colony.x, colony.y);
-    ctx.strokeStyle = entry.activePressure > .06 ? 'rgba(213,255,109,.52)' : 'rgba(141,184,255,.24)';
-    ctx.lineWidth = 1.2;
-    ctx.setLineDash([4, 8]);
-    ctx.beginPath();
-    ctx.arc(0, 0, radius + Math.sin(state.time * 1.8 + colony.phase) * 3, 0, TAU);
-    ctx.stroke();
-    ctx.setLineDash([]);
 
     const reserveWidth = 46;
     ctx.fillStyle = 'rgba(3,18,24,.74)';
