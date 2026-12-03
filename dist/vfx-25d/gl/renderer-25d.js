@@ -23,6 +23,7 @@ import { createParticleField } from './particles.js';
 import { SHAFT_PROFILE_GLSL, shaftSourceY, visibleShafts } from './shaft-profile.js';
 import { createNativeLayer, createTextureCache, installCanvasVersions } from './native-layer.js';
 import { createBiofilmLayer } from './biofilm-material.js';
+import { createPhaseMood } from './phase-moods.js';
 import { createScaledContext } from './scaled-context.js';
 import { createGpuTimer } from './gpu-timer.js';
 
@@ -338,6 +339,11 @@ uniform vec2 uShake;
 uniform float uTime;
 uniform float uExposure;
 uniform float uGrade;
+// clima da fase: tinta das sombras e das luzes, vinheta extra, saturacao
+uniform vec3 uMoodShadow;
+uniform vec3 uMoodLight;
+uniform float uMoodVignette;
+uniform float uMoodSat;
 // calmaria: ate 4 halos, em pixels do jogo (x, y com origem no topo, raio,
 // intensidade); uViewport = tamanho do jogo em pixels
 uniform vec4 uCalm[4];
@@ -379,10 +385,10 @@ void main() {
   vec3 mapped = shoulder(col);
   // grade: sombras puxadas para verde-azulado, luzes levemente quentes
   float l = dot(mapped, vec3(.2126, .7152, .0722));
-  vec3 shadowTint = vec3(.92, 1.02, 1.06);
-  vec3 lightTint = vec3(1.04, 1.0, .95);
+  vec3 shadowTint = uMoodShadow;
+  vec3 lightTint = uMoodLight;
   mapped *= mix(mix(vec3(1.0), shadowTint, uGrade), mix(vec3(1.0), lightTint, uGrade), smoothstep(.15, .8, l));
-  mapped = clamp(mix(vec3(l), mapped, 1.0 + .06 * uGrade), 0.0, 1.0);
+  mapped = clamp(mix(vec3(l), mapped, (1.0 + .06 * uGrade) * mix(1.0, uMoodSat, uGrade)), 0.0, 1.0);
   // calmaria: a luz vem das camadas (ambiente quente, fundo claro, contraluz);
   // aqui so o acabamento: leve rosa nas sombras, laranja nas luzes e um veu
   // quente fino (nao denso: os organismos continuam legiveis)
@@ -394,8 +400,10 @@ void main() {
     mapped = mix(mapped, vec3(1.0, .78, .70), calm * .12 * (1.0 - l));
     mapped = clamp(mapped, 0.0, 1.0);
   }
-  float vig = smoothstep(.85, .25, r2 * 1.6);
-  mapped *= mix(1.0, mix(.62, 1.0, vig), uGrade * (1.0 - calm * .75));
+  // vinheta: a base e .62 nas bordas; o clima da fase fecha mais (ate .40)
+  float vig = smoothstep(.85, .25, r2 * mix(1.6, 2.0, uMoodVignette));
+  float vigFloor = mix(.62, .38, uMoodVignette);
+  mapped *= mix(1.0, mix(vigFloor, 1.0, vig), uGrade * (1.0 - calm * .75));
   vec3 outc = pow(max(mapped, 0.0), vec3(1.0 / 2.2));
   // curva S leve no espaco de exibicao: devolve o contraste que o ombro
   // (mais fiel a cor da arte) nao aplica
@@ -953,6 +961,9 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
     uniforms: {
       uScene: { value: null }, uShake: { value: new THREE.Vector2() }, uTime: { value: 0 },
       uExposure: { value: 1.0 }, uGrade: { value: 1 },
+      uMoodShadow: { value: new THREE.Vector3(.92, 1.02, 1.06) },
+      uMoodLight: { value: new THREE.Vector3(1.04, 1.0, .95) },
+      uMoodVignette: { value: 0 }, uMoodSat: { value: 1 },
       uCalm: { value: [0, 1, 2, 3].map(() => new THREE.Vector4(0, 0, 0, 0)) },
       uViewport: { value: new THREE.Vector2(W, H) },
     },
@@ -1058,7 +1069,10 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
 
   const NIGHT_AMBIENT = shared.uAmbient.value.clone();
   const DAY_AMBIENT = new THREE.Color(.36, .38, .39);
+  const BASE_FOG = shared.uFogColor.value.clone();
   let daylight = 0;
+  // clima de cor da fase (phase-moods.js), interpolado quadro a quadro
+  const phaseMood = createPhaseMood(Number(state.campaign?.phase) || 0);
 
   // Luz que nasce da biologia (le os `view` dos sistemas, so leitura):
   // nodulo ativo emite rosa de leghemoglobina; sideroforo e luz fria varrendo
@@ -1156,8 +1170,13 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
     const introStage = state.introFall?.stage;
     const atSurface = introStage === 'title' || introStage === 'surface' || document.body.classList.contains('phase-finale');
     daylight += ((atSurface ? 1 : 0) - daylight) * .08;
+    const mood = phaseMood.update(Number(state.campaign?.phase) || 0);
     shared.uAmbient.value.copy(NIGHT_AMBIENT).lerp(DAY_AMBIENT, daylight).multiplyScalar(tuning.ambient);
-    shared.uFogDensity.value = .0026 * tuning.fog;
+    // na superficie (dia) a tinta da fase quase nao entra
+    const moodW = 1 - daylight * .85;
+    shared.uAmbient.value.multiply(new THREE.Color(1 + (mood.ambient[0] - 1) * moodW, 1 + (mood.ambient[1] - 1) * moodW, 1 + (mood.ambient[2] - 1) * moodW));
+    shared.uFogColor.value.copy(BASE_FOG).lerp(new THREE.Color(mood.fog[0], mood.fog[1], mood.fog[2]), moodW);
+    shared.uFogDensity.value = .0026 * tuning.fog * (1 + (mood.fogScale - 1) * moodW);
     if (daylight > .02) pushLight(camCX - visW * .3, camCY + visH * 1.4, 1400, 9000, 1, .95, .86, .72 * daylight, 0, 200);
     const ys = (level.platforms || []).map(p => p.y).filter(Number.isFinite);
     const topY = ys.length ? Math.min(...ys) : 200;
@@ -1547,6 +1566,15 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
     finalPass.material.uniforms.uTime.value = time;
     finalPass.material.uniforms.uGrade.value = settings.grade ? 1 : 0;
     finalPass.material.uniforms.uExposure.value = tuning.exposure;
+    {
+      const m = phaseMood.current;
+      const w = 1 - daylight * .85;
+      const fu = finalPass.material.uniforms;
+      fu.uMoodShadow.value.set(1 + (m.shadow[0] - 1) * w, 1 + (m.shadow[1] - 1) * w, 1 + (m.shadow[2] - 1) * w);
+      fu.uMoodLight.value.set(1 + (m.light[0] - 1) * w, 1 + (m.light[1] - 1) * w, 1 + (m.light[2] - 1) * w);
+      fu.uMoodVignette.value = m.vignette * w;
+      fu.uMoodSat.value = 1 + (m.sat - 1) * w;
+    }
     {
       // halos da calmaria em pixels do jogo (mesma conta do toWorld, ao contrario)
       const zoom = Number(state.cameraZoom) || 1;
