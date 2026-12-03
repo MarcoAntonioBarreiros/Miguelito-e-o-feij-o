@@ -32,6 +32,7 @@ const FOV = 32;
 // gradiente de luz dentro do solo (novo).
 export const DEFAULT_TUNING = {
   exposure: 1.1, ambient: 1.4, lights: 1.95, spriteLight: .55, rim: 1.9, soil: 1, bloom: 1.15, emission: 1, shafts: 2.1, fog: .6,
+  penumbra: 1,
 };
 const TAU = Math.PI * 2;
 
@@ -218,6 +219,7 @@ varying vec2 vUv;
 float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233)) + uTime * 3.1) * 43758.5453); }
 uniform float uCast;       // 1 = sombra projetada ligada; 0 = so a luz dentro do solo
 uniform float uSoil;       // quanto a luz se apaga ao atravessar o solo
+uniform float uPenumbra;   // 0 = sombra dura; 1 = penumbra que cresce com a distancia
 float march(vec4 s) {
   if (s.w < .5) return 1.0;
   vec2 d = s.xy - vUv;
@@ -251,14 +253,21 @@ float march(vec4 s) {
   }
   if (uCast < .5) return mix(.12, 1.0, soil);
 
-  // 2. Sombra projetada pelo que estiver entre a borda e a luz
+  // 2. Sombra projetada pelo que estiver entre a borda e a luz.
+  // Penumbra: um oclusor longe do receptor (f grande) e lido num nivel de
+  // mip mais borrado — a borda da sombra alarga com a distancia, como a de
+  // uma fonte extensa; o oclusor encostado no receptor (f pequeno) continua
+  // nitido (sombra de contato). Perto da propria luz o alargamento diminui
+  // de novo: a geometria da penumbra e d_receptor/d_luz.
   const int STEPS = 22;
   float t = 1.0;
   for (int k = 0; k < STEPS; k++) {
     float f = start + (reach - start) * (float(k) + jitter) / float(STEPS);
     vec2 p = vUv + dir * f;
     if (p.x < 0.0 || p.x > 1.0 || p.y < 0.0 || p.y > 1.0) break;
-    vec2 o = textureLod(uOcc, p, 1.0).rg;
+    float spread = f * (len - f) / max(len, 1e-3);
+    float lod = 1.0 + uPenumbra * min(3.2, spread * 16.0);
+    vec2 o = textureLod(uOcc, p, lod).rg;
     float a = o.r + (s.w > 1.5 ? o.g : 0.0);
     t *= 1.0 - clamp(a, 0.0, 1.0) * .2;
   }
@@ -942,6 +951,7 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
     uniforms: {
       uOcc: { value: null }, uSlot: { value: Array.from({ length: 4 }, () => new THREE.Vector4()) },
       uAspect: { value: 16 / 9 }, uTime: { value: 0 }, uCast: { value: 1 }, uSoil: { value: 9 },
+      uPenumbra: { value: 1 },
     },
     vertexShader: SCREEN_VERT, fragmentShader: VIS_FRAG,
   }));
@@ -1513,6 +1523,7 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
     // na superficie (dia) nao ha sombra projetada dos feixes: ela virava uma
     // copia escura da planta deslocada no ceu ("visao dupla")
     visPass.material.uniforms.uCast.value = settings.shadows && daylight < .3 ? 1 : 0;
+    visPass.material.uniforms.uPenumbra.value = tuning.penumbra;
     meshes.fx.material.uniforms.uGlow.value = .9 * tuning.emission;
     visPass.material.uniforms.uSoil.value = 9 * tuning.soil;
     renderer.setRenderTarget(rt.vis);
@@ -1660,6 +1671,7 @@ const PANEL_SLIDERS = [
   ['emission', 'Brilho próprio (partículas, núcleos)', 0, 2.5, .05],
   ['shafts', 'Feixes', 0, 4, .05],
   ['fog', 'Névoa de profundidade', 0, 3, .05],
+  ['penumbra', 'Penumbra das sombras (0 = dura)', 0, 2, .05],
 ];
 
 /**
