@@ -19,8 +19,10 @@ export function createPhysicsVfxDirector({ particles = physicsParticles } = {}) 
       // — pulo comum nao espalha terra (ajuste do Marco, 3/12/2026)
       const power = Math.min(1, (data.vy - 140) / 520);
       particles.puff(x, y, 4 + Math.round(power * 4), { size: 6 + power * 5, rise: 26 + power * 30 });
-      if (data.vy > 430) {
-        const count = Math.round(3 + power * 5);
+      // pulo comum pousa a ~465-560 px/s (impulso -465, teto 720): torroes so
+      // perto da velocidade terminal, isto e, queda de uma plataforma mais alta
+      if (data.vy > 640) {
+        const count = Math.round(3 + power * 4);
         particles.crumbs(x - 8, y, Math.ceil(count / 2), { power: power * .8, dir: -.6, spread: .7 });
         particles.crumbs(x + 8, y, Math.floor(count / 2), { power: power * .8, dir: .6, spread: .7 });
       }
