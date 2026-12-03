@@ -36,6 +36,8 @@ export function createSharedUniforms() {
     uNecroZones: { value: Array.from({ length: 6 }, () => new THREE.Vector4()) },
     // umidade global (filmes de agua no terreno): 0 = seco
     uMoisture: { value: 1 },
+    // posicao da camera no mundo GL (para o reflexo do filme de agua)
+    uEye: { value: new THREE.Vector3(0, 0, 1000) },
   };
 }
 
@@ -56,6 +58,7 @@ uniform float uShadowsOn;
 uniform vec4 uCalmZones[4];
 uniform vec4 uNecroZones[6];
 uniform float uMoisture;
+uniform vec3 uEye;
 
 // Calmaria (Pseudomonas + Bacillus): 0..1 no ponto do mundo, borda suave.
 float calmAt(vec3 wp) {
@@ -101,8 +104,16 @@ float shadowFor(float slotPlusOne, vec2 suv) {
 }
 
 // Ruido de valor em 2D (mundo), para o filme de umidade: barato, continuo.
-float vhash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+// Hash SEM seno: fract(sin(x)) quebra em float32 quando x e grande (longe do
+// inicio da fase as coordenadas de mundo passam de milhares, e o seno vira
+// degraus — manchas retangulares). O dominio e dobrado (mod) por seguranca.
+float vhash(vec2 p) {
+  p = fract(p * vec2(.1031, .1030));
+  p += dot(p, p.yx + 33.33);
+  return fract((p.x + p.y) * p.x);
+}
 float vnoise(vec2 p) {
+  p = mod(p, 1024.0);
   vec2 i = floor(p), f = fract(p);
   f = f * f * (3.0 - 2.0 * f);
   return mix(mix(vhash(i), vhash(i + vec2(1.0, 0.0)), f.x), mix(vhash(i + vec2(0.0, 1.0)), vhash(i + vec2(1.0, 1.0)), f.x), f.y);
@@ -116,8 +127,11 @@ float moistureAt(vec2 wxy) {
 }
 
 // wrap: 0 = lambert, 1 = a luz envolve tudo. spec: forca do brilho curto,
-// shine: expoente do brilho (24 = fosco-umido; 100+ = filme de agua).
-vec3 accumulateLightAtEx(vec3 wp, vec3 N, float wrap, float spec, float shine, vec2 suv, out vec3 rim) {
+// shine: expoente do brilho (24 = fosco-umido; 100+ = filme de agua),
+// viewDep: 0 = brilho fixo (vista ortogonal), 1 = o reflexo segue a posicao da
+// camera (uEye) — e assim que um filme de agua "anda" quando a camera anda.
+vec3 accumulateLightAtEx(vec3 wp, vec3 N, float wrap, float spec, float shine, float viewDep, vec2 suv, out vec3 rim) {
+  vec3 V = mix(vec3(0.0, 0.0, 1.0), normalize(uEye - wp), viewDep);
   vec3 sum = vec3(0.0);
   rim = vec3(0.0);
   for (int i = 0; i < MAX_LIGHTS; i++) {
@@ -144,7 +158,7 @@ vec3 accumulateLightAtEx(vec3 wp, vec3 N, float wrap, float spec, float shine, v
     float sh = shadowFor(lc.w, suv);
     vec3 c = lc.rgb * att * sh * (1.0 - .8 * necroAt(wp));
     sum += c * diff;
-    vec3 H = normalize(l + vec3(0.0, 0.0, 1.0));
+    vec3 H = normalize(l + V);
     sum += c * spec * pow(max(dot(N, H), 0.0), shine);
     // contraluz: a borda virada para a luz acende (leitura de silhueta)
     float edge = 1.0 - clamp(N.z, 0.0, 1.0);
@@ -163,15 +177,15 @@ vec3 accumulateLightAtEx(vec3 wp, vec3 N, float wrap, float spec, float shine, v
   return 1.3 * (1.0 - exp(-sum / 1.3));
 }
 vec3 accumulateLightAt(vec3 wp, vec3 N, float wrap, float spec, vec2 suv, out vec3 rim) {
-  return accumulateLightAtEx(wp, N, wrap, spec, 24.0, suv, rim);
+  return accumulateLightAtEx(wp, N, wrap, spec, 24.0, 0.0, suv, rim);
 }
 
 #ifndef LIGHT_IN_VERTEX
 vec3 accumulateLight(vec3 wp, vec3 N, float wrap, float spec, out vec3 rim) {
   return accumulateLightAt(wp, N, wrap, spec, gl_FragCoord.xy / uResolution, rim);
 }
-vec3 accumulateLightEx(vec3 wp, vec3 N, float wrap, float spec, float shine, out vec3 rim) {
-  return accumulateLightAtEx(wp, N, wrap, spec, shine, gl_FragCoord.xy / uResolution, rim);
+vec3 accumulateLightEx(vec3 wp, vec3 N, float wrap, float spec, float shine, float viewDep, out vec3 rim) {
+  return accumulateLightAtEx(wp, N, wrap, spec, shine, viewDep, gl_FragCoord.xy / uResolution, rim);
 }
 #endif
 

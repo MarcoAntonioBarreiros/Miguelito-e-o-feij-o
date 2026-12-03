@@ -106,16 +106,20 @@ void main() {
   // so no corpo do torrao (terra acima): raiz fina e crosta exposta ficam secas
   float wet = uSky > 0.0 ? uMoisture * moistureAt(wp.xy) * smoothstep(.3, .75, cover) : 0.0;
   wet = clamp(wet, 0.0, 1.0);
-  albedo *= 1.0 - .22 * wet;
+  albedo *= 1.0 - .3 * wet;
   vec3 rim;
-  vec3 light = accumulateLightEx(wp, N, uWrap, uSpec + 3.2 * wet, mix(24.0, 64.0, wet), rim);
+  vec3 light = accumulateLightEx(wp, N, uWrap, uSpec + 3.6 * wet, mix(24.0, 70.0, wet), wet, rim);
   // O filme de agua reflete o ambiente: um lustro frio nas manchas molhadas,
   // mais forte onde a superficie inclina (Fresnel), e faiscas miudas que
   // andam com a agua. E o que faz o molhado aparecer no escuro — escurecer a
   // terra que ja e escura nao mostrava nada.
-  float sheenF = .35 + .65 * pow(1.0 - clamp(N.z, 0.0, 1.0), .8);
-  float sparkle = smoothstep(.93, 1.0, vnoise(wp.xy * .9 + vec2(uTime * .35, -uTime * .2)));
-  vec3 wetSheen = wet * (sheenF * (uAmbient * 1.1 + vec3(.01, .016, .026)) + sparkle * .16) * vec3(.7, .86, 1.0);
+  // reflexo do ambiente no filme: azulado, fraco, mais forte de raspao
+  // (Fresnel) e dependente de onde esta a camera (uEye) — anda com ela
+  vec3 Vw = normalize(uEye - wp);
+  float fres = pow(1.0 - clamp(dot(N, Vw), 0.0, 1.0), 2.0);
+  float sheenF = .12 + .88 * fres;
+  float sparkle = smoothstep(.94, 1.0, vnoise(wp.xy * .9 + vec2(uTime * .35, -uTime * .2)));
+  vec3 wetSheen = wet * (sheenF * (uAmbient * .9 + vec3(.008, .014, .03)) + sparkle * .12) * vec3(.5, .72, 1.0);
   // oclusao de cavidade: o miolo do volume recebe menos luz ambiente que a borda
   float dome = textureLod(uMap, vUv, uLodVolume + 1.0).a;
   float ao = mix(1.0, mix(.55, 1.0, 1.0 - dome * dome), uAO);
@@ -1137,13 +1141,17 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
     let necroCount = 0;
     const pushNecro = (x, y, r, w) => { if (necroCount < nz.length) nz[necroCount++].set(x, -y, r, w); };
 
-    // nodulos
+    // nodulos (ate 6 mais proximos; chave abaixo das bacterias para nao
+    // expulsar as luzes delas do orcamento de 24 — com muitos nodulos a cena
+    // ficava MAIS escura ao subir a luz da biologia)
     const sites = bio.nodulation?.sites;
     if (sites) {
-      for (const site of sites.values()) {
-        if (!site.compatible || !near(site.x)) continue;
+      const picked = [...sites.values()]
+        .filter(site => site.compatible && near(site.x) && NODULE_STAGE[site.stage] !== undefined)
+        .sort((a, b) => Math.abs(a.x - camCX) - Math.abs(b.x - camCX))
+        .slice(0, 6);
+      for (const site of picked) {
         const stage = NODULE_STAGE[site.stage];
-        if (stage === undefined) continue;
         const y = site.surfaceY + site.depth;
         const activity = Math.min(1.35, Number(site.activity) || 0);
         // leghemoglobina: o nodulo jovem ainda e palido; o maduro fixando
@@ -1155,7 +1163,7 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
         // onde ha terra (abaixo/ao lado), nao o nodulo.
         const grow = stage === 4 ? .5 + .7 * (site.progress || 0) : .4 + 1.9 * activity;
         const pulse = .88 + .12 * Math.sin(time * (1.1 + activity * .6) + (site.phase || 0));
-        pushLight(site.x, -y, 34, (150 + 60 * activity) * Math.sqrt(k), 1.0, .5, .64, grow * pulse * k, 0, 36, false, 'n' + site.id);
+        pushLight(site.x, -y, 34, (150 + 60 * activity) * Math.sqrt(k), 1.0, .5, .64, grow * pulse * k, 0, 9, false, 'n' + site.id);
         if (activity > .15 || stage === 4) emitters.add(site.x, -y, 1.0, .58, .7, (.35 + 1.1 * activity) * pulse * k * Math.min(1.6, tuning.bloom), 26 * Math.sqrt(k));
       }
     }
@@ -1526,6 +1534,7 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
     const dist = (visH / 2) / Math.tan(THREE.MathUtils.degToRad(FOV / 2));
     const cx = camX + visW / 2, cy = -(camY + visH / 2);
     camera.position.set(cx, cy, dist);
+    shared.uEye.value.set(cx, cy, dist);
     camera.near = Math.max(10, dist * .05); camera.far = dist + 4000;
     camera.lookAt(cx, cy, 0);
     camera.updateProjectionMatrix();
