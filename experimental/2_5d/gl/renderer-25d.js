@@ -1308,8 +1308,12 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
       const f = .85 + .15 * Math.sin(time * 3 + o.e.x * .01);
       pushLight(o.e.x, -o.e.y, 45, 260, .7, 1.0, .42, 1.0 * f, o.e === stickyExudate ? 4 : 0, 50, false, 'e' + Math.round(o.e.x) + ':' + Math.round(o.e.y));
     });
-    // depositos de Fe3+: emitem (laranja), proporcional ao estoque
-    const iron = (level.ironDeposits || [])
+    // depositos de Fe3+: emitem (laranja), proporcional ao estoque. Antes da
+    // fase em que a Pseudomonas estreia o jogo nao os desenha
+    // (level.ironDepositsHidden, mesmo sinal que a luz 2D le): sem esta
+    // leitura a luz e o nucleo acendiam sozinhos — a "bolinha laranja" dentro
+    // do torrao nas fases 1–4.
+    const iron = (level.ironDepositsHidden ? [] : (level.ironDeposits || []))
       .filter(d => d.stock > .08 && Number.isFinite(d.x) && Math.abs(d.x - camCX) < visW)
       .slice(0, 4);
     for (const d of iron) {

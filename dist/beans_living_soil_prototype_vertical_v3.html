@@ -1158,7 +1158,7 @@ html.tutorial-open .phase-lab-toggle, html.tutorial-open .phase-lab { display: n
   </div>
 
   <script>
-window.__BEANS_BUILD__ = {"commit":"188de55","subject":"2,5D: normal maps pintados à mão por manifesto + painel","builtAt":"2026-12-03 04:46"};
+window.__BEANS_BUILD__ = {"commit":"15472fe","subject":"Fe³⁺ procedural volta às fases 9 e 10: o depósito autoral da contenção n","builtAt":"2026-12-03 12:26"};
 (() => {
 'use strict';
 const __modules = {
@@ -18552,7 +18552,12 @@ function createPseudomonasSiderophores({ state, entities, ecology, inoculants })
 
   function ensureDeposits() {
     const list = deposits();
-    if (list.length) return;
+    // Depósitos AUTORAIS (o Fe³⁺ da lição de contenção da fase 9, por exemplo)
+    // já estão na lista quando o nível nasce. Eles não substituem os
+    // procedurais: sem este filtro a fase 9 (e a 10) ficava com UM depósito
+    // de ferro na rota inteira, e a Pseudomonas sem o que capturar.
+    if (list.some(deposit => !deposit.authored)) return;
+    const before = list.length;
     const candidates = (state.level.platforms || []).filter(platform => (
       !platform.recovery
       && !platform.final
@@ -18586,7 +18591,7 @@ function createPseudomonasSiderophores({ state, entities, ecology, inoculants })
       });
     });
 
-    if (!list.length && candidates.length) {
+    if (list.length === before && candidates.length) {
       const platform = candidates[Math.floor(candidates.length / 2)];
       list.push({
         id: `iron-fallback-${Math.round(platform.x)}`,
