@@ -596,7 +596,9 @@ export function createRhizosphereParallax({
       deepMotion,
       filamentMotionScale,
     ));
-    R('  fundo/biologia (cache)', () => drawTiled(
+    // No 2,5D com plancton, os organismos do fundo sao corpos na GPU (com
+    // profundidade de verdade); a imagem em cache que girava inteira sai.
+    if (!ctx.__glPlankton) R('  fundo/biologia (cache)', () => drawTiled(
       ctx,
       biologyCache,
       cameraX,

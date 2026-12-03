@@ -20,6 +20,7 @@ import { authoredNormalSheets, generateSpriteNormalMap, loadAuthoredNormal, shee
 import { LIGHTING_GLSL, MAX_LIGHTS, createSharedUniforms } from './shading.js';
 import { createGrowthLayer, hashString } from './growth.js';
 import { createParticleField } from './particles.js';
+import { createPlankton } from './plankton.js';
 import { SHAFT_PROFILE_GLSL, shaftSourceY, visibleShafts } from './shaft-profile.js';
 import { createNativeLayer, createTextureCache, installCanvasVersions } from './native-layer.js';
 import { createBiofilmLayer } from './biofilm-material.js';
@@ -37,6 +38,8 @@ export const DEFAULT_TUNING = {
   // luz que nasce da biologia (nodulo, sideroforo, arbusculo, biofilme) e
   // intensidade do clima de cor por fase — calibrados no painel
   bioLight: 1, mood: 1,
+  // profundidade de campo (0 = tudo nitido) e densidade do plancton
+  dof: 1, plankton: 1,
 };
 const TAU = Math.PI * 2;
 
@@ -346,6 +349,42 @@ void main() {
   c += texture(uSrc, vUv + uDir * 3.2307692).rgb * .0702703;
   c += texture(uSrc, vUv - uDir * 3.2307692).rgb * .0702703;
   gl_FragColor = vec4(c, 1.0);
+}`;
+
+// Profundidade de campo dos planos de fundo: desfoque em disco (bokeh), num
+// passe so, com peso maior nos pontos claros — e isso que faz as luzes do
+// fundo virarem discos em vez de manchas. Cor pre-multiplicada entra e sai.
+const BOKEH_FRAG = /* glsl */`
+uniform sampler2D uSrc;
+uniform vec2 uRadius;    // raio do disco em uv
+uniform float uBright;
+varying vec2 vUv;
+void main() {
+  vec4 sum = vec4(0.0);
+  float wsum = 0.0;
+  const int N = 28;
+  for (int i = 0; i < N; i++) {
+    float fi = float(i) + .5;
+    float r = sqrt(fi / float(N));
+    float a = fi * 2.39996323;
+    vec2 off = vec2(cos(a), sin(a)) * r * uRadius;
+    vec4 c = texture(uSrc, vUv + off);
+    float l = dot(c.rgb, vec3(.2126, .7152, .0722));
+    float w = 1.0 + uBright * l * l * 40.0;
+    sum += c * w;
+    wsum += w;
+  }
+  gl_FragColor = sum / max(wsum, 1e-4);
+}`;
+
+// Composicao de um plano desfocado na cena (cor pre-multiplicada).
+const PLANE_FRAG = /* glsl */`
+uniform sampler2D uMap;
+varying vec2 vUv;
+void main() {
+  vec4 c = texture(uMap, vUv);
+  if (c.a < .002) discard;
+  gl_FragColor = c;
 }`;
 
 const VOL_COMPOSITE_FRAG = /* glsl */`
@@ -773,6 +812,9 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
     lighting: true, shadows: true, volumetric: true, bloom: true, growth: true,
     particles: true, grade: true, sprites: true,
     showNormals: false,
+    // plancton procedural nadando em profundidade, e profundidade de campo
+    // (fundo e raizes de fundo desfocados em disco, organismos borrados pelo z)
+    plankton: true, dof: true,
 
     particlesBeam: (() => { try { return localStorage.getItem('miguelito:25d:particles-core') !== '0'; } catch (_) { return true; } })(),
     // Modo nativo: fundo e terreno desenhados pela GPU (imagens do jogo viram
@@ -920,6 +962,7 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
   function rebuildTargets() {
     rt?.scene.dispose(); rt?.occ.dispose(); rt?.vis.dispose(); rt?.vol.dispose(); rt?.volB.dispose();
     rt?.bgNative?.dispose(); rt?.terrainNative?.dispose();
+    rt?.far?.dispose(); rt?.farB?.dispose(); rt?.mid?.dispose(); rt?.midB?.dispose();
     const hdr = { type: THREE.HalfFloatType, depthBuffer: false };
     rt = {
       scene: new THREE.WebGLRenderTarget(GW, GH, hdr),
@@ -929,6 +972,11 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
       vis: new THREE.WebGLRenderTarget(GW >> 1, GH >> 1, { depthBuffer: false }),
       vol: new THREE.WebGLRenderTarget(GW >> 1, GH >> 1, { depthBuffer: false, type: THREE.HalfFloatType }),
       volB: new THREE.WebGLRenderTarget(GW >> 1, GH >> 1, { depthBuffer: false, type: THREE.HalfFloatType }),
+      // planos de fundo para a profundidade de campo (meia resolucao)
+      far: new THREE.WebGLRenderTarget(GW >> 1, GH >> 1, hdr),
+      farB: new THREE.WebGLRenderTarget(GW >> 1, GH >> 1, hdr),
+      mid: new THREE.WebGLRenderTarget(GW >> 1, GH >> 1, hdr),
+      midB: new THREE.WebGLRenderTarget(GW >> 1, GH >> 1, hdr),
     };
     // camadas desenhadas pela GPU no modo nativo (mipmaps: o relevo da luz vem do alfa borrado)
     const layerRT = (w, h) => new THREE.WebGLRenderTarget(w, h, {
@@ -988,6 +1036,19 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
       depthTest: false, depthWrite: false, transparent: true,
       blending: THREE.AdditiveBlending,
     }));
+    // planos desfocados (profundidade de campo): o fundo + raizes distantes
+    // e as raizes intermediarias sao renderizados a parte e compostos aqui
+    for (const key of ['planeFar', 'planeMid']) {
+      meshes[key] = screenMesh(new THREE.ShaderMaterial({
+        uniforms: { uMap: { value: null } },
+        vertexShader: SCREEN_VERT, fragmentShader: PLANE_FRAG,
+        transparent: true, depthTest: false, depthWrite: false,
+        blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
+      }));
+      scene.add(meshes[key]);
+    }
+    meshes.planeFar.renderOrder = 1;
+    meshes.planeMid.renderOrder = 13;
     meshes.bg.renderOrder = 0;
     meshes.terrain.renderOrder = 30;
     meshes.fx.renderOrder = 40;
@@ -1023,6 +1084,10 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
     uniforms: { uSrc: { value: null }, uDir: { value: new THREE.Vector2() } },
     vertexShader: SCREEN_VERT, fragmentShader: BLUR_FRAG,
   }));
+  const bokehPass = new THREE.FullScreenQuad(new THREE.ShaderMaterial({
+    uniforms: { uSrc: { value: null }, uRadius: { value: new THREE.Vector2() }, uBright: { value: 1 } },
+    vertexShader: SCREEN_VERT, fragmentShader: BOKEH_FRAG,
+  }));
   const finalPass = new THREE.FullScreenQuad(new THREE.ShaderMaterial({
     uniforms: {
       uScene: { value: null }, uShake: { value: new THREE.Vector2() }, uTime: { value: 0 },
@@ -1048,6 +1113,11 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
   particles[1].points.renderOrder = 45;
   particles[2].points.renderOrder = 80;
   for (const p of particles) scene.add(p.points);
+  // plancton: atras das raizes intermediarias e na frente delas
+  const plankton = createPlankton({ shared, count: quality === 'low' ? 70 : 150, seed: 11 });
+  plankton.back.renderOrder = 6;
+  plankton.front.renderOrder = 14;
+  scene.add(plankton.back, plankton.front);
   const emitters = createEmitters();
   scene.add(emitters.points);
 
@@ -1430,6 +1500,8 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
     layers.glow.ctx.__glSoftFinalRootGlow = true;
     layers.glow.ctx.__glGoalOrbitParticle = captureGoalOrbit;
     layers.bg.ctx.__glDepthParticles = true;
+    // com plancton na GPU, a camada 2D de organismos em cache (que girava inteira) sai
+    layers.bg.ctx.__glPlankton = settings.plankton && tuning.plankton > 0;
     layers.terrainBridge.ctx.__glOrganicRoots = true;
     layers.terrainBridge.setCapture(settings.sprites);
     layers.fxBridge.setCapture(settings.sprites);
@@ -1438,6 +1510,7 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
       if (!rt.terrainNative) rebuildTargets();
       ensureNative();
       nativeBg.ctx.__glDepthParticles = true;
+      nativeBg.ctx.__glPlankton = layers.bg.ctx.__glPlankton;
       nativeTerrain.ctx.__glOrganicRoots = true;
       nativeBg.begin(); nativeTerrain.begin();
       nativeTerrain.setCapture(settings.sprites);
@@ -1536,6 +1609,15 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
       segs += g.segments;
     }
     for (const p of particles) { p.points.visible = settings.particles; p.setBeamOnly(settings.particlesBeam); p.update(camera, GH); }
+    // na superficie (dia) nao ha plancton no ceu: daylight e o valor do quadro anterior (suave)
+    plankton.back.visible = plankton.front.visible = settings.plankton && tuning.plankton > 0 && daylight < .5;
+    if (plankton.back.visible) {
+      plankton.update(dtReal, { camX, camY, visW, visH, dist });
+      plankton.setCamera(camera, GH);
+      plankton.setDof(settings.dof ? tuning.dof : 0);
+      plankton.setDensity(tuning.plankton);
+      plankton.setFocus(0);
+    }
 
     // 5. luzes
     const active = collectLights(time, cx, cy, visW, visH);
@@ -1564,7 +1646,8 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
     emitters.end(GH / visH);
     // Na superficie o fundo repete partes do primeiro plano (planta, ceu):
     // desfoque e nevoa ali viravam um halo azul em volta das folhas.
-    meshes.bg.material.uniforms.uLodBlur.value = .3 * (1 - daylight);
+    const dofOn = settings.dof && tuning.dof > 0 && daylight < .3;
+    meshes.bg.material.uniforms.uLodBlur.value = (dofOn ? 0 : .3) * (1 - daylight);
     meshes.bg.material.uniforms.uDepth.value = -420 * (1 - daylight) - 1;
     meshes.terrain.material.uniforms.uRim.value = tuning.rim * (1 - .85 * daylight);
     meshes.terrain.material.uniforms.uSky.value = tuning.soil * (1 - .7 * daylight);
@@ -1608,7 +1691,6 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
     // copia escura da planta deslocada no ceu ("visao dupla")
     visPass.material.uniforms.uCast.value = settings.shadows && daylight < .3 ? 1 : 0;
     visPass.material.uniforms.uPenumbra.value = tuning.penumbra;
-    // umidade = intensidade da agua desenhada (procgen/water.js), nao shader
     meshes.fx.material.uniforms.uGlow.value = .9 * tuning.emission;
     visPass.material.uniforms.uSoil.value = 9 * tuning.soil;
     renderer.setRenderTarget(rt.vis);
@@ -1642,11 +1724,51 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
       meshes.vol.material.uniforms.uStrength.value = tuning.shafts * (1 - daylight);
     }
 
-    // 9. cena principal em HDR
+    // 8b. profundidade de campo: fundo + raizes distantes num plano, raizes
+    // intermediarias noutro; cada um desfocado em disco com raio proporcional
+    // a distancia ao plano do jogo. Na superficie (dia) fica tudo nitido.
+    {
+      const farObjs = [meshes.bg, ...growth.filter(g => g.z <= -300).map(g => g.mesh)];
+      const midObjs = growth.filter(g => g.z > -300).map(g => g.mesh);
+      const wasVisible = new Map();
+      if (dofOn) {
+        for (const o of [...farObjs, ...midObjs]) { wasVisible.set(o, o.visible); }
+        const renderPlane = (objs, target, targetB, radiusPx, out) => {
+          for (const o of objs) o.layers.set(1);
+          camera.layers.set(1);
+          renderer.setRenderTarget(target);
+          renderer.setClearColor(new THREE.Color(0, 0, 0), 0);
+          renderer.clear();
+          renderer.render(scene, camera);
+          camera.layers.set(0);
+          for (const o of objs) o.layers.set(0);
+          bokehPass.material.uniforms.uSrc.value = target.texture;
+          bokehPass.material.uniforms.uRadius.value.set(radiusPx / (GW >> 1), radiusPx / (GH >> 1));
+          bokehPass.material.uniforms.uBright.value = 1.2;
+          renderer.setRenderTarget(targetB);
+          bokehPass.render(renderer);
+          out.material.uniforms.uMap.value = targetB.texture;
+        };
+        const k = tuning.dof * (1 - daylight / .3) * (GH >> 1) / 360;
+        renderPlane(farObjs, rt.far, rt.farB, 7 * k, meshes.planeFar);
+        renderPlane(midObjs, rt.mid, rt.midB, 3.2 * k, meshes.planeMid);
+        // os originais nao entram na cena principal: ja estao nos planos
+        for (const o of [...farObjs, ...midObjs]) o.visible = false;
+      }
+      meshes.planeFar.visible = meshes.planeMid.visible = dofOn;
+      // 9. cena principal em HDR
+      renderer.setRenderTarget(rt.scene);
+      renderer.setClearColor(new THREE.Color(0.006, 0.02, 0.026), 1);
+      renderer.clear();
+      renderer.render(scene, camera);
+      for (const [o, v] of wasVisible) o.visible = v;
+    }
+    if (false) {
     renderer.setRenderTarget(rt.scene);
     renderer.setClearColor(new THREE.Color(0.006, 0.02, 0.026), 1);
     renderer.clear();
     renderer.render(scene, camera);
+    }
 
     // 10. bloom + grade final
     if (settings.bloom) {
@@ -1721,6 +1843,7 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
     renderFrame,
     settings,
     tuning,
+    get plankton() { return plankton; },
     saveTuning() { try { localStorage.setItem('miguelito:25d:tuning', JSON.stringify(tuning)); } catch (_) {} },
     setVisible,
     gpuName,
@@ -1753,6 +1876,8 @@ const PANEL_ITEMS = [
   ['sprites', 'Sprites com normal map'],
   ['growth', 'Raízes de fundo crescendo'],
   ['particles', 'Partículas em profundidade'],
+  ['plankton', 'Plâncton (organismos nadando no fundo)'],
+  ['dof', 'Profundidade de campo (fundo desfocado)'],
   ['particlesBeam', 'Brilho só no núcleo do feixe'],
   ['bloom', 'Bloom'],
   ['grade', 'Correção de cor e vinheta'],
@@ -1773,6 +1898,8 @@ const PANEL_SLIDERS = [
   ['liquidReflect', 'Reflexo no líquido necrótico', 0, 2, .05],
   ['bioLight', 'Luz da biologia (nódulo, sideróforo, arbúsculo, biofilme)', 0, 3, .05],
   ['mood', 'Clima da fase (temperatura, névoa, vinheta)', 0, 3, .05],
+  ['dof', 'Profundidade de campo (desfoque do fundo)', 0, 2.5, .05],
+  ['plankton', 'Plâncton (densidade)', 0, 2, .05],
 ];
 
 /**
