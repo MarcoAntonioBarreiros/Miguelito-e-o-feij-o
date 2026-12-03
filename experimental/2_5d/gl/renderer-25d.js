@@ -717,10 +717,13 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
     // Chrome/ANGLE D3D11, 2/dez/2026): com SRGB8_ALPHA8 o caminho
     // canvas->textura custava ~44 ms de GPU por quadro (por pixel das camadas,
     // igual na Arc integrada); com RGBA8, 1,7 ms. 22 -> 62 fps, mesmo visual.
-    linearLayers: (() => { try { return localStorage.getItem('miguelito:25d:linear-layers') !== '0'; } catch (_) { return true; } })(),
+    // (a chave guarda a EXCECAO — voltar ao sRGB para comparar — para que uma
+    // preferencia antiga de diagnostico nao vença o padrao novo)
+    linearLayers: (() => { try { return localStorage.getItem('miguelito:25d:srgb-layers') !== '1'; } catch (_) { return true; } })(),
     // Mipmaps das camadas (o relevo da luz le niveis borrados; sem eles a luz
     // achata — so para medir o custo do generateMipmap por quadro).
-    layerMips: (() => { try { return localStorage.getItem('miguelito:25d:layer-mips') !== '0'; } catch (_) { return true; } })(),
+    // (so para medir: nao e lembrado entre sessoes)
+    layerMips: true,
   };
   let builtBitmap = settings.bitmap;
   let builtLinear = settings.linearLayers;
@@ -1803,16 +1806,21 @@ export function mount25DPanel({ renderer25D, isActive, setActive }) {
     try { localStorage.setItem('miguelito:25d:bitmap', bitmapBox.checked ? '1' : '0'); } catch (_) {}
     bitmapBox.blur();
   });
-  for (const [sel, key, store, def] of [['[data-linear]', 'linearLayers', 'miguelito:25d:linear-layers', false], ['[data-mips]', 'layerMips', 'miguelito:25d:layer-mips', true]]) {
-    const box = panel.querySelector(sel);
-    box.checked = Boolean(renderer25D.settings[key]);
-    box.addEventListener('change', () => {
-      renderer25D.settings[key] = box.checked;
-      try { localStorage.setItem(store, box.checked ? '1' : '0'); } catch (_) {}
-      box.blur();
+  {
+    const linearBox = panel.querySelector('[data-linear]');
+    linearBox.checked = Boolean(renderer25D.settings.linearLayers);
+    linearBox.addEventListener('change', () => {
+      renderer25D.settings.linearLayers = linearBox.checked;
+      // guarda so a excecao (sRGB antigo); desmarcada a excecao, apaga a chave
+      try { if (linearBox.checked) localStorage.removeItem('miguelito:25d:srgb-layers'); else localStorage.setItem('miguelito:25d:srgb-layers', '1'); } catch (_) {}
+      linearBox.blur();
     });
-    void def;
+    const mipsBox = panel.querySelector('[data-mips]');
+    mipsBox.checked = Boolean(renderer25D.settings.layerMips);
+    mipsBox.addEventListener('change', () => { renderer25D.settings.layerMips = mipsBox.checked; mipsBox.blur(); });
   }
+  // chaves de diagnostico antigas: nao podem vencer o padrao novo
+  try { localStorage.removeItem('miguelito:25d:linear-layers'); localStorage.removeItem('miguelito:25d:layer-mips'); } catch (_) {}
   const premultBox = panel.querySelector('[data-premult]');
   premultBox.checked = Boolean(renderer25D.settings.premult);
   premultBox.addEventListener('change', () => {
