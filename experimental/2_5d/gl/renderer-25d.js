@@ -31,8 +31,11 @@ const FOV = 32;
 // Padrao = valores calibrados pelo Marco no painel (17/10/2026), mais o
 // gradiente de luz dentro do solo (novo).
 export const DEFAULT_TUNING = {
-  exposure: 1.1, ambient: 1.4, lights: 1.95, spriteLight: .55, rim: 1.9, soil: 1, bloom: 1.15, emission: 1, shafts: 2.1, fog: .6,
-  penumbra: 1, moisture: 1,
+  // rim 3 e penumbra 1.3: escolha do Marco (3/12/2026). moisture 0: a umidade
+  // como esta (escurecimento + orvalho) nao muda a cena o bastante para ficar
+  // ligada por padrao; o slider continua para quem quiser.
+  exposure: 1.1, ambient: 1.4, lights: 1.95, spriteLight: .55, rim: 3, soil: 1, bloom: 1.15, emission: 1, shafts: 2.1, fog: .6,
+  penumbra: 1.3, moisture: 0,
   // luz que nasce da biologia (nodulo, sideroforo, arbusculo, biofilme) e
   // intensidade do clima de cor por fase — calibrados no painel
   bioLight: 1, mood: 1,
@@ -1700,7 +1703,8 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
     // copia escura da planta deslocada no ceu ("visao dupla")
     visPass.material.uniforms.uCast.value = settings.shadows && daylight < .3 ? 1 : 0;
     visPass.material.uniforms.uPenumbra.value = tuning.penumbra;
-    shared.uMoisture.value = tuning.moisture;
+    // na superficie (ceu desenhado na camada do terreno) nao ha terra molhada
+    shared.uMoisture.value = tuning.moisture * (1 - daylight);
     shared.uShowMoisture.value = settings.showMoisture ? 1 : 0;
     meshes.fx.material.uniforms.uGlow.value = .9 * tuning.emission;
     visPass.material.uniforms.uSoil.value = 9 * tuning.soil;
