@@ -15,6 +15,35 @@ motor atual.
 
 ---
 
+## 0a. Desempenho (3/12/2026) — gargalo encontrado e corrigido
+
+Medido em GPU real pela primeira vez (notebook Galaxy Book Ultra, janela
+~2300×1500, Chrome/ANGLE D3D11), com o timer de GPU que o painel passou a
+mostrar (`EXT_disjoint_timer_query_webgl2`):
+
+| situação | fps | GPU/quadro |
+|---|---|---|
+| 2D original | 60 | — |
+| 2,5D, Intel Arc integrada | 12–19 | — |
+| 2,5D, RTX 4070 | 21–23 | 44–49 ms |
+| 2,5D, RTX 4070, resolução da GPU 50 % | 21 | 44 ms |
+| 2,5D, RTX 4070, camadas 2D a 50 % | 50 | 18 ms |
+| 2,5D, RTX 4070, **texturas das camadas em RGBA8** | **62** | **1,7 ms** |
+
+O custo não estava nos shaders (não mudava com a resolução da GPU nem ao
+desligar luz, sombras, feixes, bloom): estava no formato `SRGB8_ALPHA8` das
+texturas em que as camadas de Canvas sobem à GPU. Nesse formato o caminho
+canvas→textura do Chrome/ANGLE custa ~2 ns por pixel de camada — igual na Arc e
+na 4070, invisível no relógio do JavaScript (CPU 2–4 ms). Com `RGBA8` e a
+conversão sRGB→linear feita no shader (`uDecode`), mipmaps e luz intactos, o
+2,5D roda a 60 fps na Arc e na 4070.
+
+Descartados pelo caminho (medidos, sem efeito): envio pré-multiplicado,
+camadas via `OffscreenCanvas`/`ImageBitmap`, mipmaps desligados, modo nativo
+(`?nativo=1`, piorou: mais envios). O painel ganhou um bloco de desempenho
+(resolução das camadas 2D, formato, mipmaps, tempo de GPU e de envio); as
+chaves de diagnóstico antigas são apagadas ao abrir.
+
 ## 0. Estado atual (17/10/2026) — decisão tomada
 
 - **Caminho escolhido:** manter o jogo original (Canvas 2D) e oferecer os efeitos
