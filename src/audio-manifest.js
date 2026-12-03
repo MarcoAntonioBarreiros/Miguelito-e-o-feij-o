@@ -424,11 +424,9 @@ const BIOLOGICAL_TRACK_DEFS = [
 
   // ---- Pseudomonas e sideróforos ------------------------------------------
   ['pseudomonasSiderophoreLaunch', 'fx_pseudomonas_siderophore_launch', 'fx', 0.30, 'pseudomonas'],
-  // Som de absorcao trocado (Marco, 3/12/2026): a ligacao do ferro acontece
-  // dentro da calmaria e o antigo era agudo demais para o clima dela.
-  ['pseudomonasIronBind', 'fx_pseudomonas_iron_bind_calm', 'fx', 0.32, 'pseudomonas'],
-  // A absorcao na colonia e o som que mais se repete dentro da calmaria:
-  // mesmo arquivo suave da ligacao (3/12/2026).
+  ['pseudomonasIronBind', 'fx_pseudomonas_iron_bind', 'fx', 0.42, 'pseudomonas'],
+  // Absorcao do ferro na colonia: som suave (absor2 do Marco, 3/12/2026) —
+  // acontece dentro da calmaria e o antigo era irritante ali.
   ['pseudomonasIronDelivery', 'fx_pseudomonas_iron_bind_calm', 'fx', 0.34, 'pseudomonas'],
   ['pseudomonasSuppression', 'loop_pseudomonas_suppression', 'loop', 0.08, 'pseudomonas'],
 
@@ -611,7 +609,7 @@ export const BIOLOGICAL_COOLDOWNS = Object.freeze({
   mycorrhizaRootContact: Object.freeze({ perInstance: 0.18, global: 0 }),
   azospirillumStepMature: Object.freeze({ perInstance: 0.10, global: 0 }),
   phosphateDissolvePartial: Object.freeze({ perInstance: 0.18, global: 0 }),
-  pseudomonasIronBind: Object.freeze({ perInstance: 2.5, global: 1.2 }),
+  pseudomonasIronBind: Object.freeze({ perInstance: 0, global: 0.12 }),
   pseudomonasIronDelivery: Object.freeze({ perInstance: 2.5, global: 1.2 }),
 });
 
