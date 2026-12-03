@@ -145,17 +145,21 @@ void main() {
   vec3 b = body(p, vType, t, vSeed);
   float soft = mix(.035, .5, vBlur);
   float focus = 1.0 - vBlur;
-  float bodyA = 1.0 - smoothstep(-soft * .3, soft, b.x);
+  // espessura caracteristica do corpo: uma forma fina desfocada nao ganha
+  // halo, ela some — a mesma luz espalhada numa area muito maior
+  float thick = vType < .5 ? .16 : vType < 1.5 ? .3 : vType < 2.5 ? .09 : vType < 3.5 ? .4 : .2;
+  float spread = thick / (thick + soft);
+  float bodyA = (1.0 - smoothstep(-soft * .3, soft, b.x)) * spread;
   // a borda clara e o detalhe interno so existem em foco; desfocado, vira
   // uma mancha de contraste baixo
   float rimA = (1.0 - smoothstep(0.0, soft, abs(b.x))) * focus * focus;
-  float apA = (1.0 - smoothstep(0.0, soft * 1.2, b.y)) * .7 * focus;
+  float apA = (1.0 - smoothstep(0.0, soft * 1.2, b.y)) * .7 * focus * (.06 / (.06 + soft)) * 4.0;
   float inner = mix(b.z * .5, b.z, focus);
   float a = max(bodyA * (.3 + .45 * inner), max(rimA * .9, apA));
   a *= vAlpha;
   if (a < .012) discard;
   // tons: ciliado/bastonete azul-esverdeado, nematoide bege, ameba lilas, diatomacea dourada
-  vec3 tint = vType < .5 ? vec3(.55, .95, .9) : vType < 1.5 ? vec3(.62, .9, .98) : vType < 2.5 ? vec3(.92, .86, .7) : vType < 3.5 ? vec3(.85, .75, .95) : vec3(.95, .85, .55);
+  vec3 tint = vType < .5 ? vec3(.55, .95, .9) : vType < 1.5 ? vec3(.62, .9, .98) : vType < 2.5 ? vec3(.66, .64, .54) : vType < 3.5 ? vec3(.7, .62, .82) : vec3(.95, .85, .55);
   vec3 col = vCol * tint * (1.0 + rimA * .5);
   gl_FragColor = vec4(col * a, a);
 }`;
