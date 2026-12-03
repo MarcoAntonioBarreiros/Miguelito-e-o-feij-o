@@ -39,7 +39,7 @@ export const DEFAULT_TUNING = {
   // intensidade do clima de cor por fase — calibrados no painel
   bioLight: 1, mood: 1,
   // profundidade de campo (0 = tudo nitido) e densidade do plancton
-  dof: 1, plankton: 1,
+  dof: 1, plankton: .55,
 };
 const TAU = Math.PI * 2;
 

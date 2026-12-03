@@ -48,14 +48,19 @@ void main() {
   vec3 light = accumulateLightAt(p, vec3(0.0, 0.0, 1.0), 1.0, 0.0, suv, rim);
   // corpos quase transparentes: pouca luz propria, bastante da cena, e a
   // nevoa do solo apaga com a distancia
-  float fog = exp(-uFogDensity * max(0.0, -p.z) * .45);
-  vCol = (light * 1.0 + uAmbient * 4.0 + vec3(.04, .07, .08)) * fog;
+  // sem brilho proprio: so a luz da cena e o ambiente, e a nevoa inteira do
+  // solo por cima (e ela que mantem o plancton no lugar de fundo)
+  float fog = exp(-uFogDensity * max(0.0, -p.z));
+  vec3 base = light * 1.0 + uAmbient * 3.2;
+  vCol = mix(uFogColor * .6, base, fog);
   // circulo de confusao: distancia ao plano de foco, saturando
   float dz = abs(p.z - uFocusZ);
   vBlur = clamp(dz / (420.0 / max(.05, uDofScale)), 0.0, 1.0);
-  float size = aInfo.z * (1.0 + vBlur * .55) * uPixelScale / max(1.0, -mv.z);
+  // fora de foco a luz se espalha por uma area maior: cresce um pouco e
+  // escurece com o quadrado do borrao (conservacao de energia)
+  float size = aInfo.z * (1.0 + vBlur * .35) * uPixelScale / max(1.0, -mv.z);
   gl_PointSize = size * inRange;
-  vAlpha = (1.0 - vBlur * .6) * fog * inRange;
+  vAlpha = (1.0 - vBlur * vBlur * .75) * mix(.35, 1.0, fog) * inRange;
 }`;
 
 const FRAG = /* glsl */`
@@ -138,16 +143,20 @@ void main() {
   p /= .7;
   float t = uTime * (.6 + vSpeed * .8);
   vec3 b = body(p, vType, t, vSeed);
-  float soft = mix(.035, .42, vBlur);
+  float soft = mix(.035, .5, vBlur);
+  float focus = 1.0 - vBlur;
   float bodyA = 1.0 - smoothstep(-soft * .3, soft, b.x);
-  float rimA = (1.0 - smoothstep(0.0, soft, abs(b.x))) * (1.0 - vBlur * .7);
-  float apA = (1.0 - smoothstep(0.0, soft * 1.2, b.y)) * .7;
-  float a = max(bodyA * (.42 + .5 * b.z), max(rimA * .95, apA));
+  // a borda clara e o detalhe interno so existem em foco; desfocado, vira
+  // uma mancha de contraste baixo
+  float rimA = (1.0 - smoothstep(0.0, soft, abs(b.x))) * focus * focus;
+  float apA = (1.0 - smoothstep(0.0, soft * 1.2, b.y)) * .7 * focus;
+  float inner = mix(b.z * .5, b.z, focus);
+  float a = max(bodyA * (.3 + .45 * inner), max(rimA * .9, apA));
   a *= vAlpha;
   if (a < .012) discard;
   // tons: ciliado/bastonete azul-esverdeado, nematoide bege, ameba lilas, diatomacea dourada
   vec3 tint = vType < .5 ? vec3(.55, .95, .9) : vType < 1.5 ? vec3(.62, .9, .98) : vType < 2.5 ? vec3(.92, .86, .7) : vType < 3.5 ? vec3(.85, .75, .95) : vec3(.95, .85, .55);
-  vec3 col = vCol * tint * (1.0 + rimA * .6);
+  vec3 col = vCol * tint * (1.0 + rimA * .5);
   gl_FragColor = vec4(col * a, a);
 }`;
 
@@ -161,7 +170,7 @@ export function createPlankton({ shared, count = 110, seed = 11 }) {
   for (let i = 0; i < count; i++) {
     const r = rand();
     const type = r < .36 ? 0 : r < .58 ? 1 : r < .76 ? 2 : r < .9 ? 3 : 4;
-    const size = [30, 50, 62, 46, 40][type] * (.75 + rand() * .6);
+    const size = [24, 40, 50, 37, 32][type] * (.75 + rand() * .6);
     const restZ = -110 - rand() * 460;
     orgs.push({
       type, size, seed: rand(), phase: rand() * TAU,
