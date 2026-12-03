@@ -106,20 +106,15 @@ void main() {
   // so no corpo do torrao (terra acima): raiz fina e crosta exposta ficam secas
   float wet = uSky > 0.0 ? uMoisture * moistureAt(wp.xy) * smoothstep(.3, .75, cover) : 0.0;
   wet = clamp(wet, 0.0, 1.0);
-  albedo *= 1.0 - .3 * wet;
+  // terra molhada: mais escura e puxada para o azul; o brilho vem SO das
+  // luzes (especular curto e duro, na cor da luz) e do orvalho (pontos
+  // desenhados fora do shader, que acendem perto das luzes). O "reflexo que
+  // anda com a camera" nao existe numa vista lateral de plano: a camera so
+  // translada e as normais olham para ela — nao se ve, entao saiu.
+  albedo *= mix(vec3(1.0), vec3(.62, .74, .92), wet);
   vec3 rim;
-  vec3 light = accumulateLightEx(wp, N, uWrap, uSpec + 3.6 * wet, mix(24.0, 70.0, wet), wet, rim);
-  // O filme de agua reflete o ambiente: um lustro frio nas manchas molhadas,
-  // mais forte onde a superficie inclina (Fresnel), e faiscas miudas que
-  // andam com a agua. E o que faz o molhado aparecer no escuro — escurecer a
-  // terra que ja e escura nao mostrava nada.
-  // reflexo do ambiente no filme: azulado, fraco, mais forte de raspao
-  // (Fresnel) e dependente de onde esta a camera (uEye) — anda com ela
-  vec3 Vw = normalize(uEye - wp);
-  float fres = pow(1.0 - clamp(dot(N, Vw), 0.0, 1.0), 2.0);
-  float sheenF = .12 + .88 * fres;
-  float sparkle = smoothstep(.94, 1.0, vnoise(wp.xy * .9 + vec2(uTime * .35, -uTime * .2)));
-  vec3 wetSheen = wet * (sheenF * (uAmbient * .9 + vec3(.008, .014, .03)) + sparkle * .12) * vec3(.5, .72, 1.0);
+  vec3 light = accumulateLightEx(wp, N, uWrap, uSpec + 4.0 * wet, mix(24.0, 56.0, wet), 0.0, rim);
+  vec3 wetSheen = vec3(0.0);
   // oclusao de cavidade: o miolo do volume recebe menos luz ambiente que a borda
   float dome = textureLod(uMap, vUv, uLodVolume + 1.0).a;
   float ao = mix(1.0, mix(.55, 1.0, 1.0 - dome * dome), uAO);
@@ -1035,6 +1030,10 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
   for (const p of particles) scene.add(p.points);
   const emitters = createEmitters();
   scene.add(emitters.points);
+  // Orvalho: gotas miudas presas na superficie dos torroes, que so acendem
+  // onde chega luz (a lanterna, um exsudato) — e o reflexo que denuncia agua.
+  const dewEmitters = createEmitters(140);
+  scene.add(dewEmitters.points);
   // Separate fixed budget: these fourteen goal indicators cannot displace
   // biological emitters or disappear when their shared batch is full.
   const goalEmitters = createEmitters(28);
@@ -1134,8 +1133,7 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
   const NODULE_STAGE = { 'young-nodule': 4, 'mature-nodule': 5 };
   function collectBiologyLights(time, camCX, visW) {
     const bio = getBiology() || {};
-    const k = tuning.bioLight;
-    if (!(k > 0)) { for (const v of shared.uNecroZones.value) v.set(0, 0, 0, 0); return; }
+    const k = Math.max(0, tuning.bioLight);
     const near = x => Number.isFinite(x) && Math.abs(x - camCX) < visW * .75;
     const nz = shared.uNecroZones.value;
     let necroCount = 0;
@@ -1212,13 +1210,14 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
         const load = Math.max(Number(f.surfaceLoad) || 0, Number(f.vascularLoad) || 0);
         if (load < .05) continue;
         const r = 90 + 170 * load;
-        pushNecro(f.visualX ?? f.x, f.root.y, r, Math.min(1, .35 + .65 * load) * (f.contained ? .6 : 1));
+        pushNecro(f.visualX ?? f.x, f.root.y, r, Math.min(1, .3 + .55 * load) * (f.contained ? .6 : 1));
       }
     }
     // zona necrotica (liquido do fundo): faixa fria acima da superficie dela
     for (const h of state.level?.hazards || []) {
       if (!near(h.x + h.w / 2)) continue;
-      pushNecro(h.x + h.w / 2, h.y - 6, Math.max(h.w * .55, 150), .6);
+      // faixa curta logo acima do liquido: nao pode apagar a plataforma inteira
+      pushNecro(h.x + h.w / 2, h.y + 20, Math.max(h.w * .4, 110), .35);
     }
     for (let i = necroCount; i < nz.length; i++) nz[i].set(0, 0, 0, 0);
   }
@@ -1277,6 +1276,52 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
         if (k < .6) pushLight(d.x, -(d.y - 6), 22, 110, .6, .85, 1.0, 1.3 * (1 - k / .6), 0, 8, false, null);
       }
     }
+  }
+
+  // Orvalho nas superficies: pontos deterministicos por plataforma (nascem do
+  // hash da posicao, nao mudam de quadro a quadro), na crosta de cima e um
+  // pouco no corpo. Cada gota brilha com a luz que chega nela — soma das luzes
+  // ativas com a atenuacao delas — e cintila devagar. Sem luz perto, quase
+  // nada: orvalho no escuro nao se ve, e o que se ve e o reflexo.
+  const dewHash = (a, b) => { const x = Math.sin(a * 12.9898 + b * 78.233) * 43758.5453; return x - Math.floor(x); };
+  function collectDew(time, active, camCX, camCY, visW, visH) {
+    dewEmitters.begin();
+    const moisture = tuning.moisture;
+    if (!(moisture > 0)) { dewEmitters.end(GH / visH); return; }
+    const plats = state.level?.platforms || [];
+    const x0 = camCX - visW * .55, x1 = camCX + visW * .55;
+    const y0 = camCY - visH * .55, y1 = camCY + visH * .55;
+    let budget = 140;
+    for (const p of plats) {
+      if (budget <= 0) break;
+      if (!Number.isFinite(p.h) || p.x + p.w < x0 || p.x > x1 || p.y + p.h < y0 || p.y > y1) continue;
+      const seed = Math.round(p.x) * .013 + Math.round(p.y) * .071;
+      const n = Math.min(budget, Math.round(p.w / 34 * Math.min(2, moisture)));
+      for (let i = 0; i < n; i++) {
+        const h1 = dewHash(seed, i), h2 = dewHash(seed + 1.7, i), h3 = dewHash(seed + 3.3, i);
+        // 70 % na crosta de cima, 30 % pelo corpo
+        const onTop = h3 < .7;
+        const x = p.x + 8 + h1 * Math.max(1, p.w - 16);
+        const y = onTop ? p.y + 2 + h2 * 3 : p.y + 10 + h2 * Math.max(4, p.h - 16);
+        if (x < x0 || x > x1) continue;
+        // luz que chega na gota
+        let lit = 0;
+        for (const L of active) {
+          const dx = L.x - x, dy = L.y + y;
+          const d = Math.hypot(dx, dy);
+          if (d > L.r) continue;
+          const q = d / L.r;
+          const att = (1 - q * q) * (1 - q * q);
+          lit += att * (L.cr + L.cg + L.cb) / 3;
+        }
+        const tw = .7 + .3 * Math.sin(time * (1.3 + h1 * 1.1) + h2 * 20);
+        const intensity = Math.min(1.8, (.04 + 1.6 * lit) * tw) * Math.min(1.5, moisture);
+        if (intensity < .05) continue;
+        dewEmitters.add(x, -y, .74, .9, 1.0, intensity, 2.6 + h2 * 1.6);
+        budget--;
+      }
+    }
+    dewEmitters.end(GH / visH);
   }
 
   function collectLights(time, camCX, camCY, visW, visH) {
@@ -1601,6 +1646,7 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
       }
     }
     emitters.end(GH / visH);
+    collectDew(time, active, cx, cy, visW, visH);
     // Na superficie o fundo repete partes do primeiro plano (planta, ceu):
     // desfoque e nevoa ali viravam um halo azul em volta das folhas.
     meshes.bg.material.uniforms.uLodBlur.value = .3 * (1 - daylight);
