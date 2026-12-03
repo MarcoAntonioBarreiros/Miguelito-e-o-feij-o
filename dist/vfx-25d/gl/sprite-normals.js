@@ -209,11 +209,13 @@ export function generateSpriteNormalMap(image, { volume = 1, detail = .35, infla
 
   const height = new Float32Array(n);
   let gain;
+  let faceMask = null;
   if (inflate > 0) {
     // silhueta inflada (em px de altura) + detalhe da pintura por cima
     const R = Math.max(6, Math.round(h * inflate));
     const creaseR = Math.max(2, Math.round(h * crease));
     const face = skinMask(d, alpha, w, h);
+    faceMask = face;
     const body = inflatedHeight(alpha, lum, w, h, R, creaseR, face);
     const amp = R * .35 * detail;
     for (let i = 0; i < n; i++) height[i] = body[i] * volume + (face[i] ? 0 : (lumSoft[i] - lumBase[i]) * amp);
@@ -230,6 +232,9 @@ export function generateSpriteNormalMap(image, { volume = 1, detail = .35, infla
     // qualquer resolucao de folha.
     gain = rVolume * 2.2;
   }
+  // rosto plano de verdade: dentro da mancha de pele a normal aponta para a
+  // camera; a mascara borrada da uma transicao curta na borda
+  const faceSoft = faceMask ? blur3(Float32Array.from(faceMask), w, h, Math.max(1, Math.round(h * .008))) : null;
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
       const i = y * w + x;
@@ -237,8 +242,9 @@ export function generateSpriteNormalMap(image, { volume = 1, detail = .35, infla
       const xr = height[y * w + Math.min(w - 1, x + 1)];
       const yu = height[Math.max(0, y - 1) * w + x];
       const yd = height[Math.min(h - 1, y + 1) * w + x];
-      let nx = -(xr - xl) * .5 * gain;
-      let ny = -(yd - yu) * .5 * gain;
+      const flat = faceSoft ? Math.min(1, faceSoft[i] * 1.2) : 0;
+      let nx = -(xr - xl) * .5 * gain * (1 - flat);
+      let ny = -(yd - yu) * .5 * gain * (1 - flat);
       let nz = 1;
       const len = Math.hypot(nx, ny, nz) || 1;
       nx /= len; ny /= len; nz /= len;
