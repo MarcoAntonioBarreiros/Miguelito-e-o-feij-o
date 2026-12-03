@@ -712,10 +712,12 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
     // transferToImageBitmap -> texImage2D nao tem essa parada.
     // (desligado por padrao: no Chrome o ImageBitmap chega invertido na vertical — a tratar)
     bitmap: typeof OffscreenCanvas !== 'undefined' && (() => { try { return localStorage.getItem('miguelito:25d:bitmap') === '1'; } catch (_) { return false; } })(),
-    // Texturas das camadas como RGBA8 comum em vez de SRGB8_ALPHA8 (a
-    // conversao sRGB->linear passa para o shader). Hipotese: o formato sRGB
-    // tira o envio canvas->textura do caminho rapido da GPU no Chrome/ANGLE.
-    linearLayers: (() => { try { return localStorage.getItem('miguelito:25d:linear-layers') === '1'; } catch (_) { return false; } })(),
+    // Texturas das camadas como RGBA8 comum em vez de SRGB8_ALPHA8; a
+    // conversao sRGB->linear fica no shader (uDecode). Medido (RTX 4070,
+    // Chrome/ANGLE D3D11, 2/dez/2026): com SRGB8_ALPHA8 o caminho
+    // canvas->textura custava ~44 ms de GPU por quadro (por pixel das camadas,
+    // igual na Arc integrada); com RGBA8, 1,7 ms. 22 -> 62 fps, mesmo visual.
+    linearLayers: (() => { try { return localStorage.getItem('miguelito:25d:linear-layers') !== '0'; } catch (_) { return true; } })(),
     // Mipmaps das camadas (o relevo da luz le niveis borrados; sem eles a luz
     // achata — so para medir o custo do generateMipmap por quadro).
     layerMips: (() => { try { return localStorage.getItem('miguelito:25d:layer-mips') !== '0'; } catch (_) { return true; } })(),
@@ -1621,7 +1623,7 @@ export function mount25DPanel({ renderer25D, isActive, setActive }) {
         </label>
         <label><input type="checkbox" data-premult> Envio pré-multiplicado (sem conversão por pixel)</label>
         <label><input type="checkbox" data-bitmap> Camadas via ImageBitmap (teste; imagem invertida por ora)</label>
-        <label><input type="checkbox" data-linear> Texturas das camadas sem sRGB (decodifica no shader)</label>
+        <label><input type="checkbox" data-linear> Texturas das camadas sem sRGB (padrão; desmarcar mostra o custo antigo)</label>
         <label><input type="checkbox" data-mips> Mipmaps das camadas (desligar achata a luz; só para medir)</label>
       </details>
       <details class="cost"><summary>Teste de custo (2D original)</summary>
