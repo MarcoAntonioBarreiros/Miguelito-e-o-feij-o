@@ -1158,7 +1158,7 @@ html.tutorial-open .phase-lab-toggle, html.tutorial-open .phase-lab { display: n
   </div>
 
   <script>
-window.__BEANS_BUILD__ = {"commit":"83ee9be","subject":"Sombra de contato v2: difusão real (gradiente escalado com a elipse, que","builtAt":"2026-12-03 19:54"};
+window.__BEANS_BUILD__ = {"commit":"c1ebe3f","subject":"2,5D: normal map dos sprites por inflação da silhueta (transformada de d","builtAt":"2026-12-03 20:06"};
 (() => {
 'use strict';
 const __modules = {
@@ -54483,7 +54483,51 @@ function distanceTransform(mask, w, h) {
 // deitada) e o meio de frente; raio R em px — acima dele o relevo e plano.
 // Os tracos de tinta (pixels escuros dentro da silhueta) viram sulcos: cada
 // membro e dobra ganha o proprio volume, em vez de um balao unico.
-function inflatedHeight(alpha, lum, w, h, R, creaseR) {
+// Rosto: a maior mancha de pele de cada quadro fica lisa (so a calota, sem
+// sulcos nem detalhe) — os sulcos em volta de olhos e boca liam como barba.
+// Orelha e maos sao manchas pequenas e separadas pelo traco: continuam.
+function skinMask(d, alpha, w, h) {
+  const n = w * h;
+  const skin = new Uint8Array(n);
+  for (let i = 0, j = 0; i < n; i++, j += 4) {
+    if (alpha[i] < .5) continue;
+    const r = d[j] / 255, g = d[j + 1] / 255, b = d[j + 2] / 255;
+    const max = Math.max(r, g, b), min = Math.min(r, g, b);
+    const sat = max > 0 ? (max - min) / max : 0;
+    let hue = 0;
+    if (max > min) {
+      if (max === r) hue = ((g - b) / (max - min)) % 6;
+      else if (max === g) hue = (b - r) / (max - min) + 2;
+      else hue = (r - g) / (max - min) + 4;
+      hue = (hue * 60 + 360) % 360;
+    }
+    skin[i] = max > .55 && sat > .2 && sat < .75 && hue >= 8 && hue <= 42 ? 1 : 0;
+  }
+  // componentes conexos; so os grandes (rosto) contam
+  const minArea = Math.round((h * .06) * (h * .06));
+  const label = new Int32Array(n);
+  const face = new Uint8Array(n);
+  const stack = [];
+  let next = 1;
+  for (let s0 = 0; s0 < n; s0++) {
+    if (!skin[s0] || label[s0]) continue;
+    const members = [];
+    stack.push(s0); label[s0] = next;
+    while (stack.length) {
+      const i = stack.pop();
+      members.push(i);
+      const x = i % w, y = (i - x) / w;
+      const nb = [i - 1, i + 1, i - w, i + w];
+      if (x === 0) nb[0] = -1; if (x === w - 1) nb[1] = -1; if (y === 0) nb[2] = -1; if (y === h - 1) nb[3] = -1;
+      for (const k of nb) if (k >= 0 && skin[k] && !label[k]) { label[k] = next; stack.push(k); }
+    }
+    if (members.length >= minArea) for (const i of members) face[i] = 1;
+    next++;
+  }
+  return face;
+}
+
+function inflatedHeight(alpha, lum, w, h, R, creaseR, face) {
   const n = w * h;
   const outside = new Uint8Array(n);
   const ink = new Uint8Array(n);
@@ -54499,7 +54543,7 @@ function inflatedHeight(alpha, lum, w, h, R, creaseR) {
     const t = Math.min(1, dEdge[i] / R);
     const cap = Math.sqrt(Math.max(0, 1 - (1 - t) * (1 - t)));
     const c = Math.min(1, dInk[i] / creaseR);
-    const crease = c * c * (3 - 2 * c);
+    const crease = face && face[i] ? 1 : c * c * (3 - 2 * c);
     height[i] = R * cap * (.72 + .28 * crease);
   }
   return height;
@@ -54541,9 +54585,10 @@ function generateSpriteNormalMap(image, { volume = 1, detail = .35, inflate = .1
     // silhueta inflada (em px de altura) + detalhe da pintura por cima
     const R = Math.max(6, Math.round(h * inflate));
     const creaseR = Math.max(2, Math.round(h * crease));
-    const body = inflatedHeight(alpha, lum, w, h, R, creaseR);
+    const face = skinMask(d, alpha, w, h);
+    const body = inflatedHeight(alpha, lum, w, h, R, creaseR, face);
     const amp = R * .35 * detail;
-    for (let i = 0; i < n; i++) height[i] = body[i] * volume + (lumSoft[i] - lumBase[i]) * amp;
+    for (let i = 0; i < n; i++) height[i] = body[i] * volume + (face[i] ? 0 : (lumSoft[i] - lumBase[i]) * amp);
     // altura em px: gradiente ja e a inclinacao real
     gain = 1;
   } else {
