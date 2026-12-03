@@ -40,6 +40,8 @@ export const DEFAULT_TUNING = {
   bioLight: 1, mood: 1,
   // profundidade de campo (0 = tudo nitido) e densidade do plancton
   dof: 1, plankton: .55,
+  // relevo do normal map modulando o ambiente dos sprites (0 = so luz lateral)
+  spriteVolume: 1,
 };
 const TAU = Math.PI * 2;
 
@@ -181,6 +183,7 @@ uniform float uFloor;     // piso de leitura: a arte nunca some no escuro
 uniform float uRimGain;
 uniform float uLightScale;
 uniform float uShowNormal; // depuracao: mostra o normal map em vez da arte
+uniform float uVolume;     // quanto o relevo do normal map modula a luz ambiente
 varying vec2 vUv;
 varying vec2 vU;
 varying vec2 vV;
@@ -198,7 +201,15 @@ void main() {
   vec3 light = accumulateLight(vWorld + vec3(0.0, 0.0, 6.0), N, .55, .12, rim);
   // a arte e o ponto de partida: luz modula, nao substitui
   float necroW = necroAt(vWorld);
-  vec3 lit = c.rgb * (uFloor + uAmbient * (1.0 - .45 * necroW) + light * .6 * uLightScale) + rim * c.rgb * uRimGain;
+  // Volume pelo normal map mesmo sem luz lateral: ambiente hemisferico (de
+  // cima mais claro), fator de forma (borda de perfil escurece) e uma luz-chave
+  // fixa de cima/esquerda, como luz pintada. So modula o ambiente+piso.
+  vec3 key = normalize(vec3(.12, .62, .75));
+  float up = N.y * .5 + .5;
+  float form = (.7 + .3 * max(0.0, N.z)) * (.82 + .18 * up);
+  float keyD = max(0.0, dot(N, key));
+  float shade = mix(1.0, form * (.78 + .5 * keyD), uVolume * uHasNormal);
+  vec3 lit = c.rgb * ((uFloor + uAmbient * (1.0 - .45 * necroW)) * shade + light * .6 * uLightScale) + rim * c.rgb * uRimGain;
   lit = necroTint(lit, necroW * .8);
   lit += c.rgb * CALM_AMBIENT * .7 * calmAt(vWorld);
   vec3 col = mix(c.rgb, lit, uLightingOn);
@@ -587,6 +598,7 @@ function createSpriteBatch(image, shared, maxTexture) {
       uRimGain: { value: .3 },
       uLightScale: { value: 1 },
       uShowNormal: { value: 0 },
+      uVolume: { value: 1 },
     },
     vertexShader: SPRITE_VERT,
     fragmentShader: SPRITE_FRAG,
@@ -1817,6 +1829,7 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
     }
     for (const b of batches.values()) {
       b.mesh.material.uniforms.uLightScale.value = tuning.spriteLight;
+      b.mesh.material.uniforms.uVolume.value = tuning.spriteVolume;
       b.mesh.material.uniforms.uShowNormal.value = settings.showNormals ? 1 : 0;
     }
     renderer.setRenderTarget(null);
@@ -1888,6 +1901,7 @@ const PANEL_SLIDERS = [
   ['ambient', 'Luz ambiente', 0, 3, .05],
   ['lights', 'Intensidade das luzes', 0, 4, .05],
   ['spriteLight', 'Luz nos sprites', 0, 2, .05],
+  ['spriteVolume', 'Volume dos sprites (normal map)', 0, 2, .05],
   ['rim', 'Contorno do terreno', 0, 4, .05],
   ['soil', 'Luz entrando no solo', 0, 3, .05],
   ['bloom', 'Bloom (espalhamento)', 0, 2.5, .05],

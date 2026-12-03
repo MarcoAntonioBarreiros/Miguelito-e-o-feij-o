@@ -58,7 +58,82 @@ function blur3(src, w, h, r) {
  * @param {{frameHeight?:number, volume?:number, detail?:number}} options
  * @returns {HTMLCanvasElement} normal map RGBA (A = alfa original)
  */
-export function generateSpriteNormalMap(image, { volume = 1, detail = .35 } = {}) {
+// Transformada de distancia euclidiana exata (Felzenszwalb & Huttenlocher),
+// 1D por linhas e depois por colunas. `inside[i]` > 0 marca os pixels de onde
+// a distancia e medida (o "zero"); devolve a distancia (px) de cada pixel ate
+// o pixel marcado mais proximo.
+function edt1d(f, n, out, v, z) {
+  let k = 0;
+  v[0] = 0; z[0] = -Infinity; z[1] = Infinity;
+  for (let q = 1; q < n; q++) {
+    let s;
+    for (;;) {
+      const p = v[k];
+      s = ((f[q] + q * q) - (f[p] + p * p)) / (2 * q - 2 * p);
+      if (s <= z[k]) { k--; if (k < 0) { k = 0; break; } } else break;
+    }
+    if (k === 0 && s <= z[0]) { v[0] = q; z[0] = -Infinity; z[1] = Infinity; continue; }
+    k++;
+    v[k] = q; z[k] = s; z[k + 1] = Infinity;
+  }
+  k = 0;
+  for (let q = 0; q < n; q++) {
+    while (z[k + 1] < q) k++;
+    const p = v[k];
+    out[q] = (q - p) * (q - p) + f[p];
+  }
+}
+
+function distanceTransform(mask, w, h) {
+  const INF = 1e12;
+  const f = new Float64Array(Math.max(w, h));
+  const o = new Float64Array(Math.max(w, h));
+  const v = new Int32Array(Math.max(w, h));
+  const z = new Float64Array(Math.max(w, h) + 1);
+  const d2 = new Float64Array(w * h);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) f[x] = mask[y * w + x] ? 0 : INF;
+    edt1d(f, w, o, v, z);
+    for (let x = 0; x < w; x++) d2[y * w + x] = o[x];
+  }
+  for (let x = 0; x < w; x++) {
+    for (let y = 0; y < h; y++) f[y] = d2[y * w + x];
+    edt1d(f, h, o, v, z);
+    for (let y = 0; y < h; y++) d2[y * w + x] = o[y];
+  }
+  const d = new Float32Array(w * h);
+  for (let i = 0; i < d.length; i++) d[i] = Math.sqrt(d2[i]);
+  return d;
+}
+
+// Inflacao da silhueta: a distancia ate a borda do alfa vira uma calota
+// esferica (como encher a silhueta de ar). A borda fica de perfil (normal
+// deitada) e o meio de frente; raio R em px — acima dele o relevo e plano.
+// Os tracos de tinta (pixels escuros dentro da silhueta) viram sulcos: cada
+// membro e dobra ganha o proprio volume, em vez de um balao unico.
+function inflatedHeight(alpha, lum, w, h, R, creaseR) {
+  const n = w * h;
+  const outside = new Uint8Array(n);
+  const ink = new Uint8Array(n);
+  for (let i = 0; i < n; i++) {
+    outside[i] = alpha[i] < .5 ? 1 : 0;
+    ink[i] = alpha[i] >= .5 && lum[i] < .22 * alpha[i] ? 1 : 0;
+  }
+  const dEdge = distanceTransform(outside, w, h);
+  const dInk = distanceTransform(ink, w, h);
+  const height = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    if (outside[i]) continue;
+    const t = Math.min(1, dEdge[i] / R);
+    const cap = Math.sqrt(Math.max(0, 1 - (1 - t) * (1 - t)));
+    const c = Math.min(1, dInk[i] / creaseR);
+    const crease = c * c * (3 - 2 * c);
+    height[i] = R * cap * (.72 + .28 * crease);
+  }
+  return height;
+}
+
+export function generateSpriteNormalMap(image, { volume = 1, detail = .35, inflate = .17, crease = .028 } = {}) {
   const iw = image.naturalWidth || image.width;
   const ih = image.naturalHeight || image.height;
   const scale = Math.min(1, MAX_WIDTH / iw);
@@ -89,16 +164,27 @@ export function generateSpriteNormalMap(image, { volume = 1, detail = .35 } = {}
   const lumBase = blur3(lum, w, h, Math.max(2, Math.round(h * .02)));
 
   const height = new Float32Array(n);
-  for (let i = 0; i < n; i++) {
-    // sqrt deixa o domo mais "cheio" no meio, como um volume de ilustracao.
-    const body = Math.sqrt(Math.max(0, dome[i]));
-    height[i] = body * volume + (lumSoft[i] - lumBase[i]) * detail;
+  let gain;
+  if (inflate > 0) {
+    // silhueta inflada (em px de altura) + detalhe da pintura por cima
+    const R = Math.max(6, Math.round(h * inflate));
+    const creaseR = Math.max(2, Math.round(h * crease));
+    const body = inflatedHeight(alpha, lum, w, h, R, creaseR);
+    const amp = R * .35 * detail;
+    for (let i = 0; i < n; i++) height[i] = body[i] * volume + (lumSoft[i] - lumBase[i]) * amp;
+    // altura em px: gradiente ja e a inclinacao real
+    gain = 1;
+  } else {
+    for (let i = 0; i < n; i++) {
+      // sqrt deixa o domo mais "cheio" no meio, como um volume de ilustracao.
+      const body = Math.sqrt(Math.max(0, dome[i]));
+      height[i] = body * volume + (lumSoft[i] - lumBase[i]) * detail;
+    }
+    // Converte gradiente por pixel em inclinacao. O domo sobe numa rampa de ~2,5
+    // raios, entao o ganho acompanha o raio para a borda inclinar ~45 graus em
+    // qualquer resolucao de folha.
+    gain = rVolume * 2.2;
   }
-
-  // Converte gradiente por pixel em inclinacao. O domo sobe numa rampa de ~2,5
-  // raios, entao o ganho acompanha o raio para a borda inclinar ~45 graus em
-  // qualquer resolucao de folha.
-  const gain = rVolume * 2.2;
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
       const i = y * w + x;
