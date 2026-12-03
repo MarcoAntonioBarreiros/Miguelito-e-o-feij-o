@@ -104,7 +104,9 @@ void main() {
   // Filme de agua: manchas que escurecem a terra e devolvem um brilho curto e
   // duro (expoente alto) na cor da luz; o seco fica como era.
   // so no corpo do torrao (terra acima): raiz fina e crosta exposta ficam secas
-  float wet = uSky > 0.0 ? uMoisture * moistureAt(wp.xy) * smoothstep(.3, .75, cover) : 0.0;
+  // dentro do torrao (cover > 0): crosta de cima inclusive — e la que a luz
+  // bate e que o molhado se ve; raiz fina e borda externa ficam secas
+  float wet = uSky > 0.0 ? uMoisture * moistureAt(wp.xy) * smoothstep(.02, .22, cover) : 0.0;
   wet = clamp(wet, 0.0, 1.0);
   // terra molhada: mais escura e puxada para o azul; o brilho vem SO das
   // luzes (especular curto e duro, na cor da luz) e do orvalho (pontos
@@ -115,6 +117,7 @@ void main() {
   vec3 rim;
   vec3 light = accumulateLightEx(wp, N, uWrap, uSpec + 4.0 * wet, mix(24.0, 56.0, wet), 0.0, rim);
   vec3 wetSheen = vec3(0.0);
+  if (uShowMoisture > .5) { gl_FragColor = vec4(mix(vec3(.08), vec3(0.0, 1.0, 1.0), wet) * c.a, c.a); return; }
   // oclusao de cavidade: o miolo do volume recebe menos luz ambiente que a borda
   float dome = textureLod(uMap, vUv, uLodVolume + 1.0).a;
   float ao = mix(1.0, mix(.55, 1.0, 1.0 - dome * dome), uAO);
@@ -756,6 +759,7 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
     lighting: true, shadows: true, volumetric: true, bloom: true, growth: true,
     particles: true, grade: true, sprites: true,
     showNormals: false,
+    showMoisture: false,
     particlesBeam: (() => { try { return localStorage.getItem('miguelito:25d:particles-core') !== '0'; } catch (_) { return true; } })(),
     // Modo nativo: fundo e terreno desenhados pela GPU (imagens do jogo viram
     // texturas que sobem uma vez); so o vetor passa pelo Canvas 2D.
@@ -1134,6 +1138,7 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
   function collectBiologyLights(time, camCX, visW) {
     const bio = getBiology() || {};
     const k = Math.max(0, tuning.bioLight);
+    const before = lights.length;
     const near = x => Number.isFinite(x) && Math.abs(x - camCX) < visW * .75;
     const nz = shared.uNecroZones.value;
     let necroCount = 0;
@@ -1220,6 +1225,7 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
       pushNecro(h.x + h.w / 2, h.y + 20, Math.max(h.w * .4, 110), .35);
     }
     for (let i = necroCount; i < nz.length; i++) nz[i].set(0, 0, 0, 0);
+    stats.bioLights = lights.length - before;
   }
 
   // Gotas: a agua que escorre pelo solo pinga do lado de baixo das raizes/
@@ -1321,6 +1327,7 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
         budget--;
       }
     }
+    stats.dew = 140 - budget;
     dewEmitters.end(GH / visH);
   }
 
@@ -1472,7 +1479,7 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
   // ---- quadro -----------------------------------------------------------
   let lastLevel = null;
   let lastTime = performance.now();
-  const stats = { ms: 0, sprites: 0, lights: 0, segments: 0, fps: 0, goalSparks: 0, uploadMs: 0, gpuMs: null, gpuTimerAvailable: false };
+  const stats = { ms: 0, sprites: 0, lights: 0, segments: 0, fps: 0, goalSparks: 0, uploadMs: 0, gpuMs: null, gpuTimerAvailable: false, bioLights: 0, dew: 0 };
   let fpsAcc = 0, fpsN = 0;
 
   function toWorldFactory(zoom, camX, camY) {
@@ -1694,6 +1701,7 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
     visPass.material.uniforms.uCast.value = settings.shadows && daylight < .3 ? 1 : 0;
     visPass.material.uniforms.uPenumbra.value = tuning.penumbra;
     shared.uMoisture.value = tuning.moisture;
+    shared.uShowMoisture.value = settings.showMoisture ? 1 : 0;
     meshes.fx.material.uniforms.uGlow.value = .9 * tuning.emission;
     visPass.material.uniforms.uSoil.value = 9 * tuning.soil;
     renderer.setRenderTarget(rt.vis);
@@ -1949,6 +1957,7 @@ export function mount25DPanel({ renderer25D, isActive, setActive }) {
       <details class="normals"><summary>Normal maps dos sprites</summary>
         <div class="hint">Cada folha usa o <code>_n.png</code> pintado à mão quando está listada em <code>assets/normal-maps.json</code>; senão, o relevo gerado da própria arte. "Baixar gerado" entrega esse relevo como PNG para servir de base à pintura.</div>
         <label><input type="checkbox" data-show-normals> Mostrar normal maps no lugar da arte (depuração)</label>
+        <label><input type="checkbox" data-show-moisture> Mostrar manchas de umidade em ciano (depuração)</label>
         <div class="sheets"></div>
       </details>
       <details><summary>Calibrar luz</summary>
@@ -2168,6 +2177,8 @@ export function mount25DPanel({ renderer25D, isActive, setActive }) {
   {
     const showBox = panel.querySelector('[data-show-normals]');
     showBox.addEventListener('change', () => { renderer25D.settings.showNormals = showBox.checked; });
+    const wetBox = panel.querySelector('[data-show-moisture]');
+    wetBox.addEventListener('change', () => { renderer25D.settings.showMoisture = wetBox.checked; });
     const list = panel.querySelector('.sheets');
     let lastSig = '';
     setInterval(() => {
@@ -2207,7 +2218,7 @@ export function mount25DPanel({ renderer25D, isActive, setActive }) {
     const s = renderer25D.stats;
     const gpuText = s.gpuTimerAvailable ? (s.gpuMs === null ? 'GPU …' : `GPU ${s.gpuMs.toFixed(1)} ms`) : 'GPU: sem timer';
     stats.textContent = isActive()
-      ? `${fps} fps (2,5D${renderer25D.settings.native ? ' nativo' : ''}) · CPU ${s.ms.toFixed(1)} ms (envio ${(s.uploadMs || 0).toFixed(1)}) · ${gpuText} · ${s.lights} luzes · ${s.sprites} sprites`
+      ? `${fps} fps (2,5D${renderer25D.settings.native ? ' nativo' : ''}) · CPU ${s.ms.toFixed(1)} ms (envio ${(s.uploadMs || 0).toFixed(1)}) · ${gpuText} · ${s.lights} luzes (${s.bioLights || 0} da biologia) · ${s.dew || 0} orvalhos · ${s.sprites} sprites`
         + ` · camadas ${Math.round(renderer25D.layerScale * 100)}%${renderer25D.settings.bitmap ? ' bitmap' : ' canvas'}${renderer25D.settings.linearLayers ? ' rgba8' : ' srgb'}${renderer25D.settings.layerMips ? '' : ' sem-mips'}`
         + (renderer25D.settings.native && s.nativeTerrain ? ` · GPU: ${s.nativeBg.quads + s.nativeTerrain.quads} imagens, ${s.nativeBg.segmentsUsed + s.nativeTerrain.segmentsUsed} camadas de vetor, ${s.uploads} envios` : '')
       : `${fps} fps (2D original)`;

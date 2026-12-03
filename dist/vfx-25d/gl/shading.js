@@ -36,6 +36,7 @@ export function createSharedUniforms() {
     uNecroZones: { value: Array.from({ length: 6 }, () => new THREE.Vector4()) },
     // umidade global (filmes de agua no terreno): 0 = seco
     uMoisture: { value: 1 },
+    uShowMoisture: { value: 0 },
     // posicao da camera no mundo GL (para o reflexo do filme de agua)
     uEye: { value: new THREE.Vector3(0, 0, 1000) },
   };
@@ -58,6 +59,7 @@ uniform float uShadowsOn;
 uniform vec4 uCalmZones[4];
 uniform vec4 uNecroZones[6];
 uniform float uMoisture;
+uniform float uShowMoisture; // depuracao: pinta as manchas molhadas de ciano
 uniform vec3 uEye;
 
 // Calmaria (Pseudomonas + Bacillus): 0..1 no ponto do mundo, borda suave.
@@ -123,7 +125,7 @@ float vnoise(vec2 p) {
 float moistureAt(vec2 wxy) {
   vec2 p = wxy * vec2(.021, .03) + vec2(0.0, uTime * .02);
   float n = vnoise(p) * .55 + vnoise(p * 2.9 + 3.1) * .3 + vnoise(p * 7.1 + 9.7) * .15;
-  return smoothstep(.56, .8, n);
+  return smoothstep(.5, .74, n);
 }
 
 // wrap: 0 = lambert, 1 = a luz envolve tudo. spec: forca do brilho curto,
