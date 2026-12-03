@@ -427,7 +427,9 @@ const BIOLOGICAL_TRACK_DEFS = [
   // Som de absorcao trocado (Marco, 3/12/2026): a ligacao do ferro acontece
   // dentro da calmaria e o antigo era agudo demais para o clima dela.
   ['pseudomonasIronBind', 'fx_pseudomonas_iron_bind_calm', 'fx', 0.32, 'pseudomonas'],
-  ['pseudomonasIronDelivery', 'fx_pseudomonas_iron_delivery', 'fx', 0.44, 'pseudomonas'],
+  // A absorcao na colonia e o som que mais se repete dentro da calmaria:
+  // mesmo arquivo suave da ligacao (3/12/2026).
+  ['pseudomonasIronDelivery', 'fx_pseudomonas_iron_bind_calm', 'fx', 0.34, 'pseudomonas'],
   ['pseudomonasSuppression', 'loop_pseudomonas_suppression', 'loop', 0.08, 'pseudomonas'],
 
   // ---- Trichoderma ---------------------------------------------------------
@@ -610,7 +612,7 @@ export const BIOLOGICAL_COOLDOWNS = Object.freeze({
   azospirillumStepMature: Object.freeze({ perInstance: 0.10, global: 0 }),
   phosphateDissolvePartial: Object.freeze({ perInstance: 0.18, global: 0 }),
   pseudomonasIronBind: Object.freeze({ perInstance: 2.5, global: 1.2 }),
-  pseudomonasIronDelivery: Object.freeze({ perInstance: 0, global: 0.12 }),
+  pseudomonasIronDelivery: Object.freeze({ perInstance: 2.5, global: 1.2 }),
 });
 
 // Quais grupos uma fase precisa. Recebe o manifesto da fase e os desbloqueios já
