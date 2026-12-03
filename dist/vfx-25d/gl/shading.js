@@ -32,6 +32,8 @@ export function createSharedUniforms() {
     uShadowsOn: { value: 1 },
     // calmaria: ate 4 halos em mundo GL (x, y para cima, raio, intensidade)
     uCalmZones: { value: Array.from({ length: 4 }, () => new THREE.Vector4()) },
+    // necrose (Ralstonia, zona necrotica): ate 6 zonas em mundo GL (x, y, raio, forca)
+    uNecroZones: { value: Array.from({ length: 6 }, () => new THREE.Vector4()) },
   };
 }
 
@@ -50,6 +52,7 @@ uniform float uFogDensity;
 uniform float uLightingOn;
 uniform float uShadowsOn;
 uniform vec4 uCalmZones[4];
+uniform vec4 uNecroZones[6];
 
 // Calmaria (Pseudomonas + Bacillus): 0..1 no ponto do mundo, borda suave.
 float calmAt(vec3 wp) {
@@ -64,6 +67,26 @@ float calmAt(vec3 wp) {
 }
 // luz ambiente quente da calmaria (rosa-pessego): clareia, nao tinge
 const vec3 CALM_AMBIENT = vec3(.86, .52, .44);
+
+// Necrose: 0..1 no ponto do mundo. Onde ha doenca a luz nao chega inteira
+// (as fontes perto apagam) e a cor esfria e dessatura — a doenca se ve antes
+// de se ler. Borda larga para nao desenhar um circulo.
+float necroAt(vec3 wp) {
+  float w = 0.0;
+  for (int i = 0; i < 6; i++) {
+    vec4 z = uNecroZones[i];
+    if (z.w <= 0.0) continue;
+    float edge = max(40.0, z.z * .55);
+    w = max(w, z.w * (1.0 - smoothstep(z.z - edge, z.z, distance(wp.xy, z.xy))));
+  }
+  return clamp(w, 0.0, 1.0);
+}
+// cor doente: perde saturacao e puxa para violeta frio
+vec3 necroTint(vec3 col, float n) {
+  float lum = dot(col, vec3(.2126, .7152, .0722));
+  vec3 sick = mix(vec3(lum), col, .35) * vec3(.82, .74, .92);
+  return mix(col, sick, n * .7);
+}
 
 float shadowFor(float slotPlusOne, vec2 suv) {
   // o passe de visibilidade roda sempre: sem "Sombras" ele so calcula a luz
@@ -100,7 +123,7 @@ vec3 accumulateLightAt(vec3 wp, vec3 N, float wrap, float spec, vec2 suv, out ve
     float ndl = dot(N, l);
     float diff = clamp((ndl + wrap) / (1.0 + wrap), 0.0, 1.0);
     float sh = shadowFor(lc.w, suv);
-    vec3 c = lc.rgb * att * sh;
+    vec3 c = lc.rgb * att * sh * (1.0 - .8 * necroAt(wp));
     sum += c * diff;
     vec3 H = normalize(l + vec3(0.0, 0.0, 1.0));
     sum += c * spec * pow(max(dot(N, H), 0.0), 24.0);

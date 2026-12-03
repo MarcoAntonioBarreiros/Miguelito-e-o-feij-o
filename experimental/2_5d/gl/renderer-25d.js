@@ -104,7 +104,9 @@ void main() {
     light *= mix(1.0, sky, .8);
     rim *= sky;
   }
-  vec3 lit = albedo * (uAmbient * ao + light) + rim * albedo * uRim;
+  float necroW = necroAt(wp);
+  vec3 lit = albedo * (uAmbient * ao * (1.0 - .55 * necroW) + light) + rim * albedo * uRim * (1.0 - .6 * necroW);
+  lit = necroTint(lit, necroW);
   float calmW = calmAt(wp);
   lit += albedo * CALM_AMBIENT * calmW * mix(1.0, ao, .5);
   // O que e translucido (halo de inoculacao, aura, nevoa desenhada pelo jogo)
@@ -178,7 +180,9 @@ void main() {
   vec3 rim;
   vec3 light = accumulateLight(vWorld + vec3(0.0, 0.0, 6.0), N, .55, .12, rim);
   // a arte e o ponto de partida: luz modula, nao substitui
-  vec3 lit = c.rgb * (uFloor + uAmbient + light * .6 * uLightScale) + rim * c.rgb * uRimGain;
+  float necroW = necroAt(vWorld);
+  vec3 lit = c.rgb * (uFloor + uAmbient * (1.0 - .45 * necroW) + light * .6 * uLightScale) + rim * c.rgb * uRimGain;
+  lit = necroTint(lit, necroW * .8);
   lit += c.rgb * CALM_AMBIENT * .7 * calmAt(vWorld);
   vec3 col = mix(c.rgb, lit, uLightingOn);
   gl_FragColor = vec4(col * a, a);
@@ -633,7 +637,7 @@ const COLONY_GLOW = {
   pseudomonas: [.55, .72, 1.0], myco: [.84, .69, 1.0],
 };
 
-export function createRenderer25D({ mainCanvas, state, getAgents = () => null, getColonies = () => null, quality = 'high' }) {
+export function createRenderer25D({ mainCanvas, state, getAgents = () => null, getColonies = () => null, getBiology = () => null, quality = 'high' }) {
   const realCtx = mainCanvas.getContext('2d');
   // O canvas WebGL vai para a pagina, ATRAS do canvas do jogo, com o mesmo
   // enquadramento CSS. A primeira versao copiava o quadro da GPU para o canvas
@@ -1056,6 +1060,92 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
   const DAY_AMBIENT = new THREE.Color(.36, .38, .39);
   let daylight = 0;
 
+  // Luz que nasce da biologia (le os `view` dos sistemas, so leitura):
+  // nodulo ativo emite rosa de leghemoglobina; sideroforo e luz fria varrendo
+  // o solo; arbusculo brilha tenue dentro da raiz; biofilme tem reflexo umido;
+  // Ralstonia e a zona necrotica apagam e esfriam (uNecroZones).
+  const NODULE_STAGE = { 'young-nodule': 4, 'mature-nodule': 5 };
+  function collectBiologyLights(time, camCX, visW) {
+    const bio = getBiology() || {};
+    const near = x => Number.isFinite(x) && Math.abs(x - camCX) < visW * .75;
+    const nz = shared.uNecroZones.value;
+    let necroCount = 0;
+    const pushNecro = (x, y, r, w) => { if (necroCount < nz.length) nz[necroCount++].set(x, -y, r, w); };
+
+    // nodulos
+    const sites = bio.nodulation?.sites;
+    if (sites) {
+      for (const site of sites.values()) {
+        if (!site.compatible || !near(site.x)) continue;
+        const stage = NODULE_STAGE[site.stage];
+        if (stage === undefined) continue;
+        const y = site.surfaceY + site.depth;
+        const activity = Math.min(1.35, Number(site.activity) || 0);
+        // leghemoglobina: o nodulo jovem ainda e palido; o maduro fixando
+        // e rosa vivo e respira no ritmo da fixacao; sem atividade (senescente,
+        // colonia dormente) a luz se apaga
+        const grow = stage === 4 ? .35 + .45 * (site.progress || 0) : .25 + 1.3 * activity;
+        const pulse = .88 + .12 * Math.sin(time * (1.1 + activity * .6) + (site.phase || 0));
+        pushLight(site.x, -y, 40, 200 + 80 * activity, 1.0, .5, .64, grow * pulse, 0, 36, false, 'n' + site.id);
+        if (settings.bloom && activity > .2) emitters.add(site.x, -y, 1.0, .6, .72, .4 * activity * Math.min(1.6, tuning.bloom), 30);
+      }
+    }
+    // sideroforos (ate 6 mais proximos)
+    const sids = bio.siderophores?.siderophores;
+    if (Array.isArray(sids) && sids.length) {
+      const picked = sids.filter(p => near(p.x) && p.state !== 'spent').slice(0, 6);
+      for (const p of picked) {
+        const carrying = (p.boundIron || 0) > 0;
+        const flick = .85 + .15 * Math.sin(time * 5 + (p.phase || 0));
+        if (carrying) pushLight(p.x, -p.y, 18, 120, 1.0, .62, .3, .55 * flick, 0, 16, false, p.id);
+        else pushLight(p.x, -p.y, 18, 110, .35, .95, .78, .42 * flick, 0, 14, false, p.id);
+      }
+    }
+    // arbusculos (ate 6)
+    const nets = bio.mycorrhiza?.networks;
+    if (Array.isArray(nets)) {
+      let n = 0;
+      for (const net of nets) {
+        for (const a of net.arbuscules || []) {
+          if (n >= 6) break;
+          if (!near(a.x) || !(a.maturity > .05) || !(a.life > 0)) continue;
+          pushLight(a.x, -a.y, 16, 110, .82, .58, 1.0, (.2 + .3 * a.maturity) * Math.min(1, a.life), 0, 12, false, 'arb' + Math.round(a.x) + ':' + Math.round(a.y));
+          n++;
+        }
+      }
+    }
+    // biofilmes (ate 4): reflexo umido, teal, baixo e largo
+    const films = bio.gameplay?.biofilms;
+    if (Array.isArray(films)) {
+      let n = 0;
+      for (const f of films) {
+        if (n >= 4) break;
+        if (!near(f.x) || !(f.growth > .05)) continue;
+        const r = (f.radius || 18) * (f.growth || 0);
+        pushLight(f.x, -(f.y - 6), 14, 70 + r * 1.4, .45, 1.0, .85, .22 + .18 * f.growth, 0, 13, false, 'bf' + Math.round(f.x));
+        n++;
+      }
+    }
+    // Ralstonia: cada foco ativo e uma zona de necrose em volta do ponto de
+    // entrada, crescendo com a carga vascular; neutralizado, some.
+    const foci = bio.ralstonia?.foci;
+    if (Array.isArray(foci)) {
+      for (const f of foci) {
+        if (!f || f.neutralized || !f.root || !near(f.x)) continue;
+        const load = Math.max(Number(f.surfaceLoad) || 0, Number(f.vascularLoad) || 0);
+        if (load < .05) continue;
+        const r = 90 + 170 * load;
+        pushNecro(f.visualX ?? f.x, f.root.y, r, Math.min(1, .35 + .65 * load) * (f.contained ? .6 : 1));
+      }
+    }
+    // zona necrotica (liquido do fundo): faixa fria acima da superficie dela
+    for (const h of state.level?.hazards || []) {
+      if (!near(h.x + h.w / 2)) continue;
+      pushNecro(h.x + h.w / 2, h.y - 6, Math.max(h.w * .55, 150), .6);
+    }
+    for (let i = necroCount; i < nz.length; i++) nz[i].set(0, 0, 0, 0);
+  }
+
   function collectLights(time, camCX, camCY, visW, visH) {
     lights.length = 0;
     emitters.begin();
@@ -1159,6 +1249,7 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
         pushLight(zone.x, -(zone.y - zone.radius * .55), 260, zone.radius * 1.9, 1.0, .64, .46, 1.3 * zone.intensity, 0, 150, false, 'calm' + i);
       }
     }
+    collectBiologyLights(time, camCX, visW);
     // pulso solubilizador: a bola de luz ilumina por onde passa (e na mao,
     // enquanto carrega)
     (level.phosphateShots || []).forEach((shot, i) => {

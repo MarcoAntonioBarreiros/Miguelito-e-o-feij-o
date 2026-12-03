@@ -2290,6 +2290,14 @@ function ensureRenderer25D() {
       state: sim.state,
       getAgents: () => sim.ecology?.agents || null,
       getColonies: () => sim.beneficialInoculants?.colonies || null,
+      // dados vivos dos sistemas para a luz nascer da biologia (so leitura)
+      getBiology: () => ({
+        nodulation: sim.rhizobiumNodulation?.view || null,
+        siderophores: sim.pseudomonasSiderophores?.view || null,
+        mycorrhiza: sim.mycorrhiza?.view || null,
+        gameplay: sim.gameplay?.view || null,
+        ralstonia: ralstoniaControl?.view || null,
+      }),
       quality: new URLSearchParams(window.location.search).get('q') || 'high',
     });
     if (showPanel25D) {
