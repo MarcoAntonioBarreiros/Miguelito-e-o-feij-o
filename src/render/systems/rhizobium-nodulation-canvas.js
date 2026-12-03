@@ -25,43 +25,103 @@ export function renderRhizobiumNodulation(ctx, view) {
 function createPainter(view) {
   const { sites, state, stageIndex } = view;
 
+  // Geometria do pelo radicular: nasce na epiderme da raiz (surfaceY) e cresce
+  // para FORA, solo adentro (y menor). Antes era desenhado como um arco deitado
+  // sobre a superficie e o cordao de infeccao saia da base — o rizobio
+  // "entrava pela ponta errada". Agora: o rizobio adere na ponta, a ponta se
+  // encurva em cajado (shepherd's crook) em volta dele, e o cordao de infeccao
+  // desce pelo pelo ate a base e dai para o cortex, onde nasce o primordio.
+  const HAIR_LENGTH = 26;
+  function hairGeometry(site) {
+    const lean = Math.sin(site.phase || 0) * 5;
+    const base = { x: site.x, y: site.surfaceY };
+    const mid = { x: site.x + lean * .5, y: site.surfaceY - HAIR_LENGTH * .55 };
+    const tip = { x: site.x + lean, y: site.surfaceY - HAIR_LENGTH };
+    // o cajado fecha para o lado contrario da inclinacao
+    const side = lean >= 0 ? -1 : 1;
+    const crook = { x: tip.x + side * 3.5, y: tip.y + 1.5, r: 3.6, side };
+    return { base, mid, tip, crook };
+  }
+
   function drawRootHair(ctx, site) {
     const stage = stageIndex(site.stage);
     if (stage < 1) return;
     const curl = clamp(stage === 1 ? site.progress : 1, 0, 1);
-    const y = site.surfaceY - 4;
-    ctx.strokeStyle = `rgba(235,221,198,${.35 + curl * .55})`;
+    const g = hairGeometry(site);
+    ctx.strokeStyle = `rgba(235,221,198,${.4 + curl * .5})`;
     ctx.lineWidth = 1.4;
+    ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.moveTo(site.x - 28, y + 2);
-    ctx.bezierCurveTo(
-      site.x - 18, y - 24 * curl,
-      site.x + 22, y - 25 * curl,
-      site.x + 11, y - 4,
-    );
-    if (curl > .56) {
-      ctx.bezierCurveTo(site.x + 2, y + 7, site.x - 7, y - 3, site.x + 1, y - 10);
+    ctx.moveTo(g.base.x, g.base.y);
+    ctx.quadraticCurveTo(g.mid.x + (g.base.x - g.mid.x) * .3, g.mid.y, g.tip.x, g.tip.y);
+    if (curl > .02) {
+      // a ponta se enrola: arco que cresce com o progresso da curvatura
+      const a0 = g.crook.side > 0 ? Math.PI : 0;
+      const sweep = curl * Math.PI * 1.55 * g.crook.side;
+      ctx.arc(g.crook.x, g.crook.y, g.crook.r, a0, a0 + sweep, g.crook.side < 0);
     }
     ctx.stroke();
+    // rizobios aderidos a ponta durante a curvatura (ainda fora da raiz)
+    if (stage === 1) {
+      const sprite = rhizobiumSpriteReady();
+      const n = 1 + (curl > .5 ? 1 : 0);
+      for (let i = 0; i < n; i++) {
+        const ang = (site.phase || 0) + i * 2.1 + state.time * .6;
+        const x = g.crook.x + Math.cos(ang) * 2.2;
+        const y = g.crook.y + Math.sin(ang) * 1.6;
+        if (sprite) {
+          organismSprites.draw(ctx, 'rhizobium', { x, y, height: 8, time: state.time, phase: (site.phase || 0) + i, rotation: ang * .3, flipX: i % 2 === 1 });
+        } else {
+          ctx.fillStyle = '#ead8ff';
+          ctx.beginPath();
+          ctx.ellipse(x, y, 2.4, 1.2, ang, 0, TAU);
+          ctx.fill();
+        }
+      }
+    }
+  }
+
+  // Ponto ao longo do caminho do cordao: t em [0,1] da ponta do pelo (0) ate a
+  // profundidade do primordio (1), passando pela base na proporcao dos
+  // comprimentos.
+  function threadPoint(site, g, t) {
+    const hairLen = HAIR_LENGTH;
+    const rootLen = Math.max(4, site.depth);
+    const split = hairLen / (hairLen + rootLen);
+    if (t <= split) {
+      // desce pelo pelo: da ponta a base (curva espelhada do pelo)
+      const u = t / split;
+      const c = { x: g.mid.x + (g.base.x - g.mid.x) * .3, y: g.mid.y };
+      const k = 1 - u;
+      return {
+        x: k * k * g.tip.x + 2 * k * u * c.x + u * u * g.base.x,
+        y: k * k * g.tip.y + 2 * k * u * c.y + u * u * g.base.y,
+      };
+    }
+    const u = (t - split) / (1 - split);
+    const endY = site.surfaceY + rootLen;
+    return {
+      x: site.x + Math.sin(u * Math.PI * 1.6 + (site.phase || 0)) * 4,
+      y: lerp(site.surfaceY, endY, u),
+    };
   }
 
   function drawInfectionThread(ctx, site) {
     const index = stageIndex(site.stage);
     if (index < 2) return;
     const progress = index === 2 ? site.progress : 1;
-    const startY = site.surfaceY - 7;
-    const endY = site.surfaceY + site.depth * progress;
+    const g = hairGeometry(site);
     ctx.strokeStyle = `rgba(224,190,255,${.42 + progress * .5})`;
     ctx.lineWidth = 2.1;
+    ctx.lineCap = 'round';
     ctx.shadowBlur = 7;
     ctx.shadowColor = '#c7a5ff';
     ctx.beginPath();
-    ctx.moveTo(site.x + 1, startY);
-    ctx.bezierCurveTo(
-      site.x + 12, lerp(startY, endY, .34),
-      site.x - 10, lerp(startY, endY, .7),
-      site.x + 2, endY,
-    );
+    const steps = 18;
+    for (let i = 0; i <= steps; i++) {
+      const pnt = threadPoint(site, g, (i / steps) * progress);
+      if (i === 0) ctx.moveTo(pnt.x, pnt.y); else ctx.lineTo(pnt.x, pnt.y);
+    }
     ctx.stroke();
     ctx.shadowBlur = 0;
 
@@ -69,23 +129,24 @@ function createPainter(view) {
     const sprite = rhizobiumSpriteReady();
     for (let i = 0; i < cellCount; i++) {
       const t = (i + .5) / cellCount * progress;
-      const yy = lerp(startY, site.surfaceY + site.depth, t);
-      const xx = site.x + Math.sin(t * Math.PI * 3 + site.phase) * 5;
+      const pnt = threadPoint(site, g, t);
+      const ahead = threadPoint(site, g, Math.min(1, t + .03));
+      const rot = Math.atan2(ahead.y - pnt.y, ahead.x - pnt.x);
       if (sprite) {
         organismSprites.draw(ctx, 'rhizobium', {
-          x: xx,
-          y: yy,
+          x: pnt.x,
+          y: pnt.y,
           height: 10,
           time: state.time,
           phase: site.phase + i,
-          rotation: Math.sin(t * Math.PI * 3 + site.phase) * .5,
+          rotation: clamp(rot - Math.PI / 2, -.6, .6),
           flipX: i % 2 === 1,
         });
         continue;
       }
       ctx.fillStyle = '#ead8ff';
       ctx.beginPath();
-      ctx.ellipse(xx, yy, 2.8, 1.4, t * 2, 0, TAU);
+      ctx.ellipse(pnt.x, pnt.y, 2.8, 1.4, rot, 0, TAU);
       ctx.fill();
     }
   }
