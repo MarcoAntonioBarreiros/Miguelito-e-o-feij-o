@@ -14,6 +14,7 @@
 // e as regras biologicas nao sabem que este arquivo existe.
 
 import * as THREE from '../vendor/three.bundle.min.js';
+import { exudateDropletState } from '../../../src/render/exudate-bud.js';
 import { createBridgeContext, paintEquipmentOverlay } from './ctx-bridge.js';
 import { writeSpritePlanePositions } from './sprite-plane.js';
 import { authoredNormalSheets, generateSpriteNormalMap, loadAuthoredNormal, sheetKey } from './sprite-normals.js';
@@ -1387,8 +1388,11 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
     const stickyEntry = ex.find(o => o.e === stickyExudate);
     if (!stickyEntry || (nearestEx && nearestEx !== stickyExudate && ex[0].d < stickyEntry.d * .7)) stickyExudate = nearestEx;
     ex.forEach(o => {
-      const f = .85 + .15 * Math.sin(time * 3 + o.e.x * .01);
-      pushLight(o.e.x, -o.e.y, 45, 260, .7, 1.0, .42, 1.0 * f, o.e === stickyExudate ? 4 : 0, 50, false, 'e' + Math.round(o.e.x) + ':' + Math.round(o.e.y));
+      // Gota brotando da parede: a luz nasce junto com ela (render/exudate-bud.js).
+      const drop = exudateDropletState(o.e, time);
+      if (!drop.visible || drop.light <= .02) return;
+      const f = (.85 + .15 * Math.sin(time * 3 + o.e.x * .01)) * drop.light;
+      pushLight(drop.x, -drop.y, 45 * drop.light, 260 * drop.light, .7, 1.0, .42, 1.0 * f, o.e === stickyExudate ? 4 : 0, 50, false, 'e' + Math.round(o.e.x) + ':' + Math.round(o.e.y));
     });
     // depositos de Fe3+: emitem (laranja), proporcional ao estoque. Antes da
     // fase em que a Pseudomonas estreia o jogo nao os desenha

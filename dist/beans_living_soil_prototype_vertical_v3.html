@@ -1158,7 +1158,7 @@ html.tutorial-open .phase-lab-toggle, html.tutorial-open .phase-lab { display: n
   </div>
 
   <script>
-window.__BEANS_BUILD__ = {"commit":"de39dfd","subject":"Áudio: absorção do ferro na colônia (pseudomonasIronDelivery) também com","builtAt":"2026-12-03 22:46"};
+window.__BEANS_BUILD__ = {"commit":"65462da","subject":"Áudio: ligação do ferro no depósito volta ao som original; só a absorção","builtAt":"2026-12-03 23:14"};
 (() => {
 'use strict';
 const __modules = {
@@ -8191,6 +8191,7 @@ const { createNitrogenRootDevelopment } = __require("src/procgen/nitrogen-root.j
 const { createAzospirillumRootGrowth } = __require("src/procgen/azospirillum-root-growth.js");
 const { createAzospirillumRootSafety } = __require("src/procgen/azospirillum-root-safety.js");
 const { createRenewableExudates } = __require("src/procgen/renewable-exudates.js");
+const { updateExudateBudding } = __require("src/procgen/exudate-budding.js");
 const { createAzospirillumNitrogen } = __require("src/procgen/azospirillum-nitrogen.js");
 const { createMeloidogyneLifecycle } = __require("src/procgen/meloidogyne-lifecycle.js");
 const { createGoalSystem } = __require("src/procgen/goal-system.js");
@@ -8629,6 +8630,8 @@ function createSimulator({
       inoculants: beneficialInoculants,
       inoculumSelection,
     });
+    // Depois dos renováveis: o que brotou neste quadro já entra pendente.
+    updateExudateBudding(state, dt);
     // Depois de `gameplay.update`, que e quem expira as nuvens: a leitura tem
     // de enxergar a contagem ja atualizada deste quadro.
     pathogenPressure.update(dt);
@@ -8663,6 +8666,7 @@ const { microbeEncounters } = __require("src/data/microbes.js");
 const { recordPhaseObjectiveAction } = __require("src/procgen/campaign-objective-progress.js");
 const { unlockCampaignFeature } = __require("src/procgen/campaign-progression.js");
 const { cancelJetpack } = __require("src/player.js");
+const { isExudateCollectable } = __require("src/procgen/exudate-budding.js");
 // Sob o teto de um tunel baixo (low-tunnels.js) o salto duplo nao funciona: nao
 // ha onde subir. O tunel e anda -> Dash -> anda (ou propulsor).
 function underLowTunnel(level, player) {
@@ -9144,7 +9148,8 @@ function createPhysicsSystem({ state, input, entities, hud, audio }) {
     }
 
     level.exudates.forEach(o => {
-      if (!o.taken && Math.hypot(o.x - (player.x + 16), o.y - (player.y + 24)) < 34) {
+      // Gota ainda presa ao pedúnculo não é coletável (exudate-budding.js).
+      if (isExudateCollectable(o) && Math.hypot(o.x - (player.x + 16), o.y - (player.y + 24)) < 34) {
         o.taken = true;
         player.exudates++;
         player.soil += 2.3;
@@ -10169,6 +10174,104 @@ function resetPlayer(player, unlocks = null) {
   player.airJumpAvailable = player.canDoubleJump;
 }
 Object.assign(__exports, { createPlayer, resetJetpackRuntime, cancelJetpack, resetPlayer });
+},
+"src/procgen/exudate-budding.js": (__exports, __require) => {
+// Brotação do exsudato
+// ====================
+//
+// O exsudato não "aparece": ele BROTA da parede da raiz. Um ponto da parede
+// incha, vira um pedúnculo que sobe inchando na ponta, a ponta vira uma gota,
+// o pedúnculo afina até romper, e a gota solta fica boiando onde o item sempre
+// esteve. A raiz em si não muda de textura — só esse ponto.
+//
+// Este módulo é o DONO do estado da brotação (`item.bud`), em segundos do
+// simulador (respeita pausa); o desenho fica em render/exudate-bud.js e lê
+// esse estado. Regras:
+//
+//   - Todo exsudato não coletado que o módulo ainda não viu entra "pendente".
+//     Isso cobre os iniciais da fase, os de tutorial, os renováveis, os de
+//     socorro e os que o respawn devolve (`taken` volta a false): não é preciso
+//     que cada criador avise.
+//   - Pendente só começa a brotar quando entra na vista (com folga), com um
+//     pequeno atraso determinístico para os visíveis não brotarem em uníssono.
+//     Brotar fora da tela seria trabalho que ninguém vê.
+//   - Enquanto a gota não solta, o item NÃO é coletável: ainda está preso à
+//     parede. A folga de vista garante que, no passo normal, a gota já soltou
+//     quando o jogador chega.
+//   - Exsudato sem parede embaixo (não deveria existir) aparece como antes.
+
+const BUD_DURATION = 2.4;
+// Fração do progresso em que a gota rompe o pedúnculo e passa a ser coletável.
+const BUD_RELEASE = .82;
+const VIEW_MARGIN = 260;
+const SURFACE_MIN = 8;
+const SURFACE_MAX = 80;
+
+const clamp01 = v => Math.max(0, Math.min(1, v));
+
+// Hash visual (não é RNG de gameplay): mesmo item, mesmo atraso.
+function hash01(x, y) {
+  const s = Math.sin(x * 12.9898 + y * 78.233) * 43758.5453;
+  return s - Math.floor(s);
+}
+
+// Superfície de onde o item brota: o topo da própria raiz quando o item a
+// conhece; senão, a plataforma logo abaixo dele.
+function budSurfaceY(item, level) {
+  if (item.platform && Number.isFinite(item.platform.y)) return item.platform.y;
+  let best = null;
+  for (const platform of level?.platforms || []) {
+    if (!Number.isFinite(platform.x) || !Number.isFinite(platform.y)) continue;
+    if (item.x < platform.x - 4 || item.x > platform.x + platform.w + 4) continue;
+    const drop = platform.y - item.y;
+    if (drop < SURFACE_MIN || drop > SURFACE_MAX) continue;
+    if (best === null || drop < best - item.y) best = platform.y;
+  }
+  return best;
+}
+
+function budProgress(item) {
+  if (!Number.isFinite(item?.bud)) return null;
+  return clamp01(item.bud);
+}
+
+function isExudateCollectable(item) {
+  if (!item || item.taken) return false;
+  if (item.bud === 'pending') return false;
+  if (Number.isFinite(item.bud) && item.bud < BUD_RELEASE) return false;
+  return true;
+}
+
+function inView(item, state) {
+  const cameraX = state.cameraX || 0;
+  const width = state.visibleWorldWidth || 1280;
+  return item.x >= cameraX - VIEW_MARGIN && item.x <= cameraX + width + VIEW_MARGIN;
+}
+
+function updateExudateBudding(state, dt) {
+  const level = state.level;
+  for (const item of level?.exudates || []) {
+    if (item.taken) {
+      // Coletado: esquece a brotação para brotar de novo quando voltar.
+      if (item.bud !== undefined) item.bud = undefined;
+      continue;
+    }
+    if (item.bud === undefined) {
+      const surface = budSurfaceY(item, level);
+      if (surface === null) { item.bud = null; continue; } // sem parede: aparece como antes
+      item.budSurfaceY = surface;
+      item.bud = 'pending';
+    }
+    if (item.bud === 'pending') {
+      if (!inView(item, state)) continue;
+      item.bud = -(.15 + hash01(item.x, item.y) * 1.2);
+      continue;
+    }
+    if (!Number.isFinite(item.bud) || item.bud >= 1) continue;
+    item.bud = Math.min(1, item.bud + dt / BUD_DURATION);
+  }
+}
+Object.assign(__exports, { BUD_DURATION, BUD_RELEASE, budSurfaceY, budProgress, isExudateCollectable, updateExudateBudding });
 },
 "src/player-jetpack.js": (__exports, __require) => {
 // Propulsão da Rizósfera (jetpack)
@@ -48185,10 +48288,7 @@ const { organismSprites } = __require("src/render/organism-sprites.js");
 const { createRhizosphereBackdrop } = __require("src/render/rhizosphere-backdrop.js");
 const { createRhizosphereParallax } = __require("src/render/rhizosphere-parallax.js");
 const { createPlayerAfflictions } = __require("src/render/player-afflictions.js");
-const { drawGlow } = __require("src/render/glow-sprite.js");
-// Equivalente ao antigo shadowBlur 18 de '#b7f36b' sob um disco de 8 px.
-const EXUDATE_GLOW = Object.freeze({ stops: [[0, .7], [.3, .38], [.6, .12], [1, 0]] });
-
+const { drawExudate } = __require("src/render/exudate-bud.js");
 function mixHex(a, b, t) {
   const value = clamp(t, 0, 1);
   const parse = color => [
@@ -48523,24 +48623,10 @@ function createRenderer({
       ctx.restore();
     }
 
+    // Gota boiando ou brotando da parede (render/exudate-bud.js).
     level.exudates.forEach((o, i) => {
       if (o.taken || !inView(o.x)) return;
-      const bob = Math.sin(time * 2 + i) * 7;
-      // Halo pré-renderizado no lugar do shadowBlur 18 (um desfoque por gota
-      // por quadro). Mesmo perfil visual: disco claro com cauda verde suave.
-      if (!drawGlow(ctx, o.x, o.y + bob, 23, '#b7f36b', 1, EXUDATE_GLOW)) {
-        ctx.shadowBlur = 18;
-        ctx.shadowColor = '#b7f36b';
-      }
-      ctx.fillStyle = '#cfff88';
-      ctx.beginPath();
-      ctx.arc(o.x, o.y + bob, 8, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.shadowBlur = 0;
-      ctx.strokeStyle = 'rgba(183,243,107,.5)';
-      ctx.beginPath();
-      ctx.arc(o.x, o.y + bob, 14 + Math.sin(time * 3 + i) * 2, 0, Math.PI * 2);
-      ctx.stroke();
+      drawExudate(ctx, o, time, i);
     });
 
     microbes.discoverVisibleEncounters();
@@ -51238,6 +51324,148 @@ function createPlayerAfflictions() {
 }
 Object.assign(__exports, { createPlayerAfflictions });
 },
+"src/render/exudate-bud.js": (__exports, __require) => {
+// Desenho do exsudato: gota boiando e a brotação dela
+// ====================================================
+//
+// Lê `item.bud` (procgen/exudate-budding.js) e desenha o estágio correspondente:
+//
+//   p < 0            ainda nada (atraso escalonado)
+//   0   .. .18       a parede da raiz incha num ponto
+//   .18 .. .62       um pedúnculo sobe, com a ponta inchando até virar gota
+//   .62 .. .82       o pedúnculo afina e estrangula logo abaixo da gota
+//   .82 .. 1         a gota solta, sobe ao ponto de repouso e começa a boiar;
+//                    o pedúnculo recua para a parede
+//   null / 1         gota boiando (o visual de sempre, 22 % menor)
+//
+// `exudateDropletState` é a mesma conta para quem precisa saber onde e com que
+// força a gota está (a iluminação): o desenho e a luz nunca discordam.
+const { drawGlow } = __require("src/render/glow-sprite.js");
+const { budProgress } = __require("src/procgen/exudate-budding.js");
+const EXUDATE_RADIUS = 6.2;      // era 8
+const RING_RADIUS = 11;                 // era 14
+const GLOW_RADIUS = 18;                 // era 23
+const GLOW_STOPS = Object.freeze({ stops: [[0, .7], [.3, .38], [.6, .12], [1, 0]] });
+const TAU = Math.PI * 2;
+
+const clamp01 = v => Math.max(0, Math.min(1, v));
+const smooth = t => t * t * (3 - 2 * t);
+const easeOut = t => 1 - (1 - t) * (1 - t);
+const lerp = (a, b, t) => a + (b - a) * t;
+
+// Estado geométrico da gota num instante. `visible` falso = não desenhar nada.
+function exudateDropletState(item, time, index = 0) {
+  const p = budProgress(item);
+  const bob = Math.sin(time * 2 + index) * 7;
+  if (p === null || p >= 1) {
+    return { visible: true, x: item.x, y: item.y + bob, r: EXUDATE_RADIUS, light: 1, p: 1 };
+  }
+  if (p <= 0) return { visible: false, x: item.x, y: item.y, r: 0, light: 0, p };
+  const surfaceY = Number.isFinite(item.budSurfaceY) ? item.budSurfaceY : item.y + 30;
+  const grow = easeOut(clamp01((p - .18) / .44));
+  const release = clamp01((p - .82) / .18);
+  const r = lerp(1.6, EXUDATE_RADIUS, grow);
+  // A ponta sobe até um pouco ABAIXO do repouso; ao soltar, a gota termina a subida.
+  const tipY = lerp(surfaceY - 4, item.y + 5, grow);
+  const y = lerp(tipY, item.y, easeOut(release)) + bob * smooth(release);
+  const light = .25 + .45 * grow + .3 * release;
+  return { visible: true, x: item.x, y, r, light, p };
+}
+
+function drawDroplet(ctx, x, y, r, light, stretch = 0) {
+  if (!drawGlow(ctx, x, y, GLOW_RADIUS * (r / EXUDATE_RADIUS), '#b7f36b', light, GLOW_STOPS)) {
+    ctx.shadowBlur = 14 * light;
+    ctx.shadowColor = '#b7f36b';
+  }
+  ctx.fillStyle = '#cfff88';
+  ctx.beginPath();
+  if (stretch > 0) ctx.ellipse(x, y, r * (1 - .12 * stretch), r * (1 + .18 * stretch), 0, 0, TAU);
+  else ctx.arc(x, y, r, 0, TAU);
+  ctx.fill();
+  ctx.shadowBlur = 0;
+}
+
+function drawStalk(ctx, item, state, time, index) {
+  const p = state.p;
+  const surfaceY = Number.isFinite(item.budSurfaceY) ? item.budSurfaceY : item.y + 30;
+  const swell = smooth(clamp01(p / .18));
+  const grow = easeOut(clamp01((p - .18) / .44));
+  const thin = smooth(clamp01((p - .62) / .2));
+  const release = clamp01((p - .82) / .18);
+  const x = item.x;
+
+  // Tudo nasce DENTRO da parede: a geometria começa abaixo da linha da raiz e
+  // só o que está acima dela aparece. Assim o inchaço é uma cúpula da própria
+  // parede e o pedúnculo emerge da superfície, em vez de sentar em cima dela.
+  ctx.save();
+  ctx.beginPath();
+  // A raiz é desenhada com a borda arredondada ~3 px abaixo de platform.y:
+  // o recorte entra esses px na parede para a base não ficar no ar.
+  ctx.rect(x - 40, surfaceY - 120, 80, 124);
+  ctx.clip();
+
+  // Inchaço da parede: cresce no começo, some quando o pedúnculo recua.
+  const bump = swell * (1 - easeOut(release));
+  if (bump > 0) {
+    ctx.fillStyle = 'rgba(186,230,120,.5)';
+    ctx.strokeStyle = 'rgba(110,170,62,.5)';
+    ctx.lineWidth = .8;
+    ctx.beginPath();
+    ctx.ellipse(x, surfaceY + 3, 6 * bump, 4.5 * bump, 0, 0, TAU);
+    ctx.fill();
+    ctx.stroke();
+  }
+  if (grow <= 0) { ctx.restore(); return; }
+
+  // Topo do pedúnculo: cola na gota enquanto cresce; ao afinar, estrangula e
+  // desce um pouco; ao soltar, recua até a parede.
+  const attachedTop = state.y + state.r * .7;
+  const retreat = Math.max(thin * .35, easeOut(release));
+  const topY = lerp(attachedTop, surfaceY, retreat);
+  const length = surfaceY - topY;
+  if (length < 1.5) { ctx.restore(); return; }
+  // Base enterrada e alargada: o que se vê acima da linha é o pedúnculo saindo.
+  const baseY = surfaceY + 8;
+
+  // Pedúnculo fino: a gota é o que brilha, o pedúnculo é só o fio que a segura.
+  const baseHalf = 2.6 * swell * (1 - .75 * thin) * (1 - release);
+  const topHalf = Math.max(0, (state.r * .38 * (1 - thin) + .35) * (1 - release));
+  const sway = Math.sin(time * 2.2 + index) * 2.2 * grow;
+  const midY = (surfaceY + topY) / 2;
+  const midHalf = (baseHalf + topHalf) * .5;
+
+  ctx.fillStyle = 'rgba(176,224,112,.5)';
+  ctx.strokeStyle = 'rgba(110,170,62,.5)';
+  ctx.lineWidth = .8;
+  ctx.beginPath();
+  ctx.moveTo(x - baseHalf * 1.8, baseY);
+  ctx.quadraticCurveTo(x + sway - midHalf, midY, x - topHalf, topY);
+  ctx.lineTo(x + topHalf, topY);
+  ctx.quadraticCurveTo(x + sway + midHalf, midY, x + baseHalf * 1.8, baseY);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawExudate(ctx, item, time, index = 0) {
+  const state = exudateDropletState(item, time, index);
+  if (!state.visible) return;
+  if (state.p < 1) {
+    drawStalk(ctx, item, state, time, index);
+    const thin = smooth(clamp01((state.p - .62) / .2));
+    const release = clamp01((state.p - .82) / .18);
+    drawDroplet(ctx, state.x, state.y, state.r, state.light, thin * (1 - release));
+    return;
+  }
+  drawDroplet(ctx, state.x, state.y, state.r, 1);
+  ctx.strokeStyle = 'rgba(183,243,107,.5)';
+  ctx.beginPath();
+  ctx.arc(state.x, state.y, RING_RADIUS + Math.sin(time * 3 + index) * 1.6, 0, TAU);
+  ctx.stroke();
+}
+Object.assign(__exports, { EXUDATE_RADIUS, exudateDropletState, drawExudate });
+},
 "experimental/2_5d/gl/layer-switch.js": (__exports, __require) => {
 // Comutador de camadas para o modo 2,5D (sem dependencia de Three.js).
 //
@@ -51417,6 +51645,7 @@ Object.assign(__exports, { readProfilePreference, createFrameProfiler });
 //
 // Desliga com `?luz=0` na URL ou com a tecla L durante o jogo, para comparar.
 const { currentCeilingLine } = __require("src/render/rhizosphere-geometry.js");
+const { exudateDropletState } = __require("src/render/exudate-bud.js");
 const TAU = Math.PI * 2;
 const DARK_SCALE = 4; // escuridão calculada em 1/4 da resolução e ampliada com suavização
 const SHAFT_SPACING = 760;
@@ -51708,11 +51937,14 @@ function createRhizosphereLighting({ canvas, state, getAgents, enabled = true })
 
     for (const e of level.exudates || []) {
       if (e.taken) continue;
+      // Gota brotando: a luz acompanha o tamanho e a posição da gota.
+      const drop = exudateDropletState(e, t);
+      if (!drop.visible) continue;
       lights.push({
-        x: e.x,
-        y: e.y,
-        maskR: 70, maskA: .70,
-        glowR: 26, glowA: .62 + Math.sin(t * 3 + e.x) * .05,
+        x: drop.x,
+        y: drop.y,
+        maskR: 70 * drop.light, maskA: .70 * drop.light,
+        glowR: 26 * drop.light, glowA: (.62 + Math.sin(t * 3 + e.x) * .05) * drop.light,
         color: '#d8f05a',
         kind: 'exudate',
       });

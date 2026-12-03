@@ -19,6 +19,7 @@ import { createNitrogenRootDevelopment } from './nitrogen-root.js';
 import { createAzospirillumRootGrowth } from './azospirillum-root-growth.js';
 import { createAzospirillumRootSafety } from './azospirillum-root-safety.js';
 import { createRenewableExudates } from './renewable-exudates.js';
+import { updateExudateBudding } from './exudate-budding.js';
 import { createAzospirillumNitrogen } from './azospirillum-nitrogen.js';
 import { createMeloidogyneLifecycle } from './meloidogyne-lifecycle.js';
 import { createGoalSystem } from './goal-system.js';
@@ -461,6 +462,8 @@ export function createSimulator({
       inoculants: beneficialInoculants,
       inoculumSelection,
     });
+    // Depois dos renováveis: o que brotou neste quadro já entra pendente.
+    updateExudateBudding(state, dt);
     // Depois de `gameplay.update`, que e quem expira as nuvens: a leitura tem
     // de enxergar a contagem ja atualizada deste quadro.
     pathogenPressure.update(dt);

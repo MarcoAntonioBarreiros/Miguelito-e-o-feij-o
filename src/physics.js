@@ -4,6 +4,7 @@ import { microbeEncounters } from './data/microbes.js';
 import { recordPhaseObjectiveAction } from './procgen/campaign-objective-progress.js';
 import { unlockCampaignFeature } from './procgen/campaign-progression.js';
 import { cancelJetpack } from './player.js';
+import { isExudateCollectable } from './procgen/exudate-budding.js';
 
 // Sob o teto de um tunel baixo (low-tunnels.js) o salto duplo nao funciona: nao
 // ha onde subir. O tunel e anda -> Dash -> anda (ou propulsor).
@@ -498,7 +499,8 @@ export function createPhysicsSystem({ state, input, entities, hud, audio }) {
     }
 
     level.exudates.forEach(o => {
-      if (!o.taken && Math.hypot(o.x - (player.x + 16), o.y - (player.y + 24)) < 34) {
+      // Gota ainda presa ao pedúnculo não é coletável (exudate-budding.js).
+      if (isExudateCollectable(o) && Math.hypot(o.x - (player.x + 16), o.y - (player.y + 24)) < 34) {
         o.taken = true;
         player.exudates++;
         player.soil += 2.3;

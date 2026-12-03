@@ -17,6 +17,7 @@
 // Desliga com `?luz=0` na URL ou com a tecla L durante o jogo, para comparar.
 
 import { currentCeilingLine } from './rhizosphere-geometry.js';
+import { exudateDropletState } from './exudate-bud.js';
 
 const TAU = Math.PI * 2;
 const DARK_SCALE = 4; // escuridão calculada em 1/4 da resolução e ampliada com suavização
@@ -309,11 +310,14 @@ export function createRhizosphereLighting({ canvas, state, getAgents, enabled = 
 
     for (const e of level.exudates || []) {
       if (e.taken) continue;
+      // Gota brotando: a luz acompanha o tamanho e a posição da gota.
+      const drop = exudateDropletState(e, t);
+      if (!drop.visible) continue;
       lights.push({
-        x: e.x,
-        y: e.y,
-        maskR: 70, maskA: .70,
-        glowR: 26, glowA: .62 + Math.sin(t * 3 + e.x) * .05,
+        x: drop.x,
+        y: drop.y,
+        maskR: 70 * drop.light, maskA: .70 * drop.light,
+        glowR: 26 * drop.light, glowA: (.62 + Math.sin(t * 3 + e.x) * .05) * drop.light,
         color: '#d8f05a',
         kind: 'exudate',
       });

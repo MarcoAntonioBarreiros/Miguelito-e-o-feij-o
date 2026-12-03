@@ -11,10 +11,7 @@ import { organismSprites } from './organism-sprites.js';
 import { createRhizosphereBackdrop } from './rhizosphere-backdrop.js';
 import { createRhizosphereParallax } from './rhizosphere-parallax.js';
 import { createPlayerAfflictions } from './player-afflictions.js';
-import { drawGlow } from './glow-sprite.js';
-
-// Equivalente ao antigo shadowBlur 18 de '#b7f36b' sob um disco de 8 px.
-const EXUDATE_GLOW = Object.freeze({ stops: [[0, .7], [.3, .38], [.6, .12], [1, 0]] });
+import { drawExudate } from './exudate-bud.js';
 
 function mixHex(a, b, t) {
   const value = clamp(t, 0, 1);
@@ -350,24 +347,10 @@ export function createRenderer({
       ctx.restore();
     }
 
+    // Gota boiando ou brotando da parede (render/exudate-bud.js).
     level.exudates.forEach((o, i) => {
       if (o.taken || !inView(o.x)) return;
-      const bob = Math.sin(time * 2 + i) * 7;
-      // Halo pré-renderizado no lugar do shadowBlur 18 (um desfoque por gota
-      // por quadro). Mesmo perfil visual: disco claro com cauda verde suave.
-      if (!drawGlow(ctx, o.x, o.y + bob, 23, '#b7f36b', 1, EXUDATE_GLOW)) {
-        ctx.shadowBlur = 18;
-        ctx.shadowColor = '#b7f36b';
-      }
-      ctx.fillStyle = '#cfff88';
-      ctx.beginPath();
-      ctx.arc(o.x, o.y + bob, 8, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.shadowBlur = 0;
-      ctx.strokeStyle = 'rgba(183,243,107,.5)';
-      ctx.beginPath();
-      ctx.arc(o.x, o.y + bob, 14 + Math.sin(time * 3 + i) * 2, 0, Math.PI * 2);
-      ctx.stroke();
+      drawExudate(ctx, o, time, i);
     });
 
     microbes.discoverVisibleEncounters();

@@ -73,7 +73,7 @@ test('o diretor drena a fila de eventos da simulação', () => {
   const particles = createPhysicsParticles();
   const director = createPhysicsVfxDirector({ particles });
   const state = { level, player: { x: 240, y: 460, w: 32, h: 40 }, vfxEvents: [] };
-  state.vfxEvents.push({ kind: 'land', x: 256, y: 500, data: { vy: 500, vx: 0, facing: 1 } });
+  state.vfxEvents.push({ kind: 'land', x: 256, y: 500, data: { vy: 720, vx: 0, facing: 1 } });
   state.vfxEvents.push({ kind: 'necroticFall', x: 800, y: 650, data: { liquid: level.hazards[0] } });
   director.update(1 / 60, state);
   assert.equal(state.vfxEvents.length, 0, 'fila esvaziada');
