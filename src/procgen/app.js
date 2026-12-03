@@ -300,7 +300,7 @@ const OBJECTIVE_LABELS = {
   neutralizedEggMassCount: 'Neutralize uma massa de ovos de Meloidogyne',
   opportunisticFungusVigor: 'Reduza o vigor do fungo oportunista',
   controlledOpportunisticFungusCount: 'Reduza e mantenha o vigor de um fungo oportunista sob controle',
-  preservedRootCount: 'Preserve uma raiz saudável',
+  preservedRootCount: 'Mantenha saudável uma raiz atacada pela Meloidogyne',
   pseudomonasIronReserve: 'Acumule reserva de ferro (Pseudomonas)',
   reachedFinalRoot: 'Alcance a raiz final',
   preventedRalstoniaEntryCount: 'Impeça uma entrada de Ralstonia no xilema',

@@ -164,6 +164,17 @@ export function debutPhaseOf(pathogen) {
   return null;
 }
 
+// Chunk em que a fase de estreia da Meloidogyne apresenta a REPRODUÇÃO (fêmea,
+// massa de ovos). Lido do manifesto: é a partir daí que a lição precisa de um
+// nematoide que de fato chegue a pôr ovos.
+export function meloidogyneReproductionChunk() {
+  const debut = debutPhaseOf('meloidogyne');
+  const phase = campaignManifest.find(entry => entry.phase === debut);
+  const presentation = (phase?.presentations || [])
+    .find(entry => entry.id === 'presentation-meloidogyne-reproduction');
+  return Number.isInteger(presentation?.debutChunk) ? presentation.debutChunk : null;
+}
+
 export function createPathogenArrival({ state, systems = {}, settings = null } = {}) {
   const config = { ...PATHOGEN_ARRIVAL_DEFAULTS, ...(settings || {}) };
 
@@ -174,6 +185,7 @@ export function createPathogenArrival({ state, systems = {}, settings = null } =
   let totalArrivals = 0;
   let arrivalsByPathogen = { meloidogyne: 0, ralstonia: 0 };
   let tutorialArrivalCompleted = false;
+  let reproductionLessonArrivals = 0;
   let tutorialArmed = false;
   let eventHistory = [];
   let announcedPathogens = new Set();
@@ -663,6 +675,30 @@ export function createPathogenArrival({ state, systems = {}, settings = null } =
     return current;
   }
 
+  /**
+   * LIÇÃO DA REPRODUÇÃO (fase de estreia da Meloidogyne).
+   *
+   * A prova final pede uma massa de ovos neutralizada. A chegada-tutorial é a
+   * única previsível, e quem faz o que o cartão ensina — capturar o J2 com
+   * Trichoderma antes da penetração — fica sem massa de ovos nenhuma; a
+   * próxima chegada seria por pressão, ~3 min em solo saudável. Então, depois
+   * do chunk em que a reprodução é apresentada, enquanto NENHUMA massa de ovos
+   * tiver existido e não houver nematoide ativo, o diretor manda outro J2 (no
+   * ritmo do cooldown normal, 20 s), em vez de esperar o relógio da pressão.
+   * Prevenir continua valendo; só deixa de custar a lição seguinte.
+   */
+  function reproductionLessonReady() {
+    if (!tutorialArrivalCompleted) return false;
+    if (phase() !== debutPhaseOf('meloidogyne')) return false;
+    const lifecycle = systems.meloidogyneLifecycle;
+    if (!lifecycle || !arrivalApi('meloidogyne')) return false;
+    const chunk = meloidogyneReproductionChunk();
+    if (!Number.isInteger(chunk) || playerLogicIndex() < chunk) return false;
+    if ((lifecycle.eggMasses || []).length > 0) return false;
+    if (meloidogyneActive() > 0) return false;
+    return true;
+  }
+
   function tutorialReady() {
     if (tutorialArrivalCompleted) return false;
     const pathogen = tutorialPathogen();
@@ -1065,6 +1101,7 @@ export function createPathogenArrival({ state, systems = {}, settings = null } =
       totalArrivals,
       arrivalsByPathogen: { ...arrivalsByPathogen },
       tutorialArrivalCompleted,
+      reproductionLessonArrivals,
       tutorialPathogen: tutorialPathogen(),
       pressureBand: currentBand(),
       totalPressure: pressure()?.totalPressure ?? 0,
@@ -1115,6 +1152,12 @@ export function createPathogenArrival({ state, systems = {}, settings = null } =
       const pathogen = tutorialPathogen();
       if (beginWarning(pathogen, { tutorial: true, source: 'tutorial' })) {
         tutorialArmed = true;
+        return publish();
+      }
+    }
+    if (reproductionLessonReady()) {
+      if (beginWarning('meloidogyne', { source: 'lesson-reproduction' })) {
+        reproductionLessonArrivals++;
         return publish();
       }
     }
@@ -1201,6 +1244,7 @@ export function createPathogenArrival({ state, systems = {}, settings = null } =
     totalArrivals = 0;
     arrivalsByPathogen = { meloidogyne: 0, ralstonia: 0 };
     tutorialArrivalCompleted = false;
+    reproductionLessonArrivals = 0;
     tutorialArmed = false;
     eventHistory = [];
     announcedPathogens = new Set();
@@ -1243,6 +1287,7 @@ export function createPathogenArrival({ state, systems = {}, settings = null } =
     get totalArrivals() { return totalArrivals; },
     get arrivalsByPathogen() { return { ...arrivalsByPathogen }; },
     get tutorialArrivalCompleted() { return tutorialArrivalCompleted; },
+    get reproductionLessonArrivals() { return reproductionLessonArrivals; },
     get tutorialArmed() { return tutorialArmed; },
     get eventHistory() { return [...eventHistory]; },
     eligiblePathogens,

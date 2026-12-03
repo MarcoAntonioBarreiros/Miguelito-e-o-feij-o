@@ -1158,7 +1158,7 @@ html.tutorial-open .phase-lab-toggle, html.tutorial-open .phase-lab { display: n
   </div>
 
   <script>
-window.__BEANS_BUILD__ = {"commit":"6915740","subject":"Fase 7: micorriza garantida na raiz transportadora; colônia enganosa rem","builtAt":"2026-12-03 12:32"};
+window.__BEANS_BUILD__ = {"commit":"ec93cbc","subject":"Fase 6: segundo foco de Rhizoctonia garantido na prática, com Trichoderm","builtAt":"2026-12-03 12:37"};
 (() => {
 'use strict';
 const __modules = {
@@ -1427,7 +1427,7 @@ const OBJECTIVE_LABELS = {
   neutralizedEggMassCount: 'Neutralize uma massa de ovos de Meloidogyne',
   opportunisticFungusVigor: 'Reduza o vigor do fungo oportunista',
   controlledOpportunisticFungusCount: 'Reduza e mantenha o vigor de um fungo oportunista sob controle',
-  preservedRootCount: 'Preserve uma raiz saudável',
+  preservedRootCount: 'Mantenha saudável uma raiz atacada pela Meloidogyne',
   pseudomonasIronReserve: 'Acumule reserva de ferro (Pseudomonas)',
   reachedFinalRoot: 'Alcance a raiz final',
   preventedRalstoniaEntryCount: 'Impeça uma entrada de Ralstonia no xilema',
@@ -28731,6 +28731,7 @@ function createMeloidogyneLifecycle({ state, entities }) {
     for (const p of state.level.platforms || []) {
       delete p.rootHealth; delete p.rootDamage; delete p.carbonAvailability;
       delete p.nutrientEfficiency; delete p.meloidogyneBurden; delete p.meloidogyneStage;
+      delete p.meloidogyneAttacked;
     }
     eggId = juvenileId = gallId = 1;
     healthAverage = 1; infestation = 0; expose();
@@ -28739,7 +28740,7 @@ function createMeloidogyneLifecycle({ state, entities }) {
     eggs.length = juveniles.length = galls.length = 0;
     eggId = juvenileId = gallId = 1;
     arrivalCount = 0;
-    for (const p of roots()) prepareRoot(p);
+    for (const p of roots()) { prepareRoot(p); delete p.meloidogyneAttacked; }
     expose();
     // A fase NAO nasce mais infestada. A primeira geracao chega por
     // `introduceJ2Arrival`, sob controle da pressao. `seedInfestation` fica
@@ -29304,6 +29305,10 @@ function createMeloidogyneLifecycle({ state, entities }) {
       const invading = juveniles.filter(j => j.targetRoot === p && j.state !== 'seeking').length;
       const burden = pg.reduce((value, g) => value + .1 + g.progress * .18 + g.adultDrain + g.eggMassesLaid * .055, 0) + invading * .035;
       p.meloidogyneBurden = clamp(burden, 0, .95);
+      // Marca duravel: esta raiz foi atacada (penetracao ou galha) em algum
+      // momento. E o que "preservar uma raiz" precisa saber — raiz que nunca
+      // viu nematoide nao foi preservada, foi so poupada.
+      if (burden > 0) p.meloidogyneAttacked = true;
       p.meloidogyneStage = pg.length ? (pg.some(g => g.progress >= .78) ? 'fêmea adulta sedentária' : pg.some(g => g.progress >= .5) ? 'galha madura' : 'galha em formação') : invading ? 'penetração ativa' : 'saudável';
       pressure += burden;
     }
@@ -35512,7 +35517,11 @@ function createCampaignObjectiveEvaluator({ state, systems = {} }) {
     if (key === 'rootPhosphateStock') return systems.phosphate?.rootPhosphateStock || 0;
     if (key === 'neutralizedEggMassCount') return systems.meloidogyneControl?.eggMassesNeutralized || 0;
     if (key === 'preservedRootCount') {
-      return (state.level.platforms || []).filter(root => root.type === 'root' && (root.rootHealth ?? 1) >= .75).length;
+      // Preservada = ATACADA pela Meloidogyne (penetracao ou galha) e mantida
+      // em >= .75. Contar toda raiz sadia fazia o objetivo nascer cumprido.
+      return (state.level.platforms || []).filter(root => (
+        root.type === 'root' && root.meloidogyneAttacked === true && (root.rootHealth ?? 1) >= .75
+      )).length;
     }
     // Fase 9 (Ralstonia). Prevencao e contencao sao marcos acumulados pelo
     // sistema; murcha critica e uma leitura do AGORA (tem de estar zerada no
@@ -44936,6 +44945,17 @@ function debutPhaseOf(pathogen) {
   return null;
 }
 
+// Chunk em que a fase de estreia da Meloidogyne apresenta a REPRODUÇÃO (fêmea,
+// massa de ovos). Lido do manifesto: é a partir daí que a lição precisa de um
+// nematoide que de fato chegue a pôr ovos.
+function meloidogyneReproductionChunk() {
+  const debut = debutPhaseOf('meloidogyne');
+  const phase = campaignManifest.find(entry => entry.phase === debut);
+  const presentation = (phase?.presentations || [])
+    .find(entry => entry.id === 'presentation-meloidogyne-reproduction');
+  return Number.isInteger(presentation?.debutChunk) ? presentation.debutChunk : null;
+}
+
 function createPathogenArrival({ state, systems = {}, settings = null } = {}) {
   const config = { ...PATHOGEN_ARRIVAL_DEFAULTS, ...(settings || {}) };
 
@@ -44946,6 +44966,7 @@ function createPathogenArrival({ state, systems = {}, settings = null } = {}) {
   let totalArrivals = 0;
   let arrivalsByPathogen = { meloidogyne: 0, ralstonia: 0 };
   let tutorialArrivalCompleted = false;
+  let reproductionLessonArrivals = 0;
   let tutorialArmed = false;
   let eventHistory = [];
   let announcedPathogens = new Set();
@@ -45435,6 +45456,30 @@ function createPathogenArrival({ state, systems = {}, settings = null } = {}) {
     return current;
   }
 
+  /**
+   * LIÇÃO DA REPRODUÇÃO (fase de estreia da Meloidogyne).
+   *
+   * A prova final pede uma massa de ovos neutralizada. A chegada-tutorial é a
+   * única previsível, e quem faz o que o cartão ensina — capturar o J2 com
+   * Trichoderma antes da penetração — fica sem massa de ovos nenhuma; a
+   * próxima chegada seria por pressão, ~3 min em solo saudável. Então, depois
+   * do chunk em que a reprodução é apresentada, enquanto NENHUMA massa de ovos
+   * tiver existido e não houver nematoide ativo, o diretor manda outro J2 (no
+   * ritmo do cooldown normal, 20 s), em vez de esperar o relógio da pressão.
+   * Prevenir continua valendo; só deixa de custar a lição seguinte.
+   */
+  function reproductionLessonReady() {
+    if (!tutorialArrivalCompleted) return false;
+    if (phase() !== debutPhaseOf('meloidogyne')) return false;
+    const lifecycle = systems.meloidogyneLifecycle;
+    if (!lifecycle || !arrivalApi('meloidogyne')) return false;
+    const chunk = meloidogyneReproductionChunk();
+    if (!Number.isInteger(chunk) || playerLogicIndex() < chunk) return false;
+    if ((lifecycle.eggMasses || []).length > 0) return false;
+    if (meloidogyneActive() > 0) return false;
+    return true;
+  }
+
   function tutorialReady() {
     if (tutorialArrivalCompleted) return false;
     const pathogen = tutorialPathogen();
@@ -45837,6 +45882,7 @@ function createPathogenArrival({ state, systems = {}, settings = null } = {}) {
       totalArrivals,
       arrivalsByPathogen: { ...arrivalsByPathogen },
       tutorialArrivalCompleted,
+      reproductionLessonArrivals,
       tutorialPathogen: tutorialPathogen(),
       pressureBand: currentBand(),
       totalPressure: pressure()?.totalPressure ?? 0,
@@ -45887,6 +45933,12 @@ function createPathogenArrival({ state, systems = {}, settings = null } = {}) {
       const pathogen = tutorialPathogen();
       if (beginWarning(pathogen, { tutorial: true, source: 'tutorial' })) {
         tutorialArmed = true;
+        return publish();
+      }
+    }
+    if (reproductionLessonReady()) {
+      if (beginWarning('meloidogyne', { source: 'lesson-reproduction' })) {
+        reproductionLessonArrivals++;
         return publish();
       }
     }
@@ -45973,6 +46025,7 @@ function createPathogenArrival({ state, systems = {}, settings = null } = {}) {
     totalArrivals = 0;
     arrivalsByPathogen = { meloidogyne: 0, ralstonia: 0 };
     tutorialArrivalCompleted = false;
+    reproductionLessonArrivals = 0;
     tutorialArmed = false;
     eventHistory = [];
     announcedPathogens = new Set();
@@ -46015,6 +46068,7 @@ function createPathogenArrival({ state, systems = {}, settings = null } = {}) {
     get totalArrivals() { return totalArrivals; },
     get arrivalsByPathogen() { return { ...arrivalsByPathogen }; },
     get tutorialArrivalCompleted() { return tutorialArrivalCompleted; },
+    get reproductionLessonArrivals() { return reproductionLessonArrivals; },
     get tutorialArmed() { return tutorialArmed; },
     get eventHistory() { return [...eventHistory]; },
     eligiblePathogens,
@@ -46038,7 +46092,7 @@ function createPathogenArrival({ state, systems = {}, settings = null } = {}) {
     publish,
   };
 }
-Object.assign(__exports, { PATHOGEN_ARRIVAL_DEFAULTS, ARRIVAL_PATHOGENS, meanIntervalForBand, continuousMeanInterval, debutPhaseOf, createPathogenArrival });
+Object.assign(__exports, { PATHOGEN_ARRIVAL_DEFAULTS, ARRIVAL_PATHOGENS, meanIntervalForBand, continuousMeanInterval, debutPhaseOf, meloidogyneReproductionChunk, createPathogenArrival });
 },
 "src/procgen/phase-lab.js": (__exports, __require) => {
 const { campaignManifest, ECOLOGY_ROAMING_TYPES, PATHOGEN_SYSTEMS, PHOSPHATE_SOLUBILIZATION_DEFAULTS, clearPhaseManifestOverride, getPersistentUnlocksBeforePhase, setPhaseManifestOverride } = __require("src/procgen/campaign-manifest.js");

@@ -61,7 +61,7 @@
     "test:biological-integration": "node --test tests/biological-audio-integration.test.js",
     "test:interaction-audio": "node --test tests/interaction-audio.test.js",
     "test:pathogen-pressure": "node --test tests/pathogen-pressure.test.js",
-    "test:pathogen-arrival": "node --test tests/pathogen-arrival.test.js",
+    "test:pathogen-arrival": "node --test tests/pathogen-arrival.test.js tests/pathogen-arrival-reproduction-lesson.test.js",
     "test:pathogen-arrival-travel": "node --test tests/pathogen-arrival-travel.test.js",
     "test:pathogen-arrival-speed": "node --test tests/pathogen-arrival-speed.test.js",
     "test:softlock-package": "node --test tests/softlock-package.test.js",

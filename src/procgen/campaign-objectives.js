@@ -91,7 +91,11 @@ export function createCampaignObjectiveEvaluator({ state, systems = {} }) {
     if (key === 'rootPhosphateStock') return systems.phosphate?.rootPhosphateStock || 0;
     if (key === 'neutralizedEggMassCount') return systems.meloidogyneControl?.eggMassesNeutralized || 0;
     if (key === 'preservedRootCount') {
-      return (state.level.platforms || []).filter(root => root.type === 'root' && (root.rootHealth ?? 1) >= .75).length;
+      // Preservada = ATACADA pela Meloidogyne (penetracao ou galha) e mantida
+      // em >= .75. Contar toda raiz sadia fazia o objetivo nascer cumprido.
+      return (state.level.platforms || []).filter(root => (
+        root.type === 'root' && root.meloidogyneAttacked === true && (root.rootHealth ?? 1) >= .75
+      )).length;
     }
     // Fase 9 (Ralstonia). Prevencao e contencao sao marcos acumulados pelo
     // sistema; murcha critica e uma leitura do AGORA (tem de estar zerada no

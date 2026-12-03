@@ -139,6 +139,7 @@ export function createMeloidogyneLifecycle({ state, entities }) {
     for (const p of state.level.platforms || []) {
       delete p.rootHealth; delete p.rootDamage; delete p.carbonAvailability;
       delete p.nutrientEfficiency; delete p.meloidogyneBurden; delete p.meloidogyneStage;
+      delete p.meloidogyneAttacked;
     }
     eggId = juvenileId = gallId = 1;
     healthAverage = 1; infestation = 0; expose();
@@ -147,7 +148,7 @@ export function createMeloidogyneLifecycle({ state, entities }) {
     eggs.length = juveniles.length = galls.length = 0;
     eggId = juvenileId = gallId = 1;
     arrivalCount = 0;
-    for (const p of roots()) prepareRoot(p);
+    for (const p of roots()) { prepareRoot(p); delete p.meloidogyneAttacked; }
     expose();
     // A fase NAO nasce mais infestada. A primeira geracao chega por
     // `introduceJ2Arrival`, sob controle da pressao. `seedInfestation` fica
@@ -712,6 +713,10 @@ export function createMeloidogyneLifecycle({ state, entities }) {
       const invading = juveniles.filter(j => j.targetRoot === p && j.state !== 'seeking').length;
       const burden = pg.reduce((value, g) => value + .1 + g.progress * .18 + g.adultDrain + g.eggMassesLaid * .055, 0) + invading * .035;
       p.meloidogyneBurden = clamp(burden, 0, .95);
+      // Marca duravel: esta raiz foi atacada (penetracao ou galha) em algum
+      // momento. E o que "preservar uma raiz" precisa saber — raiz que nunca
+      // viu nematoide nao foi preservada, foi so poupada.
+      if (burden > 0) p.meloidogyneAttacked = true;
       p.meloidogyneStage = pg.length ? (pg.some(g => g.progress >= .78) ? 'fêmea adulta sedentária' : pg.some(g => g.progress >= .5) ? 'galha madura' : 'galha em formação') : invading ? 'penetração ativa' : 'saudável';
       pressure += burden;
     }
