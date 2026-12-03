@@ -780,5 +780,8 @@ export function createRenderer({
     rhizosphereBackdrop,
     parallaxBackground,
     playerSkin: { id: skin?.id || 'astronaut', usingSprite: () => Boolean(sprite && !sprite.isFallback()), debug: () => sprite?.debug() || null },
+    // Folhas de sprite ja carregadas (jogador + organismos): o 2,5D aquece
+    // texturas e normal maps no carregamento da fase.
+    loadedSpriteImages: () => [...(sprite?.loadedImages?.() || []), ...(organismSprites.loadedImages?.() || [])],
   };
 }

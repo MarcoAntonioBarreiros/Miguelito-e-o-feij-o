@@ -204,6 +204,11 @@ export function createOrganismSpriteRenderer({
     preload(types = Object.keys(ORGANISM_SPRITE_SHEETS)) {
       types.forEach(ensureImage);
     },
+    // Imagens ja carregadas (folhas do jogo e variantes de calmaria), para o
+    // 2,5D aquecer texturas e normal maps no carregamento da fase.
+    loadedImages() {
+      return [...images.values()].filter(r => r.loaded && r.image).map(r => r.image);
+    },
     status(type) {
       const record = images.get(type);
       return {

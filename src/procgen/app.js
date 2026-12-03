@@ -1463,6 +1463,7 @@ function initGame({ announce = false } = {}) {
   phaseFinale.reset();
   vfxParticles.clear();
   physicsVfx.clear();
+  scheduleSpriteWarmup();
   finaleVfxMode = 'idle';
   stopNodulationShowcase();
   sim.state.campaign = campaign;
@@ -2538,6 +2539,21 @@ function finalRootPoints(goal) {
   for (let y = anchorY - 60; y > collarY; y -= 60) pts.push({ x: gx, y });
   if (collarY < anchorY) pts.push({ x: gx, y: collarY });
   return pts;
+}
+
+// Aquecimento das folhas de sprite no 2,5D: as folhas carregam de forma
+// assincrona, entao tenta algumas vezes nos primeiros segundos da fase.
+function scheduleSpriteWarmup() {
+  if (window.__spriteWarmupTimer) clearInterval(window.__spriteWarmupTimer);
+  let ticks = 0;
+  window.__spriteWarmupTimer = setInterval(() => {
+    ticks++;
+    const r = renderer25D;
+    if (r?.warmSprites) {
+      try { r.warmSprites(renderer.loadedSpriteImages?.() || []); } catch (_) { /* nao pode derrubar o jogo */ }
+    }
+    if (ticks >= 24) { clearInterval(window.__spriteWarmupTimer); window.__spriteWarmupTimer = null; }
+  }, 500);
 }
 
 function updateEventParticles(dt, frozen) {

@@ -1158,7 +1158,7 @@ html.tutorial-open .phase-lab-toggle, html.tutorial-open .phase-lab { display: n
   </div>
 
   <script>
-window.__BEANS_BUILD__ = {"commit":"4d65310","subject":"Hifas acompanham o movimento: silhueta medida por quadro da folha (playe","builtAt":"2026-12-03 22:31"};
+window.__BEANS_BUILD__ = {"commit":"699ce47","subject":"Áudio: som do Dash (fx_player_dash, novo) e ligação do ferro trocada por","builtAt":"2026-12-03 22:39"};
 (() => {
 'use strict';
 const __modules = {
@@ -2590,6 +2590,7 @@ function initGame({ announce = false } = {}) {
   phaseFinale.reset();
   vfxParticles.clear();
   physicsVfx.clear();
+  scheduleSpriteWarmup();
   finaleVfxMode = 'idle';
   stopNodulationShowcase();
   sim.state.campaign = campaign;
@@ -3665,6 +3666,21 @@ function finalRootPoints(goal) {
   for (let y = anchorY - 60; y > collarY; y -= 60) pts.push({ x: gx, y });
   if (collarY < anchorY) pts.push({ x: gx, y: collarY });
   return pts;
+}
+
+// Aquecimento das folhas de sprite no 2,5D: as folhas carregam de forma
+// assincrona, entao tenta algumas vezes nos primeiros segundos da fase.
+function scheduleSpriteWarmup() {
+  if (window.__spriteWarmupTimer) clearInterval(window.__spriteWarmupTimer);
+  let ticks = 0;
+  window.__spriteWarmupTimer = setInterval(() => {
+    ticks++;
+    const r = renderer25D;
+    if (r?.warmSprites) {
+      try { r.warmSprites(renderer.loadedSpriteImages?.() || []); } catch (_) { /* nao pode derrubar o jogo */ }
+    }
+    if (ticks >= 24) { clearInterval(window.__spriteWarmupTimer); window.__spriteWarmupTimer = null; }
+  }, 500);
 }
 
 function updateEventParticles(dt, frozen) {
@@ -12224,6 +12240,11 @@ function createOrganismSpriteRenderer({
     draw,
     preload(types = Object.keys(ORGANISM_SPRITE_SHEETS)) {
       types.forEach(ensureImage);
+    },
+    // Imagens ja carregadas (folhas do jogo e variantes de calmaria), para o
+    // 2,5D aquecer texturas e normal maps no carregamento da fase.
+    loadedImages() {
+      return [...images.values()].filter(r => r.loaded && r.image).map(r => r.image);
     },
     status(type) {
       const record = images.get(type);
@@ -48932,6 +48953,9 @@ function createRenderer({
     rhizosphereBackdrop,
     parallaxBackground,
     playerSkin: { id: skin?.id || 'astronaut', usingSprite: () => Boolean(sprite && !sprite.isFallback()), debug: () => sprite?.debug() || null },
+    // Folhas de sprite ja carregadas (jogador + organismos): o 2,5D aquece
+    // texturas e normal maps no carregamento da fase.
+    loadedSpriteImages: () => [...(sprite?.loadedImages?.() || []), ...(organismSprites.loadedImages?.() || [])],
   };
 }
 Object.assign(__exports, { createRenderer });
@@ -49741,6 +49765,10 @@ function loadSheet(definition) {
       sheet.image = image;
       sheet.ready = true;
       sheet.failed = false;
+      // Decodifica ja (fora do thread principal): o primeiro drawImage de uma
+      // folha nao decodificada custava dezenas de ms — no caso de
+      // `celebrate`, exatamente na raiz final.
+      image.decode?.().catch(() => {});
     };
     image.onerror = fail;
     image.src = attempt === 0
@@ -50000,6 +50028,8 @@ function createPlayerSprite(skin) {
   return {
     draw,
     silhouette,
+    // Folhas prontas, para o 2,5D aquecer no carregamento da fase.
+    loadedImages() { return [...sheets.values()].filter(s => s.ready && s.image).map(s => s.image); },
     attachment(name) { return lastAttachments[name] ? { ...lastAttachments[name] } : null; },
     // Exposto para teste: a escolha de estado e regra de jogo (a chegada ganha
     // do dano) e merece ser verificada sem depender de canvas.

@@ -548,7 +548,7 @@ const AGENT_COLORS = {
 
 // ---------------------------------------------------------------- lote de sprites
 
-function createSpriteBatch(image, shared, maxTexture) {
+function createSpriteBatch(image, shared, maxTexture, onNormalTexture = null) {
   const cap = 96;
   let source = image;
   // Folhas maiores que o limite da GPU sao reduzidas so para a textura.
@@ -648,6 +648,7 @@ function createSpriteBatch(image, shared, maxTexture) {
       nt.needsUpdate = true;
       material.uniforms.uNormal.value = nt;
       material.uniforms.uHasNormal.value = 1;
+      onNormalTexture?.(nt);
     };
     (window.requestIdleCallback || setTimeout)(run, { timeout: 600 });
   })();
@@ -955,6 +956,9 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
   const growth = [];
   let particles = [];
   const batches = new Map();
+  const batchBySrc = new Map();
+  // lotes unicos (duas imagens do mesmo arquivo apontam para o mesmo lote)
+  const batchList = () => [...new Set(batches.values())];
   const goalOrbitQueue = [];
   const goalOrbitColors = new Map(['#d6afff', '#8ff2c1'].map(hex => [hex, new THREE.Color(hex)]));
   function captureGoalOrbit(particle) {
@@ -1072,7 +1076,7 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
       depthTest: false, depthWrite: false,
     }));
     occScene.add(meshes.occTerrain);
-    for (const b of batches.values()) occScene.add(b.occMesh);
+    for (const b of batchList()) occScene.add(b.occMesh);
     rebuildTargets();
   }
 
@@ -1591,18 +1595,19 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
     // 3. sprites capturados -> lotes iluminados
     const toWorld = toWorldFactory(zoom, camX, camY);
     biofilmLayer.update(toWorld);
-    for (const b of batches.values()) b.begin();
+    for (const b of batchList()) b.begin();
     for (const s of layers.captured) {
       let b = batches.get(s.image);
       if (!b) {
-        b = createSpriteBatch(s.image, shared, maxTexture);
+        // duas folhas com o MESMO arquivo (ex.: hurt.png usada por dois
+        // estados) compartilham o lote: uma textura, um normal map
+        b = batchBySrc.get(s.image.src) || createSpriteBatch(s.image, shared, maxTexture);
+        if (!batchBySrc.has(s.image.src)) { batchBySrc.set(s.image.src, b); scene.add(b.mesh); occScene.add(b.occMesh); }
         batches.set(s.image, b);
-        scene.add(b.mesh);
-        occScene.add(b.occMesh);
       }
       b.add(s, toWorld);
     }
-    for (const b of batches.values()) b.end();
+    for (const b of batchList()) b.end();
 
     // 4. crescimento e particulas
     const dtReal = Math.min(.1, (t0 - lastTime) / 1000);
@@ -1827,7 +1832,7 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
       }
       finalPass.material.uniforms.uLiquidReflect.value = tuning.liquidReflect ?? 1;
     }
-    for (const b of batches.values()) {
+    for (const b of batchList()) {
       b.mesh.material.uniforms.uLightScale.value = tuning.spriteLight;
       b.mesh.material.uniforms.uVolume.value = tuning.spriteVolume;
       b.mesh.material.uniforms.uShowNormal.value = settings.showNormals ? 1 : 0;
@@ -1857,6 +1862,26 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
     settings,
     tuning,
     get plankton() { return plankton; },
+    // Aquece folhas de sprite ANTES do primeiro uso: cria o lote (textura
+    // enviada a GPU agora) e deixa o normal map ser gerado em seguida. Sem
+    // isto, a primeira aparicao de uma folha (celebrate na raiz final, hurt
+    // no primeiro dano, run na primeira corrida) custava decodificacao +
+    // normal map (~250-500 ms) + upload de duas texturas, no meio do jogo.
+    warmSprites(images = []) {
+      let created = 0;
+      for (const image of images) {
+        if (!image || batches.has(image) || !(image.naturalWidth > 0)) continue;
+        if (batchBySrc.has(image.src)) { batches.set(image, batchBySrc.get(image.src)); continue; }
+        const b = createSpriteBatch(image, shared, maxTexture, nt => { try { renderer.initTexture(nt); } catch (_) { /* contexto perdido */ } });
+        batches.set(image, b);
+        batchBySrc.set(image.src, b);
+        scene.add(b.mesh);
+        occScene.add(b.occMesh);
+        try { renderer.initTexture(b.mesh.material.uniforms.uMap.value); } catch (_) { /* contexto perdido */ }
+        created++;
+      }
+      return created;
+    },
     saveTuning() { try { localStorage.setItem('miguelito:25d:tuning', JSON.stringify(tuning)); } catch (_) {} },
     setVisible,
     gpuName,
@@ -1874,7 +1899,7 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
     stats,
     renderer,
     // folhas de sprite em uso e a origem do normal map de cada uma
-    get spriteSheets() { return [...batches.values()].map(b => ({ key: b.info.key, source: b.info.source, batch: b })); },
+    get spriteSheets() { return batchList().map(b => ({ key: b.info.key, source: b.info.source, batch: b })); },
     toggle(name) { if (name in settings) settings[name] = !settings[name]; return settings[name]; },
   };
 }

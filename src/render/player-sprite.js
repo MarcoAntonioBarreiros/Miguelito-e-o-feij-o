@@ -54,6 +54,10 @@ function loadSheet(definition) {
       sheet.image = image;
       sheet.ready = true;
       sheet.failed = false;
+      // Decodifica ja (fora do thread principal): o primeiro drawImage de uma
+      // folha nao decodificada custava dezenas de ms — no caso de
+      // `celebrate`, exatamente na raiz final.
+      image.decode?.().catch(() => {});
     };
     image.onerror = fail;
     image.src = attempt === 0
@@ -313,6 +317,8 @@ export function createPlayerSprite(skin) {
   return {
     draw,
     silhouette,
+    // Folhas prontas, para o 2,5D aquecer no carregamento da fase.
+    loadedImages() { return [...sheets.values()].filter(s => s.ready && s.image).map(s => s.image); },
     attachment(name) { return lastAttachments[name] ? { ...lastAttachments[name] } : null; },
     // Exposto para teste: a escolha de estado e regra de jogo (a chegada ganha
     // do dano) e merece ser verificada sem depender de canvas.
