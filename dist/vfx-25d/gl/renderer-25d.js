@@ -103,11 +103,19 @@ void main() {
   }
   // Filme de agua: manchas que escurecem a terra e devolvem um brilho curto e
   // duro (expoente alto) na cor da luz; o seco fica como era.
-  float wet = uSky > 0.0 ? uMoisture * moistureAt(wp.xy) * (.3 + .7 * smoothstep(.05, .7, cover)) : 0.0;
+  // so no corpo do torrao (terra acima): raiz fina e crosta exposta ficam secas
+  float wet = uSky > 0.0 ? uMoisture * moistureAt(wp.xy) * smoothstep(.3, .75, cover) : 0.0;
   wet = clamp(wet, 0.0, 1.0);
-  albedo *= 1.0 - .34 * wet;
+  albedo *= 1.0 - .22 * wet;
   vec3 rim;
   vec3 light = accumulateLightEx(wp, N, uWrap, uSpec + 3.2 * wet, mix(24.0, 64.0, wet), rim);
+  // O filme de agua reflete o ambiente: um lustro frio nas manchas molhadas,
+  // mais forte onde a superficie inclina (Fresnel), e faiscas miudas que
+  // andam com a agua. E o que faz o molhado aparecer no escuro — escurecer a
+  // terra que ja e escura nao mostrava nada.
+  float sheenF = .35 + .65 * pow(1.0 - clamp(N.z, 0.0, 1.0), .8);
+  float sparkle = smoothstep(.93, 1.0, vnoise(wp.xy * .9 + vec2(uTime * .35, -uTime * .2)));
+  vec3 wetSheen = wet * (sheenF * (uAmbient * 1.1 + vec3(.01, .016, .026)) + sparkle * .16) * vec3(.7, .86, 1.0);
   // oclusao de cavidade: o miolo do volume recebe menos luz ambiente que a borda
   float dome = textureLod(uMap, vUv, uLodVolume + 1.0).a;
   float ao = mix(1.0, mix(.55, 1.0, 1.0 - dome * dome), uAO);
@@ -121,6 +129,7 @@ void main() {
   }
   float necroW = necroAt(wp);
   vec3 lit = albedo * (uAmbient * ao * (1.0 - .55 * necroW) + light) + rim * albedo * uRim * (1.0 - .6 * necroW);
+  lit += wetSheen * (1.0 - .7 * necroW);
   lit = necroTint(lit, necroW);
   float calmW = calmAt(wp);
   lit += albedo * CALM_AMBIENT * calmW * mix(1.0, ao, .5);
@@ -1140,10 +1149,14 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
         // leghemoglobina: o nodulo jovem ainda e palido; o maduro fixando
         // e rosa vivo e respira no ritmo da fixacao; sem atividade (senescente,
         // colonia dormente) a luz se apaga
-        const grow = stage === 4 ? .35 + .45 * (site.progress || 0) : .25 + 1.3 * activity;
+        // Calibrado com o Marco (1,85 no slider antigo): o nucleo emissivo no
+        // proprio nodulo e o que se le como "o nodulo brilha"; a luz no solo em
+        // volta e mais curta, senao o que aparece e uma mancha deslocada para
+        // onde ha terra (abaixo/ao lado), nao o nodulo.
+        const grow = stage === 4 ? .5 + .7 * (site.progress || 0) : .4 + 1.9 * activity;
         const pulse = .88 + .12 * Math.sin(time * (1.1 + activity * .6) + (site.phase || 0));
-        pushLight(site.x, -y, 40, (200 + 80 * activity) * Math.sqrt(k), 1.0, .5, .64, grow * pulse * k, 0, 36, false, 'n' + site.id);
-        if (settings.bloom && activity > .2) emitters.add(site.x, -y, 1.0, .6, .72, .4 * activity * k * Math.min(1.6, tuning.bloom), 30 * Math.sqrt(k));
+        pushLight(site.x, -y, 34, (150 + 60 * activity) * Math.sqrt(k), 1.0, .5, .64, grow * pulse * k, 0, 36, false, 'n' + site.id);
+        if (activity > .15 || stage === 4) emitters.add(site.x, -y, 1.0, .58, .7, (.35 + 1.1 * activity) * pulse * k * Math.min(1.6, tuning.bloom), 26 * Math.sqrt(k));
       }
     }
     // sideroforos (ate 6 mais proximos)
@@ -1217,7 +1230,7 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
     const x0 = camCX - visW * .6, x1 = camCX + visW * .6;
     const y0 = camCY - visH * .6, y1 = camCY + visH * .6;
     // nascimento: ~0,9 gota/s por tela com umidade 1
-    if (drips.length < 18 && Math.random() < dt * .9 * moisture) {
+    if (drips.length < 18 && Math.random() < dt * 1.5 * moisture) {
       const vis = plats.filter(p => Number.isFinite(p.h) && p.x + p.w > x0 && p.x < x1 && p.y + p.h > y0 && p.y + p.h < y1);
       if (vis.length) {
         const p = vis[(Math.random() * vis.length) | 0];
@@ -1232,7 +1245,7 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
         // pendurada: cresce ate soltar
         if (d.t >= d.hang) { d.stage = 1; d.t = 0; }
         const g = Math.min(1, d.t / d.hang);
-        emitters.add(d.x, -(d.y + g * 2), .62, .86, 1.0, .5 + .6 * g, 3 + 3.5 * g);
+        emitters.add(d.x, -(d.y + g * 2), .62, .86, 1.0, .7 + .8 * g, 4 + 4.5 * g);
       } else if (d.stage === 1) {
         d.vy += 1100 * dt;
         const ny = d.y + d.vy * dt;
@@ -1246,14 +1259,14 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
         else d.y = ny;
         if (d.y > y1 + 40) { drips.splice(i, 1); continue; }
         // o rastro: a gota e um ponto com uma cauda curta para cima
-        emitters.add(d.x, -d.y, .62, .86, 1.0, 1.15, 5);
-        emitters.add(d.x, -(d.y - Math.min(10, d.vy * .012)), .62, .86, 1.0, .3, 3.5);
+        emitters.add(d.x, -d.y, .62, .86, 1.0, 1.5, 7);
+        emitters.add(d.x, -(d.y - Math.min(12, d.vy * .014)), .62, .86, 1.0, .45, 5);
       } else {
         // espirro: alarga e apaga; uma luzinha azulada no chao por um instante
         const k = d.t / .28;
         if (k >= 1) { drips.splice(i, 1); continue; }
-        emitters.add(d.x, -(d.y - 1), .7, .9, 1.0, .9 * (1 - k), 5 + 12 * k);
-        if (k < .5) pushLight(d.x, -(d.y - 6), 18, 70, .6, .85, 1.0, .9 * (1 - k * 2), 0, 8, false, null);
+        emitters.add(d.x, -(d.y - 1), .7, .9, 1.0, 1.2 * (1 - k), 7 + 16 * k);
+        if (k < .6) pushLight(d.x, -(d.y - 6), 22, 110, .6, .85, 1.0, 1.3 * (1 - k / .6), 0, 8, false, null);
       }
     }
   }

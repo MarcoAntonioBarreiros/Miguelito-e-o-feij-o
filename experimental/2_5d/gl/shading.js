@@ -110,9 +110,9 @@ float vnoise(vec2 p) {
 // Umidade 0..1 num ponto do mundo: manchas de filme de agua que se deslocam
 // devagar (a agua escorre). Quem chama modula pela geometria (reentrancias).
 float moistureAt(vec2 wxy) {
-  vec2 p = wxy * vec2(.011, .016) + vec2(0.0, uTime * .012);
-  float n = vnoise(p) * .62 + vnoise(p * 2.7 + 3.1) * .38;
-  return smoothstep(.48, .78, n);
+  vec2 p = wxy * vec2(.021, .03) + vec2(0.0, uTime * .02);
+  float n = vnoise(p) * .55 + vnoise(p * 2.9 + 3.1) * .3 + vnoise(p * 7.1 + 9.7) * .15;
+  return smoothstep(.56, .8, n);
 }
 
 // wrap: 0 = lambert, 1 = a luz envolve tudo. spec: forca do brilho curto,
