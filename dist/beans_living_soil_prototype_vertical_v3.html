@@ -858,6 +858,13 @@
       pointer-events: none;
       transition: opacity 0.5s ease;
     }
+    /* Os objetivos de STATUS (fase 9: "sem murcha crítica", "propagação sob
+       controle") só ficam verdes no instante da chegada — e nesse mesmo
+       instante a cinemática escondia a lista, então ninguém via a conclusão.
+       A lista fica 1,8 s a mais na tela, verde, e só então some. */
+    body.phase-finale #objective-list {
+      transition: opacity 0.5s ease 1.8s;
+    }
   </style>
 <style data-tutorial-styles>
 /* Composição, paleta, moldura e entrada de miguelito-fase1 (1).html. */
@@ -1158,7 +1165,7 @@ html.tutorial-open .phase-lab-toggle, html.tutorial-open .phase-lab { display: n
   </div>
 
   <script>
-window.__BEANS_BUILD__ = {"commit":"665f9cd","subject":"Broto do exsudato acompanha raiz que cede (fase 5): superficie lida ao v","builtAt":"2026-12-04 15:17"};
+window.__BEANS_BUILD__ = {"commit":"0bff577","subject":"Exsudato so sobre raiz: sorteado sobre solo, vai para a raiz mais proxim","builtAt":"2026-12-04 15:17"};
 (() => {
 'use strict';
 const __modules = {

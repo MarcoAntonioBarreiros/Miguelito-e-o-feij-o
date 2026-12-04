@@ -858,6 +858,13 @@
       pointer-events: none;
       transition: opacity 0.5s ease;
     }
+    /* Os objetivos de STATUS (fase 9: "sem murcha crítica", "propagação sob
+       controle") só ficam verdes no instante da chegada — e nesse mesmo
+       instante a cinemática escondia a lista, então ninguém via a conclusão.
+       A lista fica 1,8 s a mais na tela, verde, e só então some. */
+    body.phase-finale #objective-list {
+      transition: opacity 0.5s ease 1.8s;
+    }
   </style>
 </head>
 <body>
