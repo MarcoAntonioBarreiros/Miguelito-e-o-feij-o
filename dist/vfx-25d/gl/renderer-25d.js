@@ -1692,7 +1692,7 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
       const length = 3200 + r * 1200, width = 150 + ((growthSeed >>> 9) % 45);
       const wx = cx - dir * (visW * .75);
       const wy = -cy + (r - .5) * visH * .35;
-      worm.start({ x0: wx - camDX * worm.follow, y0: wy + camDY * worm.follow, dir, length, width, speed: 42 + r * 14, seed: growthSeed, time });
+      worm.start({ x0: wx - camDX * worm.follow, y0: wy + camDY * worm.follow, dir, length, width, speed: 30 + r * 8, seed: growthSeed, time });
       wormPlan.commit?.();
       wormPlan = null;
     }

@@ -57,6 +57,7 @@ uniform float uLightGain;
 uniform float uOpacity;
 uniform float uClitellum; // posicao u do clitelo
 uniform float uSSS;       // forca da translucidez
+uniform float uWet;       // forca do brilho umido (especular assado + Fresnel)
 varying vec2 vWorld;
 varying float vAcross;
 varying float vAlong;
@@ -82,32 +83,44 @@ void main() {
   // ventre um pouco mais claro que o dorso
   albedo *= 1.0 + .08 * vAcross;
   vec3 rim;
-  // luz envolvente (wrap 1): carne translucida nao tem terminador duro
-  vec3 light = accumulateLight(vec3(vWorld, 0.0), N, 1.0, .12, rim) * uLightGain;
+  // luz envolvente (wrap 1): carne translucida nao tem terminador duro; o
+  // especular das luzes reais e mais forte e mais fechado (superficie umida)
+  vec3 light = accumulateLightAtEx(vec3(vWorld, 0.0), N, 1.0, .55, 48.0, 0.0, gl_FragCoord.xy / uResolution, rim) * uLightGain;
   // ambiente mais alto que o das raizes de tras: longe das luzes ela e um
   // vulto marrom contra o fundo, nao um buraco preto
   vec3 col = albedo * (uAmbient * 3.5 + light) + rim * albedo * .6 * uLightGain;
+  // iluminacao "assada": uma luz-chave fixa de cima/frente que existe mesmo
+  // longe das luzes do jogo — brilho especular largo correndo pelo dorso,
+  // INTERROMPIDO nos sulcos (e isso que le como muco molhado), e um Fresnel
+  // nas bordas com a cor da nevoa (reflexo do ambiente umido)
+  vec3 Lk = normalize(vec3(-.25, .55, .8));
+  vec3 Hk = normalize(Lk + vec3(0.0, 0.0, 1.0));
+  float keyDiff = clamp(dot(N, Lk) * .5 + .5, 0.0, 1.0);
+  float keySpec = pow(max(dot(N, Hk), 0.0), 34.0) * (1.0 - .85 * groove) * (1.0 + .5 * clit);
+  float fresnel = pow(1.0 - clamp(N.z, 0.0, 1.0), 3.0);
+  col += albedo * uAmbient * 2.2 * keyDiff;
+  col += (vec3(.95, .9, .85) * keySpec * .16 + uFogColor * fresnel * .5) * uWet;
   col *= uDim;
   // subsurface falso: a luz atravessa a carne e sai rosada, mais nos flancos
   // (corpo fino) e no clitelo (glandular); os aneis modulam (crista clara,
   // sulco escuro) — e o que deixa aneis e sela legiveis mesmo borrados
   float edge = 1.0 - N.z * N.z;
   float ridge = 1.0 - .55 * groove * (1.0 - clit);
-  vec3 sss = uBodyColor * vec3(1.25, .72, .66) * uSSS * (.55 + .9 * edge) * ridge * (1.0 + 1.1 * clit);
+  vec3 sss = uBodyColor * vec3(1.25, .72, .66) * uSSS * (.45 + 1.2 * edge) * ridge * (1.0 + 1.3 * clit);
   col += sss;
   float gray = dot(col, vec3(.2126, .7152, .0722));
   col = mix(col, vec3(gray), uDesat);
   gl_FragColor = vec4(col, cover * uOpacity);
 }`;
 
-export function createGiantWorm({ shared, follow = .5, dim = .42, desat = .5, lightGain = .5, sss = .075 } = {}) {
+export function createGiantWorm({ shared, follow = .5, dim = .42, desat = .5, lightGain = .5, sss = .075, wet = 1 } = {}) {
   const data = createRibbonBuffers(RINGS + 10);
   const { geometry, attrs } = geometryFromRibbon(data, true);
   const material = new THREE.ShaderMaterial({
     uniforms: { ...shared,
       uPx: { value: 1 }, uCamDelta: { value: new THREE.Vector2() }, uFollow: { value: follow },
       uDim: { value: dim }, uDesat: { value: desat }, uLightGain: { value: lightGain }, uOpacity: { value: 1 },
-      uClitellum: { value: .3 }, uSSS: { value: sss },
+      uClitellum: { value: .3 }, uSSS: { value: sss }, uWet: { value: wet },
       uBodyColor: { value: new THREE.Color('#b7786a').convertSRGBToLinear() },
       uClitellumColor: { value: new THREE.Color('#e4b39c').convertSRGBToLinear() },
     },
@@ -131,12 +144,14 @@ export function createGiantWorm({ shared, follow = .5, dim = .42, desat = .5, li
 
   // Uma passagem: a cabeca parte de (x0, y0) e anda `dir` em x a `speed`,
   // serpenteando devagar em y; o corpo mede `length` e tem `width` maxima.
-  function startRun({ x0, y0, dir = 1, speed = 48, length = 3400, width = 220, seed = 1, time = 0 }) {
+  function startRun({ x0, y0, dir = 1, speed = 34, length = 3400, width = 170, seed = 1, time = 0 }) {
     const rnd = mulberry(seed);
     worm.run = {
       x0, y0, dir, speed, length, width, t0: time,
-      meander: [60 + rnd() * 70, 18 + rnd() * 16, rnd() * TAU, 25 + rnd() * 40, 35 + rnd() * 30, rnd() * TAU],
-      periWaves: 2.2 + rnd() * 1.2, periSpeed: .22 + rnd() * .1, periAmp: .14 + rnd() * .05, periAxial: 8 + rnd() * 5,
+      // gigantes em camera lenta: a frequencia dos movimentos escala com
+      // 1/sqrt(tamanho) — serpenteio de 35-80 s, peristalse a 0,11-0,15 Hz
+      meander: [60 + rnd() * 70, 35 + rnd() * 25, rnd() * TAU, 25 + rnd() * 40, 55 + rnd() * 25, rnd() * TAU],
+      periWaves: 2.2 + rnd() * 1.2, periSpeed: .11 + rnd() * .04, periAmp: .14 + rnd() * .05, periAxial: 8 + rnd() * 5,
       clitellum: .27 + rnd() * .06,
       // duracao total: o corpo inteiro precisa passar
       duration: (length + 2400) / speed,
@@ -163,9 +178,12 @@ export function createGiantWorm({ shared, follow = .5, dim = .42, desat = .5, li
     const head = cap(u, .055, 1.0);
     const tail = cap(1 - u, .11, .8);
     const belly = 1 - .2 * Math.pow(Math.max(0, (u - .3) / .7), 1.5);   // afina devagar para tras
-    const saddle = 1 + .12 * Math.exp(-Math.pow((u - clit) / .03, 2));  // clitelo engrossa
+    const saddle = 1 + .22 * saddleAt(u, clit);  // clitelo: sela dilatada
     return head * tail * belly * saddle;
   }
+  // perfil do clitelo ao longo do corpo (0..1), um pouco mais largo que o
+  // realce de cor do shader
+  function saddleAt(u, clit) { return Math.exp(-Math.pow((u - clit) / .036, 2)); }
 
   function update(dt, time) {
     const run = worm.run;
@@ -188,8 +206,11 @@ export function createGiantWorm({ shared, follow = .5, dim = .42, desat = .5, li
       const phase = TAU * (u * run.periWaves - run.periSpeed * t);
       const compress = Math.cos(phase);          // >0 onde o corpo esta contraido
       const s = u * run.length + run.periAxial * Math.sin(phase);
-      const [x, y] = headAt(run, t - s / run.speed);
+      let [x, y] = headAt(run, t - s / run.speed);
       const w = run.width * profile(u, run.clitellum) * (1 + run.periAmp * compress);
+      // a sela e dorsal: o volume extra do clitelo sai para cima (o ventre
+      // continua reto), deslocando o eixo da fita nesse trecho
+      y -= run.width * .11 * saddleAt(u, run.clitellum);
       appendRibbonNode(data, strand, { x, y: -y, width: w, born: -1000, kind: 0, along: s });
       // o campo `info.y` guarda u para o shader (o ribbon escreve `born` ai)
       const v = data.vertices - 2;
