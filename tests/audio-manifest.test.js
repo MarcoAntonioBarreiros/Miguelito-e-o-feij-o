@@ -208,13 +208,13 @@ test('todos os arquivos declarados existem no disco', () => {
 
 const biologicas = Object.values(BIOLOGICAL_TRACKS);
 
-test('o Pacote 04 declara exatamente 40 faixas', () => {
-  assert.equal(biologicas.length, 40);
+test('o Pacote 04 declara exatamente 40 faixas (+2 loops da minhoca gigante)', () => {
+  assert.equal(biologicas.length, 42);
 });
 
 test('os 40 IDs do Pacote 04 são únicos e não colidem com o núcleo', () => {
   const ids = biologicas.map(track => track.id);
-  assert.equal(new Set(ids).size, 40);
+  assert.equal(new Set(ids).size, 42);
   // Cada ID sobreviveu ao merge em AUDIO_TRACKS — uma colisão com uma faixa do
   // Pacote 01/02 apagaria silenciosamente uma das duas.
   for (const track of biologicas) {
@@ -224,7 +224,7 @@ test('os 40 IDs do Pacote 04 são únicos e não colidem com o núcleo', () => {
 
 test('o Pacote 04 tem 28 efeitos pontuais e 12 loops', () => {
   assert.equal(biologicas.filter(track => track.kind === 'fx').length, 28);
-  assert.equal(biologicas.filter(track => track.kind === 'loop').length, 12);
+  assert.equal(biologicas.filter(track => track.kind === 'loop').length, 14);
 });
 
 test('todo arquivo loop_* é kind loop com loop true', () => {
@@ -301,14 +301,14 @@ test('nenhuma faixa do Pacote 04 é pré-carregada no primeiro quadro', () => {
 
 test('os grupos de preload cobrem as 40 faixas, sem sobra nem repetição', () => {
   const agrupadas = Object.values(BIOLOGICAL_AUDIO_GROUPS).flat();
-  assert.equal(agrupadas.length, 40);
-  assert.equal(new Set(agrupadas).size, 40);
+  assert.equal(agrupadas.length, 42);
+  assert.equal(new Set(agrupadas).size, 42);
   for (const id of agrupadas) {
     assert.ok(BIOLOGICAL_TRACKS[id], `${id}: grupo aponta para faixa inexistente`);
   }
   assert.deepEqual(
     Object.keys(BIOLOGICAL_AUDIO_GROUPS).sort(),
-    ['azospirillum', 'bacillus', 'mycorrhiza', 'phosphate', 'pseudomonas', 'rhizobium', 'trichoderma'],
+    ['azospirillum', 'bacillus', 'giantWorm', 'mycorrhiza', 'phosphate', 'pseudomonas', 'rhizobium', 'trichoderma'],
   );
 });
 
@@ -319,9 +319,9 @@ test('os grupos de preload cobrem as 40 faixas, sem sobra nem repetição', () =
 const interacoes = Object.values(INTERACTION_TRACKS);
 
 test('o Pacote 03 declara exatamente 10 faixas, com IDs únicos', () => {
-  assert.equal(interacoes.length, 10);
+  assert.equal(interacoes.length, 12);
   const ids = interacoes.map(track => track.id);
-  assert.equal(new Set(ids).size, 10);
+  assert.equal(new Set(ids).size, 12);
   for (const track of interacoes) {
     assert.equal(AUDIO_TRACKS[track.id], track, `${track.id}: sobrescrito no merge`);
   }
@@ -372,9 +372,9 @@ test('a rotação de coleta tem as três variações, na ordem', () => {
 
 test('o Pacote 04 não foi alterado pelo Pacote 03', () => {
   // Contagem, tipos e ganhos das 40 faixas continuam como estavam.
-  assert.equal(Object.keys(BIOLOGICAL_TRACKS).length, 40);
+  assert.equal(Object.keys(BIOLOGICAL_TRACKS).length, 42);
   assert.equal(biologicas.filter(track => track.kind === 'fx').length, 28);
-  assert.equal(biologicas.filter(track => track.kind === 'loop').length, 12);
+  assert.equal(biologicas.filter(track => track.kind === 'loop').length, 14);
   for (const track of biologicas) {
     assert.equal(track.preload, 'group', `${track.id}: preload do Pacote 04 mudou`);
   }

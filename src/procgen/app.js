@@ -34,6 +34,7 @@ import { applyPhaseLabResources } from './phase-lab-config.js';
 import { createPhaseLabSession } from './phase-lab.js';
 import { updateContextPanel } from './hud-context.js';
 import { computeEcologicalScore } from './ecological-score.js';
+import { GIANT_WORM } from './giant-worm-event.js';
 import { JETPACK_CONFIG, jetpackRechargeBonuses } from '../player-jetpack.js';
 import { initPlayerTuning } from '../render/player-skin-tuning.js';
 import { createSimulator } from './simulator.js';
@@ -832,7 +833,19 @@ const biologicalAudio = createBiologicalAudio({
   getState: () => sim?.state,
 });
 
-sim = createSimulator({ audio: gameAudio, biologicalAudio });
+sim = createSimulator({
+  audio: gameAudio,
+  biologicalAudio,
+  giantWorm: {
+    storage: globalThis.localStorage || null,
+    forceAt: (() => {
+      try {
+        const q = new URLSearchParams(window.location.search);
+        return q.has('minhoca') ? Math.max(1, Number(q.get('minhoca')) || 8) : null;
+      } catch { return null; }
+    })(),
+  },
+});
 const campaign = createCampaign(phaseLab.enabled ? phaseLab.config.seed : undefined, { storage: campaignStorage });
 if (phaseLab.enabled) phaseLab.configureCampaign(campaign);
 sim.state.campaign = campaign;
@@ -1720,7 +1733,14 @@ function buildPhaseReport() {
     objectiveResults,
     // nota nova (0-100), moedas e o porque
     score: result.score,
-    coinsEarned: result.coinsEarned,
+    // Minhoca gigante vista nesta fase: bonus de colheita (+50 % de moedas).
+    // Solo vivo rende mais — e a crianca liga a aparicao ao premio.
+    coinsEarned: sim.state.giantWorm?.seen
+      ? Math.round(result.coinsEarned * GIANT_WORM.coinBonus)
+      : result.coinsEarned,
+    giantWormBonus: sim.state.giantWorm?.seen
+      ? Math.round(result.coinsEarned * GIANT_WORM.coinBonus) - result.coinsEarned
+      : 0,
     plantState: result.plantState,
     summaryLabel: result.summaryLabel,
     hint: result.hint,
@@ -2647,6 +2667,7 @@ function updateEventParticles(dt, frozen) {
 // alternar na borda.
 let calmMusicOn = false;
 let calmMusicTimer = 0;
+let wormMusicOn = false;
 function updateCalmMusic(dt) {
   const st = sim.state;
   const p = st.player;
@@ -2655,10 +2676,17 @@ function updateCalmMusic(dt) {
     : 0;
   const want = calmMusicOn ? level > .15 : level > .55;
   calmMusicTimer = want === calmMusicOn ? 0 : calmMusicTimer + dt;
+  // Minhoca gigante: a partir da aparicao o tema dela E a musica da fase (inteira,
+  // em loop, ate a fase acabar) e passa por cima da calmaria.
+  const wormTheme = Boolean(st.giantWorm?.musicOn) && st.gameState === 'play';
+  if (wormTheme !== wormMusicOn) {
+    wormMusicOn = wormTheme;
+    gameAudio.setMusicOverride?.(wormMusicOn ? 'musicGiantWorm' : (calmMusicOn ? 'musicCalmaria' : null));
+  }
   if (calmMusicTimer >= (want ? .6 : 1.8)) {
     calmMusicOn = want;
     calmMusicTimer = 0;
-    gameAudio.setMusicOverride?.(calmMusicOn ? 'musicCalmaria' : null);
+    if (!wormMusicOn) gameAudio.setMusicOverride?.(calmMusicOn ? 'musicCalmaria' : null);
   }
 }
 

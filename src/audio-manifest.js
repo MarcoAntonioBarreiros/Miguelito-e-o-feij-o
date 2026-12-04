@@ -206,6 +206,17 @@ const CORE_TRACKS = Object.freeze({
     defaultGain: 1,
     preload: 'metadata',
   }),
+  // Tema da minhoca gigante ("The Weight of Silence", de Marco, inteira): a
+  // partir da aparicao vira a musica da fase e repete do inicio ate a fase
+  // acabar (giant-worm-event). Tem prioridade sobre a calmaria.
+  musicGiantWorm: Object.freeze({
+    id: 'musicGiantWorm',
+    src: `${MUSIC}music_giant_worm_the_weight_of_silence_loop.ogg`,
+    kind: 'music',
+    loop: true,
+    defaultGain: .9,
+    preload: 'metadata',
+  }),
 
   // ---- Ambiente (camadas contínuas, nunca reiniciadas por fase) -----------
   ambienceCaveBase: Object.freeze({
@@ -378,6 +389,9 @@ const CRITICAL_DELIVERY = new Set([
   // uma inoculação ou um checkpoint não pode ficar mudo porque o buffer atrasou.
   'exudateRelease', 'microbeDiscovery', 'microbeRecruitment',
   'inoculationPlace', 'colonyEstablished', 'checkpointActivation',
+  // A minhoca acontece uma vez por fase: o pressagio nao pode sumir por
+  // buffer atrasado.
+  'giantWormRumble', 'giantWormSoilBurst',
 ]);
 
 // Quanto tempo um pedido crítico espera pelo próprio buffer.
@@ -398,6 +412,10 @@ const BIOLOGICAL_TRACK_DEFS = [
   ['nitrogenFixationActive', 'loop_nitrogen_fixation_active', 'loop', 0.11, 'rhizobium'],
   ['nitrogenRootGrowth', 'loop_nitrogen_root_growth', 'loop', 0.20, 'rhizobium'],
   ['nitrogenRootComplete', 'fx_nitrogen_root_complete', 'fx', 0.58, 'rhizobium'],
+
+  // ---- Minhoca gigante (evento; loops tocam inteiros, sem corte) ----------
+  ['giantWormBody', 'loop_giant_worm_body', 'loop', 0.70, 'giantWorm'],
+  ['giantWormSoilTrickle', 'loop_giant_worm_soil_trickle', 'loop', 0.45, 'giantWorm'],
 
   // ---- Azospirillum e raízes laterais -------------------------------------
   ['azospirillumRootGrowthStart', 'fx_azospirillum_root_growth_start', 'fx', 0.42, 'azospirillum'],
@@ -483,6 +501,10 @@ const INTERACTION_TRACK_DEFS = [
   ['inoculationPlace', 'fx_inoculation_place', 1.00],
   ['colonyEstablished', 'fx_colony_established', 0.95],
   ['checkpointActivation', 'fx_checkpoint_activation', 1.00],
+  // Minhoca gigante (evento compartilhado): sub-grave do pressagio/tremor
+  // (`minhoca_3`, 15 s, inteiro) e graos caindo no tremor (`graos_3`, 8 s).
+  ['giantWormRumble', 'fx_giant_worm_rumble', 1.00],
+  ['giantWormSoilBurst', 'fx_giant_worm_soil_burst', 0.80],
 ];
 
 export const INTERACTION_TRACKS = Object.freeze(Object.fromEntries(
@@ -587,6 +609,7 @@ export const BIOLOGICAL_LOOP_LIMITS = Object.freeze({
 
 // Quem sobrevive quando o teto global é atingido. Maior vence.
 export const BIOLOGICAL_LOOP_PRIORITY = Object.freeze({
+  'giant-worm': 9,
   'phosphate-charge': 8,
   'mycorrhiza-bridge': 7,
   'nitrogen-root-growth': 7,

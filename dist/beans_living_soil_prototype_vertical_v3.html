@@ -1165,7 +1165,7 @@ html.tutorial-open .phase-lab-toggle, html.tutorial-open .phase-lab { display: n
   </div>
 
   <script>
-window.__BEANS_BUILD__ = {"commit":"4abdf00","subject":"Abastecimento dos portões do diretor: reserva de nuvem + dica, sem fallb","builtAt":"2026-12-04 19:45"};
+window.__BEANS_BUILD__ = {"commit":"a071888","subject":"Sala torre do diretor: escada viva no alcance máximo + salto duplo, 1 po","builtAt":"2026-12-04 22:29"};
 (() => {
 'use strict';
 const __modules = {
@@ -1193,6 +1193,7 @@ const { applyPhaseLabResources } = __require("src/procgen/phase-lab-config.js");
 const { createPhaseLabSession } = __require("src/procgen/phase-lab.js");
 const { updateContextPanel } = __require("src/procgen/hud-context.js");
 const { computeEcologicalScore } = __require("src/procgen/ecological-score.js");
+const { GIANT_WORM } = __require("src/procgen/giant-worm-event.js");
 const { JETPACK_CONFIG, jetpackRechargeBonuses } = __require("src/player-jetpack.js");
 const { initPlayerTuning } = __require("src/render/player-skin-tuning.js");
 const { createSimulator } = __require("src/procgen/simulator.js");
@@ -1967,7 +1968,19 @@ const biologicalAudio = createBiologicalAudio({
   getState: () => sim?.state,
 });
 
-sim = createSimulator({ audio: gameAudio, biologicalAudio });
+sim = createSimulator({
+  audio: gameAudio,
+  biologicalAudio,
+  giantWorm: {
+    storage: globalThis.localStorage || null,
+    forceAt: (() => {
+      try {
+        const q = new URLSearchParams(window.location.search);
+        return q.has('minhoca') ? Math.max(1, Number(q.get('minhoca')) || 8) : null;
+      } catch { return null; }
+    })(),
+  },
+});
 const campaign = createCampaign(phaseLab.enabled ? phaseLab.config.seed : undefined, { storage: campaignStorage });
 if (phaseLab.enabled) phaseLab.configureCampaign(campaign);
 sim.state.campaign = campaign;
@@ -2855,7 +2868,14 @@ function buildPhaseReport() {
     objectiveResults,
     // nota nova (0-100), moedas e o porque
     score: result.score,
-    coinsEarned: result.coinsEarned,
+    // Minhoca gigante vista nesta fase: bonus de colheita (+50 % de moedas).
+    // Solo vivo rende mais — e a crianca liga a aparicao ao premio.
+    coinsEarned: sim.state.giantWorm?.seen
+      ? Math.round(result.coinsEarned * GIANT_WORM.coinBonus)
+      : result.coinsEarned,
+    giantWormBonus: sim.state.giantWorm?.seen
+      ? Math.round(result.coinsEarned * GIANT_WORM.coinBonus) - result.coinsEarned
+      : 0,
     plantState: result.plantState,
     summaryLabel: result.summaryLabel,
     hint: result.hint,
@@ -3782,6 +3802,7 @@ function updateEventParticles(dt, frozen) {
 // alternar na borda.
 let calmMusicOn = false;
 let calmMusicTimer = 0;
+let wormMusicOn = false;
 function updateCalmMusic(dt) {
   const st = sim.state;
   const p = st.player;
@@ -3790,10 +3811,17 @@ function updateCalmMusic(dt) {
     : 0;
   const want = calmMusicOn ? level > .15 : level > .55;
   calmMusicTimer = want === calmMusicOn ? 0 : calmMusicTimer + dt;
+  // Minhoca gigante: a partir da aparicao o tema dela E a musica da fase (inteira,
+  // em loop, ate a fase acabar) e passa por cima da calmaria.
+  const wormTheme = Boolean(st.giantWorm?.musicOn) && st.gameState === 'play';
+  if (wormTheme !== wormMusicOn) {
+    wormMusicOn = wormTheme;
+    gameAudio.setMusicOverride?.(wormMusicOn ? 'musicGiantWorm' : (calmMusicOn ? 'musicCalmaria' : null));
+  }
   if (calmMusicTimer >= (want ? .6 : 1.8)) {
     calmMusicOn = want;
     calmMusicTimer = 0;
-    gameAudio.setMusicOverride?.(calmMusicOn ? 'musicCalmaria' : null);
+    if (!wormMusicOn) gameAudio.setMusicOverride?.(calmMusicOn ? 'musicCalmaria' : null);
   }
 }
 
@@ -8402,6 +8430,7 @@ const { createAzospirillumRootGrowth } = __require("src/procgen/azospirillum-roo
 const { createAzospirillumRootSafety } = __require("src/procgen/azospirillum-root-safety.js");
 const { createRenewableExudates } = __require("src/procgen/renewable-exudates.js");
 const { createRouteGateHints } = __require("src/procgen/route-gate-supply.js");
+const { createGiantWormEvent } = __require("src/procgen/giant-worm-event.js");
 const { updateExudateBudding } = __require("src/procgen/exudate-budding.js");
 const { createAzospirillumNitrogen } = __require("src/procgen/azospirillum-nitrogen.js");
 const { createMeloidogyneLifecycle } = __require("src/procgen/meloidogyne-lifecycle.js");
@@ -8464,6 +8493,9 @@ function restoreExudatesAhead(level, fromX) {
 function createSimulator({
   audio: audioController = null,
   biologicalAudio: biologicalAudioController = null,
+  // Minhoca gigante: `?minhoca=N` forca a aparicao em N segundos de fase
+  // (teste); `storage` guarda a garantia entre fases.
+  giantWorm: giantWormOptions = {},
 } = {}) {
   const state = {
     time: 0,
@@ -8668,6 +8700,14 @@ function createSimulator({
   // Portao do diretor fechado sem o organismo: a dica nomeia o que falta e
   // onde esta a nuvem mais proxima (reserva + dica, sem fallback).
   const routeGateHints = createRouteGateHints({ state, inoculants: beneficialInoculants });
+  // Minhoca gigante (evento compartilhado 2D/2,5D): decide, avanca os
+  // estagios e publica `state.giantWorm`; audio pelas fachadas de `entities`.
+  const giantWormEvent = createGiantWormEvent({
+    state,
+    entities,
+    storage: giantWormOptions.storage ?? null,
+    forceAt: giantWormOptions.forceAt ?? null,
+  });
 
   // Um unico item selecionado por vez decide quem responde ao E: cada sistema
   // consulta a selecao antes de agir, em vez de disputar a tecla por ordem.
@@ -8845,6 +8885,7 @@ function createSimulator({
       inoculumSelection,
     });
     routeGateHints.update(dt);
+    giantWormEvent.update(dt);
     // Depois dos renováveis: o que brotou neste quadro já entra pendente.
     updateExudateBudding(state, dt);
     // Depois de `gameplay.update`, que e quem expira as nuvens: a leitura tem
@@ -14529,6 +14570,17 @@ const CORE_TRACKS = Object.freeze({
     defaultGain: 1,
     preload: 'metadata',
   }),
+  // Tema da minhoca gigante ("The Weight of Silence", de Marco, inteira): a
+  // partir da aparicao vira a musica da fase e repete do inicio ate a fase
+  // acabar (giant-worm-event). Tem prioridade sobre a calmaria.
+  musicGiantWorm: Object.freeze({
+    id: 'musicGiantWorm',
+    src: `${MUSIC}music_giant_worm_the_weight_of_silence_loop.ogg`,
+    kind: 'music',
+    loop: true,
+    defaultGain: .9,
+    preload: 'metadata',
+  }),
 
   // ---- Ambiente (camadas contínuas, nunca reiniciadas por fase) -----------
   ambienceCaveBase: Object.freeze({
@@ -14701,6 +14753,9 @@ const CRITICAL_DELIVERY = new Set([
   // uma inoculação ou um checkpoint não pode ficar mudo porque o buffer atrasou.
   'exudateRelease', 'microbeDiscovery', 'microbeRecruitment',
   'inoculationPlace', 'colonyEstablished', 'checkpointActivation',
+  // A minhoca acontece uma vez por fase: o pressagio nao pode sumir por
+  // buffer atrasado.
+  'giantWormRumble', 'giantWormSoilBurst',
 ]);
 
 // Quanto tempo um pedido crítico espera pelo próprio buffer.
@@ -14721,6 +14776,10 @@ const BIOLOGICAL_TRACK_DEFS = [
   ['nitrogenFixationActive', 'loop_nitrogen_fixation_active', 'loop', 0.11, 'rhizobium'],
   ['nitrogenRootGrowth', 'loop_nitrogen_root_growth', 'loop', 0.20, 'rhizobium'],
   ['nitrogenRootComplete', 'fx_nitrogen_root_complete', 'fx', 0.58, 'rhizobium'],
+
+  // ---- Minhoca gigante (evento; loops tocam inteiros, sem corte) ----------
+  ['giantWormBody', 'loop_giant_worm_body', 'loop', 0.70, 'giantWorm'],
+  ['giantWormSoilTrickle', 'loop_giant_worm_soil_trickle', 'loop', 0.45, 'giantWorm'],
 
   // ---- Azospirillum e raízes laterais -------------------------------------
   ['azospirillumRootGrowthStart', 'fx_azospirillum_root_growth_start', 'fx', 0.42, 'azospirillum'],
@@ -14806,6 +14865,10 @@ const INTERACTION_TRACK_DEFS = [
   ['inoculationPlace', 'fx_inoculation_place', 1.00],
   ['colonyEstablished', 'fx_colony_established', 0.95],
   ['checkpointActivation', 'fx_checkpoint_activation', 1.00],
+  // Minhoca gigante (evento compartilhado): sub-grave do pressagio/tremor
+  // (`minhoca_3`, 15 s, inteiro) e graos caindo no tremor (`graos_3`, 8 s).
+  ['giantWormRumble', 'fx_giant_worm_rumble', 1.00],
+  ['giantWormSoilBurst', 'fx_giant_worm_soil_burst', 0.80],
 ];
 
 const INTERACTION_TRACKS = Object.freeze(Object.fromEntries(
@@ -14910,6 +14973,7 @@ const BIOLOGICAL_LOOP_LIMITS = Object.freeze({
 
 // Quem sobrevive quando o teto global é atingido. Maior vence.
 const BIOLOGICAL_LOOP_PRIORITY = Object.freeze({
+  'giant-worm': 9,
   'phosphate-charge': 8,
   'mycorrhiza-bridge': 7,
   'nitrogen-root-growth': 7,
@@ -29065,6 +29129,291 @@ function createRouteGateHints({ state, inoculants } = {}) {
   return { update, pendingRouteGate: () => pendingRouteGate(state.level, { playerX: state.player?.x ?? 0, inoculants }) };
 }
 Object.assign(__exports, { ROUTE_GATE_ORGANISM, SUPPLY_LEAD_MIN_CHUNKS, SUPPLY_LEAD_MAX_CHUNKS, suppliedRouteGates, nearestSupplyDistance, ensureOrganismsBeforeRouteGates, routeGateOpen, colonyOfOrganismOnHost, followerOfOrganism, pendingRouteGate, createRouteGateHints });
+},
+"src/procgen/giant-worm-event.js": (__exports, __require) => {
+// A MINHOCA GIGANTE — evento compartilhado (2D e 2,5D)
+// =====================================================
+//
+// Decisao (Marco, 4/dez/2026): a minhoca tem funcao e tem pistas, e nada
+// escrito — a crianca percebe e fica maravilhada.
+//
+//   FUNCAO   bioindicadora de solo vivo: aparece quando a pontuacao ecologica
+//            da fase se sustenta alta (quem cuida do solo "ganha" o evento) e
+//            rende bonus de colheita (+50 % de moedas na fase em que apareceu).
+//   PISTAS   em sequencia, como no cinema (a baleia e anunciada pelos peixes):
+//              pressagio  o fundo esvazia (camada de biologia some / plancton
+//                         some), sub-grave crescendo (`minhoca_3`, inteiro);
+//              tremor     micro-tremor de camera, graos caindo dos torroes,
+//                         Miguelito parado vira para o lado de onde ela vem,
+//                         vibracao no celular, `graos_3` uma vez;
+//              passagem   ela atravessa o fundo; `minhoca_2` + `graos_2` em
+//                         loop (inteiros), a musica vira o tema dela ("The
+//                         Weight of Silence", inteira, em loop ate o fim da
+//                         fase);
+//              rastro     coprolitos pastel no solo do fundo, esmaecendo.
+//
+// Este modulo e a verdade do evento: decide SE e QUANDO, avanca os estagios e
+// publica `state.giantWorm` para os renderizadores (silhueta 2D, corpo GL) e
+// para o app (musica, relatorio). Nao desenha, nao toca musica — so pede.
+//
+// Nada aqui consome o RNG do nivel: a semente e propria (`${seed}:minhoca`).
+const { createRandom } = __require("src/procgen/random.js");
+const GIANT_WORM = Object.freeze({
+  minPhaseSeconds: 25,       // a fase precisa estar em andamento
+  scoreThreshold: .6,        // pontuacao ecologica que define "solo vivo"
+  scoreHoldSeconds: 10,      // ... sustentada por este tempo
+  chance: .35,               // raridade entre fases elegiveis
+  guaranteeByPhase: 7,       // quem chegou aqui com solo vivo e nunca viu, ve
+  omenSeconds: 11,           // `minhoca_3` sobe por ~11 s ...
+  tremorSeconds: 4,          // ... sustenta ~3 s e corta: a cabeca entra
+  trailSeconds: 30,
+  coinBonus: 1.5,            // moedas da colheita x1,5 na fase em que apareceu
+  storageKey: 'mig.giantWorm',
+  // corpo (mesmos numeros da minhoca 2,5D aprovada)
+  speedRange: [30, 38],
+  lengthRange: [3200, 4400],
+  widthRange: [150, 195],
+});
+
+const STAGES = Object.freeze(['idle', 'omen', 'tremor', 'passage', 'trail', 'done']);
+const GIANT_WORM_STAGES = STAGES;
+
+function readMemo(storage) {
+  let memo = { lastPhase: -99, count: 0 };
+  try {
+    const raw = storage?.getItem?.(GIANT_WORM.storageKey);
+    if (raw) memo = { ...memo, ...JSON.parse(raw) };
+  } catch { /* sem storage */ }
+  return memo;
+}
+
+function writeMemo(storage, memo) {
+  try { storage?.setItem?.(GIANT_WORM.storageKey, JSON.stringify(memo)); } catch { /* sem storage */ }
+}
+
+// Plano da fase: elegivel ou nao, e o corpo. Deterministico pela semente.
+function planGiantWorm({ seedValue = '', phase = 1, storage = null, forceAt = null, chance = GIANT_WORM.chance } = {}) {
+  const rnd = createRandom(`${seedValue}:minhoca:p${phase}`);
+  const roll = rnd();
+  const memo = readMemo(storage);
+  const guaranteed = memo.count === 0 && phase >= GIANT_WORM.guaranteeByPhase;
+  const forced = Number.isFinite(forceAt);
+  const eligible = forced || guaranteed || roll < chance;
+  const r = rnd();
+  const body = {
+    dir: rnd() < .62 ? 1 : -1,
+    yFrac: (rnd() - .5) * .35,
+    speed: GIANT_WORM.speedRange[0] + r * (GIANT_WORM.speedRange[1] - GIANT_WORM.speedRange[0]),
+    length: GIANT_WORM.lengthRange[0] + r * (GIANT_WORM.lengthRange[1] - GIANT_WORM.lengthRange[0]),
+    width: GIANT_WORM.widthRange[0] + rnd() * (GIANT_WORM.widthRange[1] - GIANT_WORM.widthRange[0]),
+    seed: Math.floor(rnd() * 1e9),
+  };
+  return { eligible, forced, forceAt: forced ? forceAt : null, guaranteed, ...body, memo };
+}
+
+function createGiantWormEvent({
+  state,
+  entities = null,
+  storage = null,
+  forceAt = null,
+  seedValue = null,
+  navigatorRef = (typeof navigator !== 'undefined' ? navigator : null),
+} = {}) {
+  let level = null;
+  let plan = null;
+  let held = 0;
+  let grainTimer = 0;
+  let breathe = 0;
+
+  function publish(patch) {
+    state.giantWorm = { ...(state.giantWorm || {}), ...patch };
+    return state.giantWorm;
+  }
+
+  function reset() {
+    level = state.level || null;
+    held = 0;
+    grainTimer = 0;
+    breathe = 0;
+    const phase = Number(state.campaign?.phase) || 0;
+    const seed = seedValue ?? level?.seed ?? level?.phaseTitle ?? 'rizosfera';
+    plan = planGiantWorm({ seedValue: String(seed), phase, storage, forceAt });
+    publish({
+      stage: 'idle',
+      t: 0,
+      stageDuration: 0,
+      eligible: plan.eligible,
+      forced: plan.forced,
+      dir: plan.dir,
+      yFrac: plan.yFrac,
+      speed: plan.speed,
+      length: plan.length,
+      width: plan.width,
+      seed: plan.seed,
+      seen: false,
+      musicOn: false,
+      startCameraX: 0,
+      headProgress: 0,
+      bodyProgress: 0,
+      visible: 0,
+      backgroundFade: 0,
+      casts: [],
+      vibrated: false,
+    });
+  }
+
+  function enter(stage) {
+    const gw = state.giantWorm;
+    const durations = {
+      omen: GIANT_WORM.omenSeconds,
+      tremor: GIANT_WORM.tremorSeconds,
+      passage: passageSeconds(gw),
+      trail: GIANT_WORM.trailSeconds,
+      done: Infinity,
+    };
+    publish({ stage, t: 0, stageDuration: durations[stage] ?? 0 });
+    if (stage === 'omen') {
+      entities?.interactionFx?.('giantWormRumble', { gain: 1, instanceId: 'minhoca' });
+    } else if (stage === 'tremor') {
+      entities?.interactionFx?.('giantWormSoilBurst', { gain: 1, instanceId: 'minhoca' });
+      vibrate([180, 90, 180, 90, 260]);
+    } else if (stage === 'passage') {
+      publish({ seen: true, musicOn: true, startCameraX: state.cameraX || 0 });
+      entities?.audio?.startLoop?.('giant-worm:body', 'giantWormBody', { gain: 1, protect: true });
+      entities?.audio?.startLoop?.('giant-worm:soil', 'giantWormSoilTrickle', { gain: .7, protect: true });
+      const memo = plan?.memo || readMemo(storage);
+      writeMemo(storage, { lastPhase: Number(state.campaign?.phase) || 0, count: (memo.count || 0) + 1 });
+    } else if (stage === 'trail') {
+      entities?.audio?.stopLoop?.('giant-worm:body', { fade: 4 });
+      entities?.audio?.stopLoop?.('giant-worm:soil', { fade: 2 });
+      publish({ casts: makeCasts(state.giantWorm) });
+    }
+  }
+
+  // Tempo da travessia: o corpo inteiro passa pela tela (mesma conta do 2,5D:
+  // comprimento + folga de ~duas telas, na velocidade dela).
+  function passageSeconds(gw) {
+    const screen = Number(state.visibleWorldWidth) || 1280;
+    return (gw.length + screen * 1.9) / Math.max(1, gw.speed);
+  }
+
+  // Coprolitos: 6-10 pontos no solo do fundo, ao longo de onde ela passou
+  // (fracoes da largura da tela; o renderizador resolve a posicao).
+  function makeCasts(gw) {
+    const rnd = createRandom(`minhoca-rastro:${gw.seed}`);
+    const n = 6 + Math.floor(rnd() * 5);
+    const casts = [];
+    for (let i = 0; i < n; i++) {
+      casts.push({ xFrac: rnd(), yFrac: gw.yFrac + (rnd() - .5) * .12 + .08, r: 2 + rnd() * 2.5, phase: rnd() * Math.PI * 2 });
+    }
+    return casts;
+  }
+
+  function vibrate(pattern) {
+    const gw = state.giantWorm;
+    if (gw.vibrated) return;
+    try { navigatorRef?.vibrate?.(pattern); } catch { /* sem vibracao */ }
+    publish({ vibrated: true });
+  }
+
+  // Graos se soltando do teto/fundo dos torroes visiveis (particulas comuns do
+  // nivel, com gravidade). Poucas por segundo: desempenho e requisito.
+  function dropGrains(dt, rate) {
+    grainTimer += dt * rate;
+    if (grainTimer < 1) return;
+    grainTimer -= 1;
+    const particles = level?.particles;
+    if (!particles) return;
+    const camX = state.cameraX || 0;
+    const camY = state.cameraY || 0;
+    const vw = Number(state.visibleWorldWidth) || 1280;
+    const vh = Number(state.visibleWorldHeight) || 720;
+    const soils = (level.platforms || []).filter(p => (
+      p.type === 'soil' && p.x + p.w > camX && p.x < camX + vw && p.y + p.h > camY - 40 && p.y < camY + vh
+    ));
+    if (!soils.length) return;
+    const p = soils[Math.floor(Math.random() * soils.length)];
+    const count = 1 + Math.floor(Math.random() * 2);
+    for (let i = 0; i < count; i++) {
+      particles.push({
+        x: p.x + 6 + Math.random() * Math.max(1, p.w - 12),
+        y: p.y + p.h - 1,
+        vx: (Math.random() - .5) * 14,
+        vy: 10 + Math.random() * 30,
+        r: .8 + Math.random() * 1.3,
+        color: Math.random() < .5 ? 'rgba(150,118,84,.9)' : 'rgba(112,86,60,.9)',
+        life: .5 + Math.random() * .5,
+        max: 1,
+      });
+    }
+  }
+
+  // Miguelito parado vira para o lado de onde ela vem (a camera acompanha de
+  // leve, pelo look-ahead). Correndo, nao se mexe no controle do jogador.
+  function lookToward(dir) {
+    const player = state.player;
+    if (!player || !player.onGround || Math.abs(player.vx || 0) > 8) return;
+    player.facing = dir;
+  }
+
+  function update(dt) {
+    if (!state.level) return;
+    if (state.level !== level) reset();
+    if (state.gameState !== 'play') return;
+    const gw = state.giantWorm;
+    const step = Math.max(0, Math.min(.1, Number(dt) || 0));
+
+    if (gw.stage === 'idle') {
+      if (!gw.eligible) return;
+      if (plan?.forced) {
+        if ((state.time || 0) >= plan.forceAt) enter('omen');
+        return;
+      }
+      if ((state.time || 0) < GIANT_WORM.minPhaseSeconds) return;
+      const score = Number(state.level.ecologicalScore) || 0;
+      held = score >= GIANT_WORM.scoreThreshold ? held + step : 0;
+      publish({ held });
+      if (held >= GIANT_WORM.scoreHoldSeconds) enter('omen');
+      return;
+    }
+    if (gw.stage === 'done') return;
+
+    const t = gw.t + step;
+    const k = gw.stageDuration > 0 ? Math.min(1, t / gw.stageDuration) : 1;
+    publish({ t });
+
+    if (gw.stage === 'omen') {
+      // o fundo esvazia ao longo do pressagio
+      publish({ backgroundFade: Math.min(1, t / 5) });
+      if (t >= gw.stageDuration) enter('tremor');
+    } else if (gw.stage === 'tremor') {
+      state.shake = Math.max(state.shake || 0, .07);
+      dropGrains(step, 9);
+      lookToward(-gw.dir); // ela entra pelo lado oposto ao sentido em que anda
+      if (t >= gw.stageDuration) enter('passage');
+    } else if (gw.stage === 'passage') {
+      breathe += step;
+      const pulse = .5 + .5 * Math.sin(breathe * 2.1);
+      state.shake = Math.max(state.shake || 0, .018 + .022 * pulse);
+      dropGrains(step, 1.2 + 2 * pulse);
+      const screen = Number(state.visibleWorldWidth) || 1280;
+      const headX = gw.speed * t;                                    // avanco da cabeca desde a entrada
+      publish({
+        headProgress: Math.min(1, headX / (screen * 1.4)),            // 1 = cabeca saiu da tela
+        bodyProgress: k,                                              // 1 = cauda saiu
+        visible: 1,
+      });
+      if (t >= gw.stageDuration) enter('trail');
+    } else if (gw.stage === 'trail') {
+      publish({ visible: 0, backgroundFade: Math.max(0, 1 - t / 8) });
+      if (t >= gw.stageDuration) enter('done');
+    }
+  }
+
+  reset();
+  return { update, reset, plan: () => plan, stages: STAGES };
+}
+Object.assign(__exports, { GIANT_WORM, GIANT_WORM_STAGES, planGiantWorm, createGiantWormEvent });
 },
 "src/procgen/meloidogyne-lifecycle.js": (__exports, __require) => {
 const { createRandom } = __require("src/procgen/random.js");
@@ -49631,6 +49980,7 @@ function createRenderer({
     parallaxCamera.cameraX = state.cameraX || 0;
     parallaxCamera.cameraY = state.cameraY || 0;
     parallaxCamera.zoom = state.cameraZoom || 1;
+    parallaxCamera.giantWorm = state.giantWorm || null;
     parallaxViewport.width = canvas.width || W;
     parallaxViewport.height = canvas.height || H;
     parallaxBackground.update(necroticDt, parallaxCamera, state.player);
@@ -50910,6 +51260,7 @@ function createRhizosphereBackdrop({
 Object.assign(__exports, { calculateBackdropTiles, createRhizosphereBackdrop });
 },
 "src/render/rhizosphere-parallax.js": (__exports, __require) => {
+const { createGiantWormSilhouette } = __require("src/render/giant-worm-silhouette.js");
 const TAU = Math.PI * 2;
 const TILE_WIDTH = 1440;
 const MIN_CACHE_HEIGHT = 720;
@@ -51376,6 +51727,9 @@ function createRhizosphereParallax({
 } = {}) {
   const seedHash = hashSeed(seed);
   const random = createRandom(seedHash ^ 0x51ed270b);
+  // Minhoca gigante 2D (silhueta na camada profunda); o estado vem em
+  // `camera.giantWorm` (renderer.js copia `state.giantWorm`).
+  const giantWorm = createGiantWormSilhouette({ createCanvas });
   const particles = Array.from({ length: PARTICLE_COUNT }, (_, index) => ({
     x: random() * TILE_WIDTH,
     y: 70 + random() * 570,
@@ -51531,6 +51885,20 @@ function createRhizosphereParallax({
       viewportWidth,
       deepMotion,
     ));
+    // Minhoca gigante: silhueta e coprolitos na camada mais profunda. No 2,5D
+    // ela e um corpo na GPU (ctx.__glGiantWorm), e aqui nao se desenha nada.
+    const gw = camera.giantWorm;
+    if (gw && !ctx.__glGiantWorm && (gw.stage === 'passage' || gw.stage === 'trail')) {
+      const view = { viewportWidth, viewportHeight, cameraX, time: elapsed };
+      R('  fundo/minhoca (silhueta)', () => {
+        ctx.save();
+        resetCanvasState(ctx);
+        ctx.translate(0, cameraY + vertical.deep + deepMotion.y);
+        giantWorm.draw(ctx, gw, view);
+        giantWorm.drawCasts(ctx, gw, view);
+        ctx.restore();
+      });
+    }
     R('  fundo/filamentos', () => drawTiledFilaments(
       ctx,
       deepFilaments,
@@ -51544,16 +51912,24 @@ function createRhizosphereParallax({
     ));
     // No 2,5D com plancton, os organismos do fundo sao corpos na GPU (com
     // profundidade de verdade); a imagem em cache que girava inteira sai.
-    if (!ctx.__glPlankton) R('  fundo/biologia (cache)', () => drawTiled(
-      ctx,
-      biologyCache,
-      cameraX,
-      RHIZOSPHERE_PARALLAX_FACTORS.biology,
-      cameraY,
-      vertical.biology,
-      viewportWidth,
-      biologyMotion,
-    ));
+    // Pressagio da minhoca: a camada de biologia esvazia (o "aquario" quando
+    // entra o predador) e volta no rastro. So um globalAlpha: custo zero.
+    const biologyAlpha = gw ? 1 - Math.max(0, Math.min(1, Number(gw.backgroundFade) || 0)) : 1;
+    if (!ctx.__glPlankton && biologyAlpha > .01) R('  fundo/biologia (cache)', () => {
+      ctx.save();
+      ctx.globalAlpha = biologyAlpha;
+      drawTiled(
+        ctx,
+        biologyCache,
+        cameraX,
+        RHIZOSPHERE_PARALLAX_FACTORS.biology,
+        cameraY,
+        vertical.biology,
+        viewportWidth,
+        biologyMotion,
+      );
+      ctx.restore();
+    });
     // The depth renderer supplies its own dust and narrow illuminated core.
     // Keep the Canvas dust only on targets without that presentation layer.
     if (!ctx.__glDepthParticles) {
@@ -51607,6 +51983,140 @@ function createRhizosphereParallax({
   };
 }
 Object.assign(__exports, { BIOLOGICAL_PARALLAX_KEY, RHIZOSPHERE_PARALLAX_FACTORS, calculateFilamentGeometry, createRhizosphereParallax });
+},
+"src/render/giant-worm-silhouette.js": (__exports, __require) => {
+// Silhueta 2D da minhoca gigante (versao da escola)
+// ==================================================
+//
+// No 2,5D a minhoca e um corpo na GPU (experimental/2_5d/gl/giant-worm.js).
+// Na 2D ela e esta silhueta leitosa na camada mais profunda do paralaxe:
+// cor pastel, bem transparente, peristalse so de espessura (como a aprovada
+// no 2,5D), nada de desfoque por `shadowBlur`/`filter` — o corpo e um disco
+// macio pre-renderizado UMA vez, carimbado ao longo da curva num canvas de
+// trabalho, e esse canvas entra na cena com um unico `globalAlpha`. Custo:
+// ~70 drawImage pequenos + 1 drawImage de tela por quadro, so enquanto ela
+// esta visivel.
+//
+// Quem diz onde ela esta e `state.giantWorm` (giant-worm-event.js): sentido,
+// velocidade, comprimento, largura, tempo de passagem e a camera no instante
+// em que entrou. A cabeca entra pela borda oposta ao sentido e atravessa a
+// tela devagar; a camada tem paralaxe profundo (0,055), entao mover a camera
+// quase nao a move.
+const TAU = Math.PI * 2;
+const SEGMENTS = 72;
+const DISC = 64;
+
+const GIANT_WORM_2D = Object.freeze({
+  alpha: .17,              // transparencia da silhueta inteira
+  color: '232,204,196',    // rosa-bege pastel
+  clitellum: '236,186,178',
+  castColor: 'rgba(214,190,170,.55)',
+  parallax: .055,          // igual ao fundo profundo
+});
+
+function softDisc(createCanvas, rgb) {
+  const canvas = createCanvas?.();
+  if (!canvas) return null;
+  canvas.width = DISC;
+  canvas.height = DISC;
+  const ctx = canvas.getContext?.('2d');
+  if (!ctx) return null;
+  const g = ctx.createRadialGradient(DISC / 2, DISC / 2, 0, DISC / 2, DISC / 2, DISC / 2);
+  g.addColorStop(0, `rgba(${rgb},1)`);
+  g.addColorStop(.55, `rgba(${rgb},.85)`);
+  g.addColorStop(1, `rgba(${rgb},0)`);
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, DISC, DISC);
+  return canvas;
+}
+
+function createGiantWormSilhouette({ createCanvas = null } = {}) {
+  let disc = null;
+  let discClitellum = null;
+  let work = null;
+
+  function ensure(width, height) {
+    if (!disc) disc = softDisc(createCanvas, GIANT_WORM_2D.color);
+    if (!discClitellum) discClitellum = softDisc(createCanvas, GIANT_WORM_2D.clitellum);
+    if (!work) {
+      const canvas = createCanvas?.();
+      const ctx = canvas?.getContext?.('2d');
+      work = ctx ? { canvas, ctx } : null;
+    }
+    if (work && (work.canvas.width !== width || work.canvas.height !== height)) {
+      work.canvas.width = width;
+      work.canvas.height = height;
+    }
+    return Boolean(disc && work);
+  }
+
+  // Posicao da cabeca na tela: entra pela borda oposta ao sentido e anda
+  // `speed` px/s; a camera que se moveu desde a entrada conta com o paralaxe.
+  function headX(gw, viewportWidth, cameraX) {
+    const start = gw.dir > 0 ? -viewportWidth * .35 : viewportWidth * 1.35;
+    return start + gw.dir * gw.speed * gw.t - (cameraX - (gw.startCameraX || 0)) * GIANT_WORM_2D.parallax;
+  }
+
+  function draw(ctx, gw, { viewportWidth, viewportHeight, cameraX = 0, time = 0 } = {}) {
+    if (!gw || gw.stage !== 'passage' || !ensure(Math.ceil(viewportWidth), Math.ceil(viewportHeight))) return false;
+    const hx = headX(gw, viewportWidth, cameraX);
+    // Mais baixa que a GL (que fica em torno do centro da camera): na 2D o
+    // terreno costuma cobrir o meio da tela e o fundo profundo aparece embaixo.
+    const baseY = viewportHeight * (.66 + (gw.yFrac || 0) * .6);
+    const length = gw.length || 3600;
+    const width = (gw.width || 170) * .55;      // mais fina que a GL: e silhueta, nao corpo
+    const step = length / SEGMENTS;
+    const w = work.ctx;
+    w.setTransform(1, 0, 0, 1, 0, 0);
+    w.clearRect(0, 0, work.canvas.width, work.canvas.height);
+    let drew = false;
+    for (let i = 0; i <= SEGMENTS; i++) {
+      const s = i * step;                        // distancia atras da cabeca
+      const u = s / length;                      // 0 cabeca .. 1 cauda
+      const x = hx - gw.dir * s;
+      if (x < -width * 2 || x > viewportWidth + width * 2) continue;
+      // ondulacao lenta do corpo + peristalse so de espessura (nunca gira)
+      const y = baseY + Math.sin(s * .0035 - time * .45 * gw.dir) * 22 + Math.sin(s * .011 + time * .2) * 6;
+      const taper = u < .12 ? .78 + u / .12 * .22 : 1 - .32 * Math.pow(Math.max(0, (u - .3) / .7), 1.4);
+      const peristalsis = 1 + .11 * Math.sin(s * .02 - time * 2.1);
+      const clitellum = Math.exp(-Math.pow((u - .3) / .05, 2));
+      const r = width * taper * peristalsis * (1 + .16 * clitellum);
+      const sprite = clitellum > .4 ? discClitellum : disc;
+      w.drawImage(sprite, x - r, y - r, r * 2, r * 2);
+      drew = true;
+    }
+    if (!drew) return false;
+    ctx.save();
+    ctx.globalAlpha = GIANT_WORM_2D.alpha;
+    ctx.drawImage(work.canvas, 0, 0);
+    ctx.restore();
+    return true;
+  }
+
+  // Coprolitos: pontinhos pastel no solo do fundo, esmaecendo no rastro.
+  function drawCasts(ctx, gw, { viewportWidth, viewportHeight, cameraX = 0, time = 0 } = {}) {
+    if (!gw || !Array.isArray(gw.casts) || !gw.casts.length) return;
+    if (gw.stage !== 'trail') return;
+    const fade = Math.max(0, 1 - gw.t / Math.max(1, gw.stageDuration || 30));
+    if (fade <= 0) return;
+    const shift = (cameraX - (gw.startCameraX || 0)) * GIANT_WORM_2D.parallax;
+    ctx.save();
+    ctx.fillStyle = GIANT_WORM_2D.castColor;
+    for (const cast of gw.casts) {
+      const x = cast.xFrac * viewportWidth - shift;
+      const y = viewportHeight * (.66 + cast.yFrac * .6);
+      const twinkle = .7 + .3 * Math.sin(time * 1.3 + cast.phase);
+      ctx.globalAlpha = fade * twinkle;
+      ctx.beginPath();
+      ctx.arc(x, y, cast.r, 0, TAU);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  return { draw, drawCasts, headX };
+}
+Object.assign(__exports, { GIANT_WORM_2D, createGiantWormSilhouette });
 },
 "src/render/player-afflictions.js": (__exports, __require) => {
 // O que esta grudado no Miguelito, desenhado POR CIMA do corpo (no 2,5D o corpo
@@ -54137,6 +54647,7 @@ function createPhaseResultPanel({ onContinue = () => {}, onFarm = () => {} } = {
         <li class="pr-row pr-row--group"><span>Colheita</span><b>${b.harvest.points}/${b.harvest.max}</b></li>
         ${pillars}
       </ul>
+      ${report.giantWormBonus > 0 ? `<p class="pr-hint pr-hint--worm">A minhoca gigante passou pelo seu solo vivo: +${report.giantWormBonus} moedas de bônus.</p>` : ''}
       ${report.hint ? `<p class="pr-hint">${report.hint}</p>` : ''}
       <p class="pr-total">${!credited ? 'Esta lavoura já tinha sido plantada. '
         : pending > 0 ? `A lavoura está pronta: colha na fazendinha para receber ${pending} moedas.`

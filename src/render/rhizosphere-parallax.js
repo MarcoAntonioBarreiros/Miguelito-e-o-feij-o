@@ -1,3 +1,5 @@
+import { createGiantWormSilhouette } from './giant-worm-silhouette.js';
+
 const TAU = Math.PI * 2;
 const TILE_WIDTH = 1440;
 const MIN_CACHE_HEIGHT = 720;
@@ -466,6 +468,9 @@ export function createRhizosphereParallax({
 } = {}) {
   const seedHash = hashSeed(seed);
   const random = createRandom(seedHash ^ 0x51ed270b);
+  // Minhoca gigante 2D (silhueta na camada profunda); o estado vem em
+  // `camera.giantWorm` (renderer.js copia `state.giantWorm`).
+  const giantWorm = createGiantWormSilhouette({ createCanvas });
   const particles = Array.from({ length: PARTICLE_COUNT }, (_, index) => ({
     x: random() * TILE_WIDTH,
     y: 70 + random() * 570,
@@ -621,6 +626,20 @@ export function createRhizosphereParallax({
       viewportWidth,
       deepMotion,
     ));
+    // Minhoca gigante: silhueta e coprolitos na camada mais profunda. No 2,5D
+    // ela e um corpo na GPU (ctx.__glGiantWorm), e aqui nao se desenha nada.
+    const gw = camera.giantWorm;
+    if (gw && !ctx.__glGiantWorm && (gw.stage === 'passage' || gw.stage === 'trail')) {
+      const view = { viewportWidth, viewportHeight, cameraX, time: elapsed };
+      R('  fundo/minhoca (silhueta)', () => {
+        ctx.save();
+        resetCanvasState(ctx);
+        ctx.translate(0, cameraY + vertical.deep + deepMotion.y);
+        giantWorm.draw(ctx, gw, view);
+        giantWorm.drawCasts(ctx, gw, view);
+        ctx.restore();
+      });
+    }
     R('  fundo/filamentos', () => drawTiledFilaments(
       ctx,
       deepFilaments,
@@ -634,16 +653,24 @@ export function createRhizosphereParallax({
     ));
     // No 2,5D com plancton, os organismos do fundo sao corpos na GPU (com
     // profundidade de verdade); a imagem em cache que girava inteira sai.
-    if (!ctx.__glPlankton) R('  fundo/biologia (cache)', () => drawTiled(
-      ctx,
-      biologyCache,
-      cameraX,
-      RHIZOSPHERE_PARALLAX_FACTORS.biology,
-      cameraY,
-      vertical.biology,
-      viewportWidth,
-      biologyMotion,
-    ));
+    // Pressagio da minhoca: a camada de biologia esvazia (o "aquario" quando
+    // entra o predador) e volta no rastro. So um globalAlpha: custo zero.
+    const biologyAlpha = gw ? 1 - Math.max(0, Math.min(1, Number(gw.backgroundFade) || 0)) : 1;
+    if (!ctx.__glPlankton && biologyAlpha > .01) R('  fundo/biologia (cache)', () => {
+      ctx.save();
+      ctx.globalAlpha = biologyAlpha;
+      drawTiled(
+        ctx,
+        biologyCache,
+        cameraX,
+        RHIZOSPHERE_PARALLAX_FACTORS.biology,
+        cameraY,
+        vertical.biology,
+        viewportWidth,
+        biologyMotion,
+      );
+      ctx.restore();
+    });
     // The depth renderer supplies its own dust and narrow illuminated core.
     // Keep the Canvas dust only on targets without that presentation layer.
     if (!ctx.__glDepthParticles) {

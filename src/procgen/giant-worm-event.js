@@ -1,0 +1,283 @@
+// A MINHOCA GIGANTE — evento compartilhado (2D e 2,5D)
+// =====================================================
+//
+// Decisao (Marco, 4/dez/2026): a minhoca tem funcao e tem pistas, e nada
+// escrito — a crianca percebe e fica maravilhada.
+//
+//   FUNCAO   bioindicadora de solo vivo: aparece quando a pontuacao ecologica
+//            da fase se sustenta alta (quem cuida do solo "ganha" o evento) e
+//            rende bonus de colheita (+50 % de moedas na fase em que apareceu).
+//   PISTAS   em sequencia, como no cinema (a baleia e anunciada pelos peixes):
+//              pressagio  o fundo esvazia (camada de biologia some / plancton
+//                         some), sub-grave crescendo (`minhoca_3`, inteiro);
+//              tremor     micro-tremor de camera, graos caindo dos torroes,
+//                         Miguelito parado vira para o lado de onde ela vem,
+//                         vibracao no celular, `graos_3` uma vez;
+//              passagem   ela atravessa o fundo; `minhoca_2` + `graos_2` em
+//                         loop (inteiros), a musica vira o tema dela ("The
+//                         Weight of Silence", inteira, em loop ate o fim da
+//                         fase);
+//              rastro     coprolitos pastel no solo do fundo, esmaecendo.
+//
+// Este modulo e a verdade do evento: decide SE e QUANDO, avanca os estagios e
+// publica `state.giantWorm` para os renderizadores (silhueta 2D, corpo GL) e
+// para o app (musica, relatorio). Nao desenha, nao toca musica — so pede.
+//
+// Nada aqui consome o RNG do nivel: a semente e propria (`${seed}:minhoca`).
+import { createRandom } from './random.js';
+
+export const GIANT_WORM = Object.freeze({
+  minPhaseSeconds: 25,       // a fase precisa estar em andamento
+  scoreThreshold: .6,        // pontuacao ecologica que define "solo vivo"
+  scoreHoldSeconds: 10,      // ... sustentada por este tempo
+  chance: .35,               // raridade entre fases elegiveis
+  guaranteeByPhase: 7,       // quem chegou aqui com solo vivo e nunca viu, ve
+  omenSeconds: 11,           // `minhoca_3` sobe por ~11 s ...
+  tremorSeconds: 4,          // ... sustenta ~3 s e corta: a cabeca entra
+  trailSeconds: 30,
+  coinBonus: 1.5,            // moedas da colheita x1,5 na fase em que apareceu
+  storageKey: 'mig.giantWorm',
+  // corpo (mesmos numeros da minhoca 2,5D aprovada)
+  speedRange: [30, 38],
+  lengthRange: [3200, 4400],
+  widthRange: [150, 195],
+});
+
+const STAGES = Object.freeze(['idle', 'omen', 'tremor', 'passage', 'trail', 'done']);
+export const GIANT_WORM_STAGES = STAGES;
+
+function readMemo(storage) {
+  let memo = { lastPhase: -99, count: 0 };
+  try {
+    const raw = storage?.getItem?.(GIANT_WORM.storageKey);
+    if (raw) memo = { ...memo, ...JSON.parse(raw) };
+  } catch { /* sem storage */ }
+  return memo;
+}
+
+function writeMemo(storage, memo) {
+  try { storage?.setItem?.(GIANT_WORM.storageKey, JSON.stringify(memo)); } catch { /* sem storage */ }
+}
+
+// Plano da fase: elegivel ou nao, e o corpo. Deterministico pela semente.
+export function planGiantWorm({ seedValue = '', phase = 1, storage = null, forceAt = null, chance = GIANT_WORM.chance } = {}) {
+  const rnd = createRandom(`${seedValue}:minhoca:p${phase}`);
+  const roll = rnd();
+  const memo = readMemo(storage);
+  const guaranteed = memo.count === 0 && phase >= GIANT_WORM.guaranteeByPhase;
+  const forced = Number.isFinite(forceAt);
+  const eligible = forced || guaranteed || roll < chance;
+  const r = rnd();
+  const body = {
+    dir: rnd() < .62 ? 1 : -1,
+    yFrac: (rnd() - .5) * .35,
+    speed: GIANT_WORM.speedRange[0] + r * (GIANT_WORM.speedRange[1] - GIANT_WORM.speedRange[0]),
+    length: GIANT_WORM.lengthRange[0] + r * (GIANT_WORM.lengthRange[1] - GIANT_WORM.lengthRange[0]),
+    width: GIANT_WORM.widthRange[0] + rnd() * (GIANT_WORM.widthRange[1] - GIANT_WORM.widthRange[0]),
+    seed: Math.floor(rnd() * 1e9),
+  };
+  return { eligible, forced, forceAt: forced ? forceAt : null, guaranteed, ...body, memo };
+}
+
+export function createGiantWormEvent({
+  state,
+  entities = null,
+  storage = null,
+  forceAt = null,
+  seedValue = null,
+  navigatorRef = (typeof navigator !== 'undefined' ? navigator : null),
+} = {}) {
+  let level = null;
+  let plan = null;
+  let held = 0;
+  let grainTimer = 0;
+  let breathe = 0;
+
+  function publish(patch) {
+    state.giantWorm = { ...(state.giantWorm || {}), ...patch };
+    return state.giantWorm;
+  }
+
+  function reset() {
+    level = state.level || null;
+    held = 0;
+    grainTimer = 0;
+    breathe = 0;
+    const phase = Number(state.campaign?.phase) || 0;
+    const seed = seedValue ?? level?.seed ?? level?.phaseTitle ?? 'rizosfera';
+    plan = planGiantWorm({ seedValue: String(seed), phase, storage, forceAt });
+    publish({
+      stage: 'idle',
+      t: 0,
+      stageDuration: 0,
+      eligible: plan.eligible,
+      forced: plan.forced,
+      dir: plan.dir,
+      yFrac: plan.yFrac,
+      speed: plan.speed,
+      length: plan.length,
+      width: plan.width,
+      seed: plan.seed,
+      seen: false,
+      musicOn: false,
+      startCameraX: 0,
+      headProgress: 0,
+      bodyProgress: 0,
+      visible: 0,
+      backgroundFade: 0,
+      casts: [],
+      vibrated: false,
+    });
+  }
+
+  function enter(stage) {
+    const gw = state.giantWorm;
+    const durations = {
+      omen: GIANT_WORM.omenSeconds,
+      tremor: GIANT_WORM.tremorSeconds,
+      passage: passageSeconds(gw),
+      trail: GIANT_WORM.trailSeconds,
+      done: Infinity,
+    };
+    publish({ stage, t: 0, stageDuration: durations[stage] ?? 0 });
+    if (stage === 'omen') {
+      entities?.interactionFx?.('giantWormRumble', { gain: 1, instanceId: 'minhoca' });
+    } else if (stage === 'tremor') {
+      entities?.interactionFx?.('giantWormSoilBurst', { gain: 1, instanceId: 'minhoca' });
+      vibrate([180, 90, 180, 90, 260]);
+    } else if (stage === 'passage') {
+      publish({ seen: true, musicOn: true, startCameraX: state.cameraX || 0 });
+      entities?.audio?.startLoop?.('giant-worm:body', 'giantWormBody', { gain: 1, protect: true });
+      entities?.audio?.startLoop?.('giant-worm:soil', 'giantWormSoilTrickle', { gain: .7, protect: true });
+      const memo = plan?.memo || readMemo(storage);
+      writeMemo(storage, { lastPhase: Number(state.campaign?.phase) || 0, count: (memo.count || 0) + 1 });
+    } else if (stage === 'trail') {
+      entities?.audio?.stopLoop?.('giant-worm:body', { fade: 4 });
+      entities?.audio?.stopLoop?.('giant-worm:soil', { fade: 2 });
+      publish({ casts: makeCasts(state.giantWorm) });
+    }
+  }
+
+  // Tempo da travessia: o corpo inteiro passa pela tela (mesma conta do 2,5D:
+  // comprimento + folga de ~duas telas, na velocidade dela).
+  function passageSeconds(gw) {
+    const screen = Number(state.visibleWorldWidth) || 1280;
+    return (gw.length + screen * 1.9) / Math.max(1, gw.speed);
+  }
+
+  // Coprolitos: 6-10 pontos no solo do fundo, ao longo de onde ela passou
+  // (fracoes da largura da tela; o renderizador resolve a posicao).
+  function makeCasts(gw) {
+    const rnd = createRandom(`minhoca-rastro:${gw.seed}`);
+    const n = 6 + Math.floor(rnd() * 5);
+    const casts = [];
+    for (let i = 0; i < n; i++) {
+      casts.push({ xFrac: rnd(), yFrac: gw.yFrac + (rnd() - .5) * .12 + .08, r: 2 + rnd() * 2.5, phase: rnd() * Math.PI * 2 });
+    }
+    return casts;
+  }
+
+  function vibrate(pattern) {
+    const gw = state.giantWorm;
+    if (gw.vibrated) return;
+    try { navigatorRef?.vibrate?.(pattern); } catch { /* sem vibracao */ }
+    publish({ vibrated: true });
+  }
+
+  // Graos se soltando do teto/fundo dos torroes visiveis (particulas comuns do
+  // nivel, com gravidade). Poucas por segundo: desempenho e requisito.
+  function dropGrains(dt, rate) {
+    grainTimer += dt * rate;
+    if (grainTimer < 1) return;
+    grainTimer -= 1;
+    const particles = level?.particles;
+    if (!particles) return;
+    const camX = state.cameraX || 0;
+    const camY = state.cameraY || 0;
+    const vw = Number(state.visibleWorldWidth) || 1280;
+    const vh = Number(state.visibleWorldHeight) || 720;
+    const soils = (level.platforms || []).filter(p => (
+      p.type === 'soil' && p.x + p.w > camX && p.x < camX + vw && p.y + p.h > camY - 40 && p.y < camY + vh
+    ));
+    if (!soils.length) return;
+    const p = soils[Math.floor(Math.random() * soils.length)];
+    const count = 1 + Math.floor(Math.random() * 2);
+    for (let i = 0; i < count; i++) {
+      particles.push({
+        x: p.x + 6 + Math.random() * Math.max(1, p.w - 12),
+        y: p.y + p.h - 1,
+        vx: (Math.random() - .5) * 14,
+        vy: 10 + Math.random() * 30,
+        r: .8 + Math.random() * 1.3,
+        color: Math.random() < .5 ? 'rgba(150,118,84,.9)' : 'rgba(112,86,60,.9)',
+        life: .5 + Math.random() * .5,
+        max: 1,
+      });
+    }
+  }
+
+  // Miguelito parado vira para o lado de onde ela vem (a camera acompanha de
+  // leve, pelo look-ahead). Correndo, nao se mexe no controle do jogador.
+  function lookToward(dir) {
+    const player = state.player;
+    if (!player || !player.onGround || Math.abs(player.vx || 0) > 8) return;
+    player.facing = dir;
+  }
+
+  function update(dt) {
+    if (!state.level) return;
+    if (state.level !== level) reset();
+    if (state.gameState !== 'play') return;
+    const gw = state.giantWorm;
+    const step = Math.max(0, Math.min(.1, Number(dt) || 0));
+
+    if (gw.stage === 'idle') {
+      if (!gw.eligible) return;
+      if (plan?.forced) {
+        if ((state.time || 0) >= plan.forceAt) enter('omen');
+        return;
+      }
+      if ((state.time || 0) < GIANT_WORM.minPhaseSeconds) return;
+      const score = Number(state.level.ecologicalScore) || 0;
+      held = score >= GIANT_WORM.scoreThreshold ? held + step : 0;
+      publish({ held });
+      if (held >= GIANT_WORM.scoreHoldSeconds) enter('omen');
+      return;
+    }
+    if (gw.stage === 'done') return;
+
+    const t = gw.t + step;
+    const k = gw.stageDuration > 0 ? Math.min(1, t / gw.stageDuration) : 1;
+    publish({ t });
+
+    if (gw.stage === 'omen') {
+      // o fundo esvazia ao longo do pressagio
+      publish({ backgroundFade: Math.min(1, t / 5) });
+      if (t >= gw.stageDuration) enter('tremor');
+    } else if (gw.stage === 'tremor') {
+      state.shake = Math.max(state.shake || 0, .07);
+      dropGrains(step, 9);
+      lookToward(-gw.dir); // ela entra pelo lado oposto ao sentido em que anda
+      if (t >= gw.stageDuration) enter('passage');
+    } else if (gw.stage === 'passage') {
+      breathe += step;
+      const pulse = .5 + .5 * Math.sin(breathe * 2.1);
+      state.shake = Math.max(state.shake || 0, .018 + .022 * pulse);
+      dropGrains(step, 1.2 + 2 * pulse);
+      const screen = Number(state.visibleWorldWidth) || 1280;
+      const headX = gw.speed * t;                                    // avanco da cabeca desde a entrada
+      publish({
+        headProgress: Math.min(1, headX / (screen * 1.4)),            // 1 = cabeca saiu da tela
+        bodyProgress: k,                                              // 1 = cauda saiu
+        visible: 1,
+      });
+      if (t >= gw.stageDuration) enter('trail');
+    } else if (gw.stage === 'trail') {
+      publish({ visible: 0, backgroundFade: Math.max(0, 1 - t / 8) });
+      if (t >= gw.stageDuration) enter('done');
+    }
+  }
+
+  reset();
+  return { update, reset, plan: () => plan, stages: STAGES };
+}

@@ -19,7 +19,7 @@ import { writeSpritePlanePositions } from './sprite-plane.js';
 import { authoredNormalSheets, generateSpriteNormalMap, generateSpriteNormalMapAsync, loadAuthoredNormal, sheetKey } from './sprite-normals.js';
 import { LIGHTING_GLSL, MAX_LIGHTS, createSharedUniforms } from './shading.js';
 import { createGrowthLayer, hashString } from './growth.js';
-import { createGiantWorm, planGiantWorm } from './giant-worm.js';
+import { createGiantWorm } from './giant-worm.js';
 import { createParticleField } from './particles.js';
 import { createPlankton } from './plankton.js';
 import { SHAFT_PROFILE_GLSL, shaftSourceY, visibleShafts } from './shaft-profile.js';
@@ -1030,8 +1030,11 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
   const worm = createGiantWorm({ shared });
   worm.mesh.renderOrder = 4;   // atras das raizes distantes (5)
   scene.add(worm.mesh);
-  let wormPlan = null;
-  const wormForceAt = (() => { try { const q = new URLSearchParams(globalThis.location?.search || ''); return q.has('minhoca') ? Math.max(1, Number(q.get('minhoca')) || 8) : null; } catch { return null; } })();
+  // Quem decide SE e QUANDO ela passa e o evento compartilhado
+  // (src/procgen/giant-worm-event.js, `state.giantWorm`): aqui so se desenha
+  // o corpo quando o estagio e `passage`. `wormEventSeed` evita reiniciar a
+  // mesma passagem; `?minhoca=N` agora e tratado pelo app/evento.
+  let wormEventSeed = null;
   const textOverlay = true;
 
   function rebuildTargets() {
@@ -1210,7 +1213,7 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
     const seed = hashString(String(level?.seed ?? level?.phaseTitle ?? 'rizosfera'));
     growthSeed = seed;
     worm.stop();
-    wormPlan = planGiantWorm({ seed, phase: Number(state.campaign?.phase) || 0, forceAt: wormForceAt, storage: globalThis.localStorage || null });
+    wormEventSeed = null;
     const endX = Number(level?.endX) || 5000;
     const ys = (level?.platforms || []).map(p => p.y).filter(Number.isFinite);
     const topY = ys.length ? Math.min(...ys) : 200;
@@ -1689,16 +1692,15 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
     // posicao exibida seja a desejada
     worm.setPixelSize(visH / GH);
     worm.setCamDelta(camDX, camDY);
-    if (wormPlan && !worm.active && time >= wormPlan.at && time < wormPlan.at + 40) {
-      const r = ((growthSeed >>> 3) % 1000) / 1000;
-      const dir = r < .62 ? 1 : -1;
-      const length = 3200 + r * 1200, width = 150 + ((growthSeed >>> 9) % 45);
+    const gw = state.giantWorm;
+    if (gw && gw.stage === 'passage' && !worm.active && wormEventSeed !== gw.seed && gw.t < 5) {
+      const dir = gw.dir || 1;
       const wx = cx - dir * (visW * .75);
-      const wy = -cy + (r - .5) * visH * .35;
-      worm.start({ x0: wx - camDX * worm.follow, y0: wy + camDY * worm.follow, dir, length, width, speed: 30 + r * 8, seed: growthSeed, time });
-      wormPlan.commit?.();
-      wormPlan = null;
+      const wy = -cy + (gw.yFrac || 0) * visH;
+      worm.start({ x0: wx - camDX * worm.follow, y0: wy + camDY * worm.follow, dir, length: gw.length, width: gw.width, speed: gw.speed, seed: gw.seed || growthSeed, time });
+      wormEventSeed = gw.seed;
     }
+    if (gw && gw.stage !== 'passage' && worm.active && wormEventSeed === gw.seed && gw.stage !== 'trail') worm.stop();
     worm.update(dtReal, time);
     stats.worm = worm.active ? 1 : 0;
     for (const g of growth) {
@@ -1718,7 +1720,9 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
       plankton.update(dtReal, { camX, camY, visW, visH, dist });
       plankton.setCamera(camera, GH);
       plankton.setDof(settings.dof ? tuning.dof : 0);
-      plankton.setDensity(tuning.plankton);
+      // pressagio da minhoca: o plancton some (o aquario esvazia) e volta no rastro
+      const wormFade = Math.max(0, Math.min(1, Number(state.giantWorm?.backgroundFade) || 0));
+      plankton.setDensity(tuning.plankton * (1 - wormFade));
       plankton.setFocus(0);
     }
 
@@ -1840,6 +1844,9 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
     {
       // a minhoca so existe no plano desfocado (sem DOF — superficie — nao aparece)
       worm.mesh.visible = worm.active && settings.growth && dofOn;
+      // com a minhoca na GPU, a silhueta 2D do paralaxe nao se desenha (e vice-versa)
+      layers.bg.ctx.__glGiantWorm = settings.growth && dofOn;
+      if (nativeBg?.ctx) nativeBg.ctx.__glGiantWorm = layers.bg.ctx.__glGiantWorm;
       const farObjs = [meshes.bg, ...(worm.mesh.visible ? [worm.mesh] : []), ...growth.filter(g => g.z <= -300).map(g => g.mesh)];
       const midObjs = growth.filter(g => g.z > -300).map(g => g.mesh);
       const wasVisible = new Map();

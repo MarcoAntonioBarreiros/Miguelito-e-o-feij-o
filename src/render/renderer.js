@@ -737,6 +737,7 @@ export function createRenderer({
     parallaxCamera.cameraX = state.cameraX || 0;
     parallaxCamera.cameraY = state.cameraY || 0;
     parallaxCamera.zoom = state.cameraZoom || 1;
+    parallaxCamera.giantWorm = state.giantWorm || null;
     parallaxViewport.width = canvas.width || W;
     parallaxViewport.height = canvas.height || H;
     parallaxBackground.update(necroticDt, parallaxCamera, state.player);

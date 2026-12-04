@@ -234,35 +234,6 @@ export function createGiantWorm({ shared, follow = .5, dim = .42, desat = .5, li
   return worm;
 }
 
-// Decide se e quando a minhoca passa nesta fase. Deterministico pela semente
-// da fase, com memoria entre fases (localStorage) para a garantia: quem chegou
-// a `guaranteeByPhase` sem nunca ver, ve. `chance` alta enquanto se testa;
-// depois baixa para ser rara de verdade.
-export function planGiantWorm({ seed = 1, phase = 1, chance = .7, minGap = 0, guaranteeByPhase = 7, forceAt = null, storage = null } = {}) {
-  if (Number.isFinite(forceAt)) return { at: forceAt, forced: true };
-  let memo = { lastPhase: -99, count: 0 };
-  try { const raw = storage?.getItem('mig25d.giantWorm'); if (raw) memo = { ...memo, ...JSON.parse(raw) }; } catch { /* sem storage */ }
-  const rnd = mulberry((seed ^ 0x9e3779b9) >>> 0);
-  const roll = rnd();
-  const gapOk = phase - memo.lastPhase > minGap;
-  const guaranteed = memo.count === 0 && phase >= guaranteeByPhase;
-  if (!(guaranteed || (gapOk && roll < chance))) return null;
-  // nao nos primeiros 25-60 s: a fase precisa estar em andamento
-  const at = 25 + rnd() * 35;
-  return {
-    at, forced: false,
-    commit() {
-      try { storage?.setItem('mig25d.giantWorm', JSON.stringify({ lastPhase: phase, count: memo.count + 1 })); } catch { /* sem storage */ }
-    },
-  };
-}
-
-function mulberry(a) {
-  a = (a >>> 0) || 1;
-  return () => {
-    a = (a + 0x6D2B79F5) | 0;
-    let x = Math.imul(a ^ (a >>> 15), 1 | a);
-    x ^= x + Math.imul(x ^ (x >>> 7), 61 | x);
-    return ((x ^ (x >>> 14)) >>> 0) / 4294967296;
-  };
-}
+// Quem decide se e quando a minhoca passa e o evento compartilhado em
+// src/procgen/giant-worm-event.js (`state.giantWorm`): o mesmo plano serve
+// a este corpo GL e a silhueta 2D da escola.

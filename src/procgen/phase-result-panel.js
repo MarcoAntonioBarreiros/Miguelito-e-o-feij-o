@@ -96,6 +96,7 @@ export function createPhaseResultPanel({ onContinue = () => {}, onFarm = () => {
         <li class="pr-row pr-row--group"><span>Colheita</span><b>${b.harvest.points}/${b.harvest.max}</b></li>
         ${pillars}
       </ul>
+      ${report.giantWormBonus > 0 ? `<p class="pr-hint pr-hint--worm">A minhoca gigante passou pelo seu solo vivo: +${report.giantWormBonus} moedas de bônus.</p>` : ''}
       ${report.hint ? `<p class="pr-hint">${report.hint}</p>` : ''}
       <p class="pr-total">${!credited ? 'Esta lavoura já tinha sido plantada. '
         : pending > 0 ? `A lavoura está pronta: colha na fazendinha para receber ${pending} moedas.`

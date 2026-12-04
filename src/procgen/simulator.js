@@ -20,6 +20,7 @@ import { createAzospirillumRootGrowth } from './azospirillum-root-growth.js';
 import { createAzospirillumRootSafety } from './azospirillum-root-safety.js';
 import { createRenewableExudates } from './renewable-exudates.js';
 import { createRouteGateHints } from './route-gate-supply.js';
+import { createGiantWormEvent } from './giant-worm-event.js';
 import { updateExudateBudding } from './exudate-budding.js';
 import { createAzospirillumNitrogen } from './azospirillum-nitrogen.js';
 import { createMeloidogyneLifecycle } from './meloidogyne-lifecycle.js';
@@ -86,6 +87,9 @@ export function restoreExudatesAhead(level, fromX) {
 export function createSimulator({
   audio: audioController = null,
   biologicalAudio: biologicalAudioController = null,
+  // Minhoca gigante: `?minhoca=N` forca a aparicao em N segundos de fase
+  // (teste); `storage` guarda a garantia entre fases.
+  giantWorm: giantWormOptions = {},
 } = {}) {
   const state = {
     time: 0,
@@ -290,6 +294,14 @@ export function createSimulator({
   // Portao do diretor fechado sem o organismo: a dica nomeia o que falta e
   // onde esta a nuvem mais proxima (reserva + dica, sem fallback).
   const routeGateHints = createRouteGateHints({ state, inoculants: beneficialInoculants });
+  // Minhoca gigante (evento compartilhado 2D/2,5D): decide, avanca os
+  // estagios e publica `state.giantWorm`; audio pelas fachadas de `entities`.
+  const giantWormEvent = createGiantWormEvent({
+    state,
+    entities,
+    storage: giantWormOptions.storage ?? null,
+    forceAt: giantWormOptions.forceAt ?? null,
+  });
 
   // Um unico item selecionado por vez decide quem responde ao E: cada sistema
   // consulta a selecao antes de agir, em vez de disputar a tecla por ordem.
@@ -467,6 +479,7 @@ export function createSimulator({
       inoculumSelection,
     });
     routeGateHints.update(dt);
+    giantWormEvent.update(dt);
     // Depois dos renováveis: o que brotou neste quadro já entra pendente.
     updateExudateBudding(state, dt);
     // Depois de `gameplay.update`, que e quem expira as nuvens: a leitura tem
