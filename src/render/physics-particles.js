@@ -21,6 +21,7 @@
 // torroes e celulas; 'light' desenha gotas, esporos e aneis — no 2,5D cada
 // passe vai para a camada certa).
 import { drawGlow } from './glow-sprite.js';
+import { fireworks as fireworkShow } from './fireworks.js';
 
 const TAU = Math.PI * 2;
 const MAX = 1400;
@@ -236,27 +237,6 @@ export function createPhysicsParticles() {
     }
   }
 
-  // Fogos: uma rajada de pontos de luz que freiam e, cada um, no fim do voo,
-  // ESTOURA numa rajada nova, menor e de outra cor — e essas estouram de novo.
-  // Fogos nascendo de fogos, em sequencia, ate `generations` geracoes.
-  // `palette` da as cores: cada geracao avanca uma cor.
-  function fireworks(x, y, palette, { count = 7, speed = [110, 240], radius = [1.4, 2.4], gravity = 110, generations = 3, colorIndex = 0, gen = 0 } = {}) {
-    const color = palette[colorIndex % palette.length];
-    for (let i = 0; i < count; i++) {
-      const a = Math.random() * TAU;
-      const v = rand(speed[0], speed[1]);
-      const canBurst = gen < generations - 1;
-      push({
-        kind: 'spark', x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, r: rand(radius[0], radius[1]),
-        color, age: 0, life: canBurst ? rand(.45, .8) : rand(.5, .9), gravity, px: x, py: y,
-        // estoura ao fim da vida, com probabilidade decrescente por geracao
-        burst: canBurst && Math.random() < (gen === 0 ? .85 : .6)
-          ? { palette, colorIndex: colorIndex + 1, gen: gen + 1, generations, count: Math.max(3, count - 2), speed: [speed[0] * .7, speed[1] * .7], radius: [radius[0] * .8, radius[1] * .8], gravity }
-          : null,
-      });
-    }
-  }
-
   // Rajada simples (sem cadeia) — usada pelos ramos e por efeitos menores.
   function sparks(x, y, count, color, { speed = [90, 220], radius = [1.3, 2.4], gravity = 120, life = [.7, 1.1] } = {}) {
     for (let i = 0; i < count; i++) {
@@ -276,16 +256,7 @@ export function createPhysicsParticles() {
     p.vx *= drag;
     p.vy = p.vy * drag + p.gravity * dt;
     p.x += p.vx * dt; p.y += p.vy * dt;
-    if (p.age > p.life) {
-      if (p.burst) {
-        // o estouro: um clarao curto e a rajada filha
-        push({ kind: 'spark', x: p.x, y: p.y, vx: 0, vy: 0, r: p.r * 3.2, color: '#ffffff', age: 0, life: .18, gravity: 0, px: p.x, py: p.y, burst: null, flash: true });
-        const b = p.burst;
-        fireworks(p.x, p.y, b.palette, { count: b.count, speed: b.speed, radius: b.radius, gravity: b.gravity, generations: b.generations, colorIndex: b.colorIndex, gen: b.gen });
-      }
-      return true;
-    }
-    return false;
+    return p.age > p.life;
   }
 
   // ---- fisica ---------------------------------------------------------------
@@ -402,6 +373,7 @@ export function createPhysicsParticles() {
   }
 
   function update(dt) {
+    fireworkShow.update(dt);
     if (!items.length && !rings.length) return;
     for (let i = items.length - 1; i >= 0; i--) {
       const p = items[i];
@@ -702,7 +674,7 @@ export function createPhysicsParticles() {
   }
 
   function render(ctx, cameraX = 0, pass = 'all', time = 0) {
-    if (!items.length && !rings.length) return;
+    if (!items.length && !rings.length && !fireworkShow.count) return;
     ctx.save();
     ctx.translate(-cameraX, 0);
     const matter = pass === 'all' || pass === 'matter';
@@ -720,15 +692,20 @@ export function createPhysicsParticles() {
       else if (p.kind === 'arc') { if (light) drawArc(ctx, p); }
     }
     for (const r of rings) if (r.liquid ? matter : light) drawRing(ctx, r);
+    // fogos iridescentes (fireworks.js): camada de luz, composicao aditiva
+    if (light) fireworkShow.render(ctx, 0);
     ctx.restore();
   }
 
-  function clear() { items.length = 0; rings.length = 0; }
+  function clear() { items.length = 0; rings.length = 0; fireworkShow.clear(); }
+
+  // Estouro de fogos em cadeia (fireworks.js).
+  function fireworks(x, y, options = {}) { fireworkShow.detonate(x, y, options); }
 
   return {
     setLevel, update, render, clear,
     crumbs, fragments, splash, lateDrops, spores, swarm, puff, drip, shards, flow, arcs, sparks, fireworks,
-    get count() { return items.length; },
+    get count() { return items.length + fireworkShow.count; },
     get items() { return items; },
     get rings() { return rings; },
   };
