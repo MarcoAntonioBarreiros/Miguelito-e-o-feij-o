@@ -163,15 +163,16 @@ vec3 body(vec2 p, float type, float t, float seed, out vec3 dcol, out float dmas
     if (abs(p.x) > .9) d = length(p - vec2(sign(p.x) * .9, .2 * sin(sign(p.x) * .9 * 3.3 - t * 7.0 + seed * 3.0))) - .02;
     inner = smoothstep(0.0, -.05, d);
     // bulbo faringeo perto da cabeca (frente = +x) e intestino pelo meio do
-    // corpo: mais DENSOS e escuros que o corpo (como no microscopio), em ambar
-    // queimado; o intestino afina para a cauda
+    // corpo. O campo aqui e escuro e o corpo e luminoso, entao "mais escuro"
+    // some: os dois vao em ambar saturado, um pouco mais claros que o corpo
+    // bege, e largos (o intestino ocupa ~2/3 da espessura, granulado)
     float bx = .56;
-    float bulb = disk(p, vec2(bx, .2 * sin(bx * 3.3 - t * 7.0 + seed * 3.0)), .058, .014);
-    float gutW = .018 + .022 * (1.0 - smoothstep(-.7, .4, p.x)) * 0.0 + .03 * (1.0 - x * x * .8);
-    float gut = smoothstep(gutW, gutW * .3, abs(p.y - y)) * smoothstep(.5, .4, p.x) * smoothstep(-.86, -.72, p.x);
-    float granules = .75 + .25 * sin(p.x * 46.0 + seed * 9.0);
-    dcol = vec3(.46, .30, .14) * bulb + vec3(.40, .27, .12) * gut * granules;
-    dmask = clamp(bulb + gut * .95, 0.0, 1.0);
+    float bulb = disk(p, vec2(bx, .2 * sin(bx * 3.3 - t * 7.0 + seed * 3.0)), .072, .016);
+    float gutW = rr * .62;
+    float gut = smoothstep(gutW, gutW * .35, abs(p.y - y)) * smoothstep(.5, .38, p.x) * smoothstep(-.88, -.7, p.x);
+    float granules = .8 + .2 * sin(p.x * 40.0 + seed * 9.0);
+    dcol = vec3(1.0, .74, .34) * bulb + vec3(.96, .66, .26) * gut * granules;
+    dmask = clamp(bulb + gut, 0.0, 1.0);
   } else if (type < 3.5) {
     // ameba: blob que respira, com nucleo
     float ang = atan(p.y, p.x);
@@ -257,7 +258,8 @@ void main() {
   vec3 tint = vType < .5 ? vec3(.55, .95, .9) : vType < 1.5 ? vec3(.62, .9, .98) : vType < 2.5 ? vec3(.66, .64, .54) : vType < 3.5 ? vec3(.7, .62, .82) : vType < 4.5 ? vec3(.95, .85, .55) : vec3(.62, .92, .62);
   vec3 col = vCol * tint * (1.0 + rimA * .5);
   // a cor do detalhe recebe a mesma luz da cena (vCol): nunca acende sozinha
-  col = mix(col, vCol * dcol * 1.5, detail * .8);
+  float dk = (vType > 1.5 && vType < 2.5) ? 1.0 : .8;   // nematoide: detalhe cheio
+  col = mix(col, vCol * dcol * 1.5, detail * dk);
   gl_FragColor = vec4(col * a, a);
 }`;
 
