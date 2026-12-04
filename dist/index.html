@@ -1158,7 +1158,7 @@ html.tutorial-open .phase-lab-toggle, html.tutorial-open .phase-lab { display: n
   </div>
 
   <script>
-window.__BEANS_BUILD__ = {"commit":"20b09a5","subject":"Registrador de engasgos: limiar 30 ms (ou ?engasgo=NN), resumo contínuo ","builtAt":"2026-12-04 01:46"};
+window.__BEANS_BUILD__ = {"commit":"e4ba9f8","subject":"Comemoração: três pulsos encadeados (≈6,5 s, cada um mais forte) com pal","builtAt":"2026-12-04 02:02"};
 (() => {
 'use strict';
 const __modules = {
@@ -1195,6 +1195,7 @@ const { createRenderer } = __require("src/render/renderer.js");
 const { createLayerSwitch, read25DPreference } = __require("experimental/2_5d/gl/layer-switch.js");
 const { createFrameProfiler, readProfilePreference } = __require("experimental/2_5d/gl/frame-profiler.js");
 const { createHitchLog, readHitchPreference } = __require("src/render/hitch-log.js");
+const { organismSprites } = __require("src/render/organism-sprites.js");
 const { BIOLOGICAL_PARALLAX_KEY } = __require("src/render/rhizosphere-parallax.js");
 const { createPlatformVisuals } = __require("src/render/platform-visuals.js");
 const { createRhizosphereLighting, readLightingPreference } = __require("src/render/rhizosphere-lighting.js");
@@ -1245,6 +1246,9 @@ const frameProfiler = createFrameProfiler(ctx, readProfilePreference(window.loca
 // Registrador de engasgos (?engasgo=1): quadros lentos com o contexto do que
 // estava acontecendo, para achar a causa em vez de adivinhar.
 const hitchLog = createHitchLog({ enabled: readHitchPreference(window.location) });
+// Folhas de organismo pedidas ja na abertura: quando a fase comecar, estao
+// carregadas e sobem para a GPU na troca de fase, nao no primeiro desenho.
+organismSprites.preload();
 window.miguelitoPerfil = frameProfiler;
 // EXPERIMENTAL (branch experimental/visual-2_5d): renderizador 2,5D em WebGL.
 // So existe com ?render=25d na URL. Sem o parametro nada abaixo roda e o jogo
@@ -2596,7 +2600,6 @@ function initGame({ announce = false } = {}) {
   pathogenArrival.reset();
   phaseFinale.reset();
   physicsVfx.clear();
-  scheduleSpriteWarmup();
   finaleVfxMode = 'idle';
   stopNodulationShowcase();
   sim.state.campaign = campaign;
@@ -2623,6 +2626,9 @@ function initGame({ announce = false } = {}) {
   // Instruções e perigos voltam a valer na fase nova; ciência não (campanha).
   sim.narrator.resetPhase();
   renderer.parallaxBackground.setEnabled(biologicalParallaxEnabled);
+  // Depois do renderer novo: sobe para a GPU as folhas ja carregadas, dentro
+  // do quadro de carga da fase.
+  scheduleSpriteWarmup();
   platformVisuals = createPlatformVisuals({ state: sim.state });
   lighting = createRhizosphereLighting({
     canvas,
@@ -3697,19 +3703,30 @@ function finaleOrganismTypes() {
   return [...seen];
 }
 
-// Aquecimento das folhas de sprite no 2,5D: as folhas carregam de forma
-// assincrona, entao tenta algumas vezes nos primeiros segundos da fase.
+// Aquecimento das folhas de sprite no 2,5D.
+//
+// As folhas de organismo so eram pedidas no primeiro desenho: na fase 3, o
+// Azospirillum/Trichoderma entrava na tela, a folha carregava e subia para a
+// GPU naquele instante — 6 quadros perdidos, bem quando o jogador pula para
+// avancar (registro de 3/12). Agora todas as folhas sao pedidas na abertura
+// (organismSprites.preload) e sobem para a GPU AQUI, na troca de fase, dentro
+// do quadro de carga que ja e longo. O cronometro fica so de reserva, para
+// folha que ainda estava baixando.
+function warmSpritesNow() {
+  const r = renderer25D;
+  if (!r?.warmSprites) return 0;
+  try { return r.warmSprites(renderer.loadedSpriteImages?.() || []); } catch (_) { return 0; }
+}
 function scheduleSpriteWarmup() {
+  organismSprites.preload();
+  warmSpritesNow();
   if (window.__spriteWarmupTimer) clearInterval(window.__spriteWarmupTimer);
   let ticks = 0;
   window.__spriteWarmupTimer = setInterval(() => {
     ticks++;
-    const r = renderer25D;
-    if (r?.warmSprites) {
-      try { r.warmSprites(renderer.loadedSpriteImages?.() || []); } catch (_) { /* nao pode derrubar o jogo */ }
-    }
-    if (ticks >= 24) { clearInterval(window.__spriteWarmupTimer); window.__spriteWarmupTimer = null; }
-  }, 500);
+    warmSpritesNow();
+    if (ticks >= 8) { clearInterval(window.__spriteWarmupTimer); window.__spriteWarmupTimer = null; }
+  }, 1500);
 }
 
 function updateEventParticles(dt, frozen) {
@@ -51361,7 +51378,8 @@ function createHitchLog({ enabled = false, thresholdMs = LIMIT_MS } = {}) {
   } catch (_) { /* sem longtask neste navegador */ }
 
   const panel = document.createElement('div');
-  panel.style.cssText = 'position:fixed;left:8px;bottom:8px;z-index:9999;max-width:46vw;max-height:46vh;overflow:auto;'
+  // canto inferior direito, baixo e translucido: nao pode cobrir o jogador
+  panel.style.cssText = 'position:fixed;right:8px;bottom:8px;z-index:9999;max-width:38vw;max-height:18vh;overflow:auto;opacity:.82;'
     + 'background:rgba(10,14,18,.86);color:#d9f0c8;font:11px/1.35 ui-monospace,Menlo,Consolas,monospace;'
     + 'padding:8px 10px;border:1px solid rgba(180,255,150,.35);border-radius:8px;white-space:pre-wrap;pointer-events:auto';
   const head = document.createElement('div');
@@ -60855,9 +60873,12 @@ function createPhysicsVfxDirector({ particles = physicsParticles } = {}) {
             const d2 = rand(22, 48), ang2 = ang + rand(-.9, .9);
             particles.arcs(from, { x: from.x + Math.cos(ang2) * d2, y: from.y + Math.sin(ang2) * d2 }, 1, pick(pal.bursts), { life: .12, width: 1, jitter: 5 });
           }
+          // fogos em cadeia: a rajada que sai da raiz estoura em rajadas
+          // menores de outra cor, que estouram de novo (3 geracoes)
           if (i % 6 === 0) {
-            particles.sparks(pt.x + side * 14, pt.y - 4, Math.round(9 * gain), pick(pal.bursts), { speed: [100, 230], radius: [1.3, 2.3] });
-            if (k > 0) particles.sparks(pt.x - side * 14, pt.y - 10, 6, pick(pal.bursts), { speed: [80, 200], radius: [1.1, 2] });
+            const start = (Math.random() * pal.bursts.length) | 0;
+            particles.fireworks(pt.x + side * 14, pt.y - 4, pal.bursts, { count: Math.round(6 + gain * 1.5), colorIndex: start, generations: 3 });
+            if (k > 0) particles.fireworks(pt.x - side * 14, pt.y - 10, pal.bursts, { count: 5, colorIndex: start + 2, generations: 2 });
           }
           if (i % 4 === 2) particles.spores(pt.x, pt.y, 2, pick(pal.bursts), { speed: 30, life: 2, drift: -60, stick: false, spread: 10, radius: [.9, 1.6] });
         });
@@ -60881,8 +60902,9 @@ function createPhysicsVfxDirector({ particles = physicsParticles } = {}) {
           const ang = -Math.PI / 2 + (j - 2) * .5;
           particles.arcs({ x: top.x, y: top.y }, { x: top.x + Math.cos(ang) * rand(30, 50), y: top.y + Math.sin(ang) * rand(30, 50) }, 1, WHITE, { life: .2, width: 1.4, jitter: 8 });
         }
-        particles.sparks(top.x, top.y - 6, Math.round(16 * gain), pick(pal.bursts), { speed: [120, 260], radius: [1.4, 2.6] });
-        particles.sparks(top.x, top.y - 6, 10, pick(pal.bursts), { speed: [120, 260], radius: [1.2, 2.2] });
+        particles.fireworks(top.x, top.y - 6, pal.bursts, { count: Math.round(9 + gain * 2), speed: [120, 260], radius: [1.4, 2.6], generations: 3 });
+        particles.fireworks(top.x + 30, top.y - 12, pal.bursts, { count: 6, colorIndex: 2, generations: 3 });
+        particles.fireworks(top.x - 30, top.y - 12, pal.bursts, { count: 6, colorIndex: 4, generations: 3 });
         particles.spores(top.x, top.y, 14, pal.flow, { speed: 60, life: 2.6, drift: -70, stick: false, spread: 14, radius: [1, 1.9] });
       });
     };
@@ -60953,7 +60975,7 @@ Object.assign(__exports, { createPhysicsVfxDirector, physicsVfx });
 //   shard   lasca de cristal (fosfato quebrado): facetada, quica e para
 //   flow    ponto de luz que corre por um caminho (energia subindo pela raiz)
 //   arc     arco voltaico curto e tremulo entre dois pontos
-//   spark   rajada de luz que freia e se divide (fogos)
+//   spark   ponto de luz de rajada; com `burst`, estoura noutra rajada (fogos em cadeia)
 //   puff    nuvem de po/vapor que cresce e some
 //
 // Coordenadas de mundo. `update` recebe as plataformas e os hazards da fase;
@@ -61175,36 +61197,54 @@ function createPhysicsParticles() {
     }
   }
 
-  // Rajada que se replica (fogos): pontos de luz saem em todas as direcoes,
-  // freiam, e no meio do voo cada um se divide em tres menores.
-  function sparks(x, y, count, color, { speed = [90, 220], radius = [1.3, 2.4], gravity = 120, life = [.7, 1.1], split = true, splitAt = .32 } = {}) {
+  // Fogos: uma rajada de pontos de luz que freiam e, cada um, no fim do voo,
+  // ESTOURA numa rajada nova, menor e de outra cor — e essas estouram de novo.
+  // Fogos nascendo de fogos, em sequencia, ate `generations` geracoes.
+  // `palette` da as cores: cada geracao avanca uma cor.
+  function fireworks(x, y, palette, { count = 7, speed = [110, 240], radius = [1.4, 2.4], gravity = 110, generations = 3, colorIndex = 0, gen = 0 } = {}) {
+    const color = palette[colorIndex % palette.length];
+    for (let i = 0; i < count; i++) {
+      const a = Math.random() * TAU;
+      const v = rand(speed[0], speed[1]);
+      const canBurst = gen < generations - 1;
+      push({
+        kind: 'spark', x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, r: rand(radius[0], radius[1]),
+        color, age: 0, life: canBurst ? rand(.45, .8) : rand(.5, .9), gravity, px: x, py: y,
+        // estoura ao fim da vida, com probabilidade decrescente por geracao
+        burst: canBurst && Math.random() < (gen === 0 ? .85 : .6)
+          ? { palette, colorIndex: colorIndex + 1, gen: gen + 1, generations, count: Math.max(3, count - 2), speed: [speed[0] * .7, speed[1] * .7], radius: [radius[0] * .8, radius[1] * .8], gravity }
+          : null,
+      });
+    }
+  }
+
+  // Rajada simples (sem cadeia) — usada pelos ramos e por efeitos menores.
+  function sparks(x, y, count, color, { speed = [90, 220], radius = [1.3, 2.4], gravity = 120, life = [.7, 1.1] } = {}) {
     for (let i = 0; i < count; i++) {
       const a = Math.random() * TAU;
       const v = rand(speed[0], speed[1]);
       push({
         kind: 'spark', x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, r: rand(radius[0], radius[1]),
-        color, age: 0, life: rand(life[0], life[1]), gravity, split, splitAt, px: x, py: y,
+        color, age: 0, life: rand(life[0], life[1]), gravity, px: x, py: y, burst: null,
       });
     }
   }
 
   function stepSpark(p, dt) {
     p.age += dt;
-    if (p.age > p.life) return true;
     p.px = p.x; p.py = p.y;
     const drag = Math.pow(.22, dt);     // freia forte: a rajada abre e para
     p.vx *= drag;
     p.vy = p.vy * drag + p.gravity * dt;
     p.x += p.vx * dt; p.y += p.vy * dt;
-    if (p.split && p.age >= p.splitAt) {
-      p.split = false;
-      for (let i = 0; i < 3; i++) {
-        const a = Math.random() * TAU, v = rand(60, 150);
-        push({
-          kind: 'spark', x: p.x, y: p.y, vx: p.vx * .4 + Math.cos(a) * v, vy: p.vy * .4 + Math.sin(a) * v, r: p.r * .6,
-          color: p.color, age: 0, life: rand(.45, .75), gravity: p.gravity, split: false, splitAt: 0, px: p.x, py: p.y,
-        });
+    if (p.age > p.life) {
+      if (p.burst) {
+        // o estouro: um clarao curto e a rajada filha
+        push({ kind: 'spark', x: p.x, y: p.y, vx: 0, vy: 0, r: p.r * 3.2, color: '#ffffff', age: 0, life: .18, gravity: 0, px: p.x, py: p.y, burst: null, flash: true });
+        const b = p.burst;
+        fireworks(p.x, p.y, b.palette, { count: b.count, speed: b.speed, radius: b.radius, gravity: b.gravity, generations: b.generations, colorIndex: b.colorIndex, gen: b.gen });
       }
+      return true;
     }
     return false;
   }
@@ -61560,9 +61600,20 @@ function createPhysicsParticles() {
     ctx.restore();
   }
 
+  // clarao do estouro: disco de luz que cresce e some
+  function drawFlash(ctx, p, a, k) {
+    const prev = ctx.globalAlpha;
+    ctx.globalAlpha = a * .9;
+    if (!drawGlow(ctx, p.x, p.y, p.r * (1 + k * 1.5), p.color, 1)) {
+      ctx.fillStyle = p.color; ctx.beginPath(); ctx.arc(p.x, p.y, p.r * (1 + k), 0, TAU); ctx.fill();
+    }
+    ctx.globalAlpha = prev;
+  }
+
   function drawSpark(ctx, p) {
     const k = p.age / p.life;
     const a = Math.min(1, p.age / .05) * (1 - k * k);
+    if (p.flash) { drawFlash(ctx, p, a, k); return; }
     ctx.save();
     ctx.globalAlpha = a * .6;
     ctx.strokeStyle = p.color; ctx.lineCap = 'round'; ctx.lineWidth = p.r;
@@ -61637,7 +61688,7 @@ function createPhysicsParticles() {
 
   return {
     setLevel, update, render, clear,
-    crumbs, fragments, splash, lateDrops, spores, swarm, puff, drip, shards, flow, arcs, sparks,
+    crumbs, fragments, splash, lateDrops, spores, swarm, puff, drip, shards, flow, arcs, sparks, fireworks,
     get count() { return items.length; },
     get items() { return items; },
     get rings() { return rings; },

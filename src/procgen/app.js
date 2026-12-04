@@ -50,6 +50,7 @@ import { createRenderer } from '../render/renderer.js';
 import { createLayerSwitch, read25DPreference } from '../../experimental/2_5d/gl/layer-switch.js';
 import { createFrameProfiler, readProfilePreference } from '../../experimental/2_5d/gl/frame-profiler.js';
 import { createHitchLog, readHitchPreference } from '../render/hitch-log.js';
+import { organismSprites } from '../render/organism-sprites.js';
 import { BIOLOGICAL_PARALLAX_KEY } from '../render/rhizosphere-parallax.js';
 import { createPlatformVisuals } from '../render/platform-visuals.js';
 import { createRhizosphereLighting, readLightingPreference } from '../render/rhizosphere-lighting.js';
@@ -118,6 +119,9 @@ const frameProfiler = createFrameProfiler(ctx, readProfilePreference(window.loca
 // Registrador de engasgos (?engasgo=1): quadros lentos com o contexto do que
 // estava acontecendo, para achar a causa em vez de adivinhar.
 const hitchLog = createHitchLog({ enabled: readHitchPreference(window.location) });
+// Folhas de organismo pedidas ja na abertura: quando a fase comecar, estao
+// carregadas e sobem para a GPU na troca de fase, nao no primeiro desenho.
+organismSprites.preload();
 window.miguelitoPerfil = frameProfiler;
 // EXPERIMENTAL (branch experimental/visual-2_5d): renderizador 2,5D em WebGL.
 // So existe com ?render=25d na URL. Sem o parametro nada abaixo roda e o jogo
@@ -1469,7 +1473,6 @@ function initGame({ announce = false } = {}) {
   pathogenArrival.reset();
   phaseFinale.reset();
   physicsVfx.clear();
-  scheduleSpriteWarmup();
   finaleVfxMode = 'idle';
   stopNodulationShowcase();
   sim.state.campaign = campaign;
@@ -1496,6 +1499,9 @@ function initGame({ announce = false } = {}) {
   // Instruções e perigos voltam a valer na fase nova; ciência não (campanha).
   sim.narrator.resetPhase();
   renderer.parallaxBackground.setEnabled(biologicalParallaxEnabled);
+  // Depois do renderer novo: sobe para a GPU as folhas ja carregadas, dentro
+  // do quadro de carga da fase.
+  scheduleSpriteWarmup();
   platformVisuals = createPlatformVisuals({ state: sim.state });
   lighting = createRhizosphereLighting({
     canvas,
@@ -2570,19 +2576,30 @@ function finaleOrganismTypes() {
   return [...seen];
 }
 
-// Aquecimento das folhas de sprite no 2,5D: as folhas carregam de forma
-// assincrona, entao tenta algumas vezes nos primeiros segundos da fase.
+// Aquecimento das folhas de sprite no 2,5D.
+//
+// As folhas de organismo so eram pedidas no primeiro desenho: na fase 3, o
+// Azospirillum/Trichoderma entrava na tela, a folha carregava e subia para a
+// GPU naquele instante — 6 quadros perdidos, bem quando o jogador pula para
+// avancar (registro de 3/12). Agora todas as folhas sao pedidas na abertura
+// (organismSprites.preload) e sobem para a GPU AQUI, na troca de fase, dentro
+// do quadro de carga que ja e longo. O cronometro fica so de reserva, para
+// folha que ainda estava baixando.
+function warmSpritesNow() {
+  const r = renderer25D;
+  if (!r?.warmSprites) return 0;
+  try { return r.warmSprites(renderer.loadedSpriteImages?.() || []); } catch (_) { return 0; }
+}
 function scheduleSpriteWarmup() {
+  organismSprites.preload();
+  warmSpritesNow();
   if (window.__spriteWarmupTimer) clearInterval(window.__spriteWarmupTimer);
   let ticks = 0;
   window.__spriteWarmupTimer = setInterval(() => {
     ticks++;
-    const r = renderer25D;
-    if (r?.warmSprites) {
-      try { r.warmSprites(renderer.loadedSpriteImages?.() || []); } catch (_) { /* nao pode derrubar o jogo */ }
-    }
-    if (ticks >= 24) { clearInterval(window.__spriteWarmupTimer); window.__spriteWarmupTimer = null; }
-  }, 500);
+    warmSpritesNow();
+    if (ticks >= 8) { clearInterval(window.__spriteWarmupTimer); window.__spriteWarmupTimer = null; }
+  }, 1500);
 }
 
 function updateEventParticles(dt, frozen) {

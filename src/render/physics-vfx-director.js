@@ -226,9 +226,12 @@ export function createPhysicsVfxDirector({ particles = physicsParticles } = {}) 
             const d2 = rand(22, 48), ang2 = ang + rand(-.9, .9);
             particles.arcs(from, { x: from.x + Math.cos(ang2) * d2, y: from.y + Math.sin(ang2) * d2 }, 1, pick(pal.bursts), { life: .12, width: 1, jitter: 5 });
           }
+          // fogos em cadeia: a rajada que sai da raiz estoura em rajadas
+          // menores de outra cor, que estouram de novo (3 geracoes)
           if (i % 6 === 0) {
-            particles.sparks(pt.x + side * 14, pt.y - 4, Math.round(9 * gain), pick(pal.bursts), { speed: [100, 230], radius: [1.3, 2.3] });
-            if (k > 0) particles.sparks(pt.x - side * 14, pt.y - 10, 6, pick(pal.bursts), { speed: [80, 200], radius: [1.1, 2] });
+            const start = (Math.random() * pal.bursts.length) | 0;
+            particles.fireworks(pt.x + side * 14, pt.y - 4, pal.bursts, { count: Math.round(6 + gain * 1.5), colorIndex: start, generations: 3 });
+            if (k > 0) particles.fireworks(pt.x - side * 14, pt.y - 10, pal.bursts, { count: 5, colorIndex: start + 2, generations: 2 });
           }
           if (i % 4 === 2) particles.spores(pt.x, pt.y, 2, pick(pal.bursts), { speed: 30, life: 2, drift: -60, stick: false, spread: 10, radius: [.9, 1.6] });
         });
@@ -252,8 +255,9 @@ export function createPhysicsVfxDirector({ particles = physicsParticles } = {}) 
           const ang = -Math.PI / 2 + (j - 2) * .5;
           particles.arcs({ x: top.x, y: top.y }, { x: top.x + Math.cos(ang) * rand(30, 50), y: top.y + Math.sin(ang) * rand(30, 50) }, 1, WHITE, { life: .2, width: 1.4, jitter: 8 });
         }
-        particles.sparks(top.x, top.y - 6, Math.round(16 * gain), pick(pal.bursts), { speed: [120, 260], radius: [1.4, 2.6] });
-        particles.sparks(top.x, top.y - 6, 10, pick(pal.bursts), { speed: [120, 260], radius: [1.2, 2.2] });
+        particles.fireworks(top.x, top.y - 6, pal.bursts, { count: Math.round(9 + gain * 2), speed: [120, 260], radius: [1.4, 2.6], generations: 3 });
+        particles.fireworks(top.x + 30, top.y - 12, pal.bursts, { count: 6, colorIndex: 2, generations: 3 });
+        particles.fireworks(top.x - 30, top.y - 12, pal.bursts, { count: 6, colorIndex: 4, generations: 3 });
         particles.spores(top.x, top.y, 14, pal.flow, { speed: 60, life: 2.6, drift: -70, stick: false, spread: 14, radius: [1, 1.9] });
       });
     };

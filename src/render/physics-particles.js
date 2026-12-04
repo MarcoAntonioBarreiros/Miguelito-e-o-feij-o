@@ -13,7 +13,7 @@
 //   shard   lasca de cristal (fosfato quebrado): facetada, quica e para
 //   flow    ponto de luz que corre por um caminho (energia subindo pela raiz)
 //   arc     arco voltaico curto e tremulo entre dois pontos
-//   spark   rajada de luz que freia e se divide (fogos)
+//   spark   ponto de luz de rajada; com `burst`, estoura noutra rajada (fogos em cadeia)
 //   puff    nuvem de po/vapor que cresce e some
 //
 // Coordenadas de mundo. `update` recebe as plataformas e os hazards da fase;
@@ -236,36 +236,54 @@ export function createPhysicsParticles() {
     }
   }
 
-  // Rajada que se replica (fogos): pontos de luz saem em todas as direcoes,
-  // freiam, e no meio do voo cada um se divide em tres menores.
-  function sparks(x, y, count, color, { speed = [90, 220], radius = [1.3, 2.4], gravity = 120, life = [.7, 1.1], split = true, splitAt = .32 } = {}) {
+  // Fogos: uma rajada de pontos de luz que freiam e, cada um, no fim do voo,
+  // ESTOURA numa rajada nova, menor e de outra cor — e essas estouram de novo.
+  // Fogos nascendo de fogos, em sequencia, ate `generations` geracoes.
+  // `palette` da as cores: cada geracao avanca uma cor.
+  function fireworks(x, y, palette, { count = 7, speed = [110, 240], radius = [1.4, 2.4], gravity = 110, generations = 3, colorIndex = 0, gen = 0 } = {}) {
+    const color = palette[colorIndex % palette.length];
+    for (let i = 0; i < count; i++) {
+      const a = Math.random() * TAU;
+      const v = rand(speed[0], speed[1]);
+      const canBurst = gen < generations - 1;
+      push({
+        kind: 'spark', x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, r: rand(radius[0], radius[1]),
+        color, age: 0, life: canBurst ? rand(.45, .8) : rand(.5, .9), gravity, px: x, py: y,
+        // estoura ao fim da vida, com probabilidade decrescente por geracao
+        burst: canBurst && Math.random() < (gen === 0 ? .85 : .6)
+          ? { palette, colorIndex: colorIndex + 1, gen: gen + 1, generations, count: Math.max(3, count - 2), speed: [speed[0] * .7, speed[1] * .7], radius: [radius[0] * .8, radius[1] * .8], gravity }
+          : null,
+      });
+    }
+  }
+
+  // Rajada simples (sem cadeia) — usada pelos ramos e por efeitos menores.
+  function sparks(x, y, count, color, { speed = [90, 220], radius = [1.3, 2.4], gravity = 120, life = [.7, 1.1] } = {}) {
     for (let i = 0; i < count; i++) {
       const a = Math.random() * TAU;
       const v = rand(speed[0], speed[1]);
       push({
         kind: 'spark', x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, r: rand(radius[0], radius[1]),
-        color, age: 0, life: rand(life[0], life[1]), gravity, split, splitAt, px: x, py: y,
+        color, age: 0, life: rand(life[0], life[1]), gravity, px: x, py: y, burst: null,
       });
     }
   }
 
   function stepSpark(p, dt) {
     p.age += dt;
-    if (p.age > p.life) return true;
     p.px = p.x; p.py = p.y;
     const drag = Math.pow(.22, dt);     // freia forte: a rajada abre e para
     p.vx *= drag;
     p.vy = p.vy * drag + p.gravity * dt;
     p.x += p.vx * dt; p.y += p.vy * dt;
-    if (p.split && p.age >= p.splitAt) {
-      p.split = false;
-      for (let i = 0; i < 3; i++) {
-        const a = Math.random() * TAU, v = rand(60, 150);
-        push({
-          kind: 'spark', x: p.x, y: p.y, vx: p.vx * .4 + Math.cos(a) * v, vy: p.vy * .4 + Math.sin(a) * v, r: p.r * .6,
-          color: p.color, age: 0, life: rand(.45, .75), gravity: p.gravity, split: false, splitAt: 0, px: p.x, py: p.y,
-        });
+    if (p.age > p.life) {
+      if (p.burst) {
+        // o estouro: um clarao curto e a rajada filha
+        push({ kind: 'spark', x: p.x, y: p.y, vx: 0, vy: 0, r: p.r * 3.2, color: '#ffffff', age: 0, life: .18, gravity: 0, px: p.x, py: p.y, burst: null, flash: true });
+        const b = p.burst;
+        fireworks(p.x, p.y, b.palette, { count: b.count, speed: b.speed, radius: b.radius, gravity: b.gravity, generations: b.generations, colorIndex: b.colorIndex, gen: b.gen });
       }
+      return true;
     }
     return false;
   }
@@ -621,9 +639,20 @@ export function createPhysicsParticles() {
     ctx.restore();
   }
 
+  // clarao do estouro: disco de luz que cresce e some
+  function drawFlash(ctx, p, a, k) {
+    const prev = ctx.globalAlpha;
+    ctx.globalAlpha = a * .9;
+    if (!drawGlow(ctx, p.x, p.y, p.r * (1 + k * 1.5), p.color, 1)) {
+      ctx.fillStyle = p.color; ctx.beginPath(); ctx.arc(p.x, p.y, p.r * (1 + k), 0, TAU); ctx.fill();
+    }
+    ctx.globalAlpha = prev;
+  }
+
   function drawSpark(ctx, p) {
     const k = p.age / p.life;
     const a = Math.min(1, p.age / .05) * (1 - k * k);
+    if (p.flash) { drawFlash(ctx, p, a, k); return; }
     ctx.save();
     ctx.globalAlpha = a * .6;
     ctx.strokeStyle = p.color; ctx.lineCap = 'round'; ctx.lineWidth = p.r;
@@ -698,7 +727,7 @@ export function createPhysicsParticles() {
 
   return {
     setLevel, update, render, clear,
-    crumbs, fragments, splash, lateDrops, spores, swarm, puff, drip, shards, flow, arcs, sparks,
+    crumbs, fragments, splash, lateDrops, spores, swarm, puff, drip, shards, flow, arcs, sparks, fireworks,
     get count() { return items.length; },
     get items() { return items; },
     get rings() { return rings; },

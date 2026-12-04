@@ -60,7 +60,8 @@ export function createHitchLog({ enabled = false, thresholdMs = LIMIT_MS } = {})
   } catch (_) { /* sem longtask neste navegador */ }
 
   const panel = document.createElement('div');
-  panel.style.cssText = 'position:fixed;left:8px;bottom:8px;z-index:9999;max-width:46vw;max-height:46vh;overflow:auto;'
+  // canto inferior direito, baixo e translucido: nao pode cobrir o jogador
+  panel.style.cssText = 'position:fixed;right:8px;bottom:8px;z-index:9999;max-width:38vw;max-height:18vh;overflow:auto;opacity:.82;'
     + 'background:rgba(10,14,18,.86);color:#d9f0c8;font:11px/1.35 ui-monospace,Menlo,Consolas,monospace;'
     + 'padding:8px 10px;border:1px solid rgba(180,255,150,.35);border-radius:8px;white-space:pre-wrap;pointer-events:auto';
   const head = document.createElement('div');
