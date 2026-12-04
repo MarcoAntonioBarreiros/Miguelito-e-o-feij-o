@@ -147,8 +147,7 @@ export function createGiantWormEvent({
       vibrate([180, 90, 180, 90, 260]);
     } else if (stage === 'passage') {
       publish({ seen: true, musicOn: true, startCameraX: state.cameraX || 0 });
-      entities?.audio?.startLoop?.('giant-worm:body', 'giantWormBody', { gain: 1, protect: true });
-      entities?.audio?.startLoop?.('giant-worm:soil', 'giantWormSoilTrickle', { gain: .7, protect: true });
+      sustainLoops(0);
       const memo = plan?.memo || readMemo(storage);
       writeMemo(storage, { lastPhase: Number(state.campaign?.phase) || 0, count: (memo.count || 0) + 1 });
     } else if (stage === 'trail') {
@@ -156,6 +155,14 @@ export function createGiantWormEvent({
       entities?.audio?.stopLoop?.('giant-worm:soil', { fade: 2 });
       publish({ casts: makeCasts(state.giantWorm) });
     }
+  }
+
+  // Loops do corpo e dos graos durante a passagem. Contrato dos loops
+  // biologicos: quem inicia MANTEM — sem `startLoop` a cada quadro o loop e
+  // recolhido em 0,6 s. O ganho respira devagar com a peristalse.
+  function sustainLoops(pulse) {
+    entities?.audio?.startLoop?.('giant-worm:body', 'giantWormBody', { gain: .85 + .15 * pulse, protect: true });
+    entities?.audio?.startLoop?.('giant-worm:soil', 'giantWormSoilTrickle', { gain: .55 + .45 * pulse, protect: true });
   }
 
   // Tempo da travessia: o corpo inteiro passa pela tela (mesma conta do 2,5D:
@@ -267,6 +274,7 @@ export function createGiantWormEvent({
       breathe += step;
       const pulse = .5 + .5 * Math.sin(breathe * 2.1);
       state.shake = Math.max(state.shake || 0, .018 + .022 * pulse);
+      sustainLoops(pulse);
       dropGrains(step, 1.2 + 2 * pulse);
       const screen = Number(state.visibleWorldWidth) || 1280;
       const headX = gw.speed * t;                                    // avanco da cabeca desde a entrada

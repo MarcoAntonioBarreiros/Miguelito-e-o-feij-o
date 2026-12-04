@@ -95,12 +95,15 @@ test('estagios: pressagio -> tremor -> passagem -> rastro -> fim, com as pistas 
   assert.equal(state.giantWorm.stage, 'passage');
   assert.equal(state.giantWorm.seen, true);
   assert.equal(state.giantWorm.musicOn, true, 'o tema vira a musica da fase');
-  assert.deepEqual(entities.calls.loops.map(c => c.track), ['giantWormBody', 'giantWormSoilTrickle'], 'loops inteiros do corpo e dos graos');
+  assert.deepEqual([...new Set(entities.calls.loops.map(c => c.track))], ['giantWormBody', 'giantWormSoilTrickle'], 'loops inteiros do corpo e dos graos');
   assert.ok(JSON.parse(storage.getItem(GIANT_WORM.storageKey)).count === 1, 'garantia registrada');
   const duration = state.giantWorm.stageDuration;
   assert.ok(duration > 100 && duration < 260, `passagem de ${duration.toFixed(0)} s`);
+  const loopCallsBefore = entities.calls.loops.length;
   run(event, state, duration / 2);
   assert.ok(state.giantWorm.headProgress > 0 && state.giantWorm.visible === 1);
+  // contrato dos loops biologicos: sustentados a cada quadro, senao somem em 0,6 s
+  assert.ok(entities.calls.loops.length - loopCallsBefore > duration / 2 / .05 * 1.9, 'loops sustentados a cada quadro durante a passagem');
   run(event, state, duration / 2 + .2);
   assert.equal(state.giantWorm.stage, 'trail');
   assert.deepEqual(entities.calls.stops.map(c => c.key), ['giant-worm:body', 'giant-worm:soil']);
