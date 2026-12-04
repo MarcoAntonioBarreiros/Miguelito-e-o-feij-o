@@ -1158,7 +1158,7 @@ html.tutorial-open .phase-lab-toggle, html.tutorial-open .phase-lab { display: n
   </div>
 
   <script>
-window.__BEANS_BUILD__ = {"commit":"e96ff0d","subject":"Exsudato só brota de raiz: sobre plataforma de solo (salas de túnel) apa","builtAt":"2026-12-04 14:29"};
+window.__BEANS_BUILD__ = {"commit":"f671701","subject":"Escada de Azospirillum viva: cresce e retrai com o N; prova da fase 3 e ","builtAt":"2026-12-04 14:56"};
 (() => {
 'use strict';
 const __modules = {
@@ -10715,8 +10715,8 @@ function hash01(x, y) {
 // item aparece como antes, sem brotar (4/12/2026: 27 % dos exsudatos de uma
 // amostra brotavam do solo).
 const isRoot = platform => platform?.type === 'root';
-function budSurfaceY(item, level) {
-  if (item.platform && Number.isFinite(item.platform.y)) return isRoot(item.platform) ? item.platform.y : null;
+function budSurfacePlatform(item, level) {
+  if (item.platform && Number.isFinite(item.platform.y)) return isRoot(item.platform) ? item.platform : null;
   let best = null;
   for (const platform of level?.platforms || []) {
     if (!isRoot(platform)) continue;
@@ -10724,9 +10724,12 @@ function budSurfaceY(item, level) {
     if (item.x < platform.x - 4 || item.x > platform.x + platform.w + 4) continue;
     const drop = platform.y - item.y;
     if (drop < SURFACE_MIN || drop > SURFACE_MAX) continue;
-    if (best === null || drop < best - item.y) best = platform.y;
+    if (best === null || drop < best.y - item.y) best = platform;
   }
   return best;
+}
+function budSurfaceY(item, level) {
+  return budSurfacePlatform(item, level)?.y ?? null;
 }
 
 function budProgress(item) {
@@ -10756,11 +10759,20 @@ function updateExudateBudding(state, dt) {
       continue;
     }
     if (item.bud === undefined) {
-      const surface = budSurfaceY(item, level);
+      const surface = budSurfacePlatform(item, level);
       if (surface === null) { item.bud = null; continue; } // sem parede: aparece como antes
-      item.budSurfaceY = surface;
+      item.budPlatform = surface;
+      item.budSurfaceY = surface.y;
+      // Altura da parede no instante em que o item nasceu: a diferenca para a
+      // altura AO VIVO e quanto a raiz cedeu (fase 5: fungo oportunista faz a
+      // raiz afundar ate ~47 px). O broto acompanha a parede; so a gota solta
+      // volta ao repouso do item.
+      item.budSurfaceBaseY = surface.y;
       item.bud = 'pending';
     }
+    // superficie AO VIVO enquanto o broto existe (4/12/2026: broto ficava no ar
+    // sobre raiz que cedeu, porque a altura era um retrato da primeira vista)
+    if (item.budPlatform && Number.isFinite(item.budPlatform.y)) item.budSurfaceY = item.budPlatform.y;
     if (item.bud === 'pending') {
       if (!inView(item, state)) continue;
       item.bud = -(.15 + hash01(item.x, item.y) * 1.2);
@@ -10770,7 +10782,7 @@ function updateExudateBudding(state, dt) {
     item.bud = Math.min(1, item.bud + dt / BUD_DURATION);
   }
 }
-Object.assign(__exports, { BUD_DURATION, BUD_RELEASE, budSurfaceY, budProgress, isExudateCollectable, updateExudateBudding });
+Object.assign(__exports, { BUD_DURATION, BUD_RELEASE, budSurfacePlatform, budSurfaceY, budProgress, isExudateCollectable, updateExudateBudding });
 },
 "src/player-jetpack.js": (__exports, __require) => {
 // Propulsão da Rizósfera (jetpack)
@@ -51402,11 +51414,16 @@ function exudateDropletState(item, time, index = 0) {
   }
   if (p <= 0) return { visible: false, x: item.x, y: item.y, r: 0, light: 0, p };
   const surfaceY = Number.isFinite(item.budSurfaceY) ? item.budSurfaceY : item.y + 30;
+  // Repouso do broto acompanha a parede: se a raiz cedeu desde que o item
+  // nasceu, o pedúnculo e a gota presa descem junto; só a gota SOLTA sobe ao
+  // repouso do item (item.y), que é a posição de coleta.
+  const sag = Number.isFinite(item.budSurfaceBaseY) ? surfaceY - item.budSurfaceBaseY : 0;
+  const restY = item.y + sag;
   const grow = easeOut(clamp01((p - .18) / .44));
   const release = clamp01((p - .82) / .18);
   const r = lerp(1.6, EXUDATE_RADIUS, grow);
   // A ponta sobe até um pouco ABAIXO do repouso; ao soltar, a gota termina a subida.
-  const tipY = lerp(surfaceY - 4, item.y + 5, grow);
+  const tipY = lerp(surfaceY - 4, restY + 5, grow);
   const y = lerp(tipY, item.y, easeOut(release)) + bob * smooth(release);
   const light = .25 + .45 * grow + .3 * release;
   return { visible: true, x: item.x, y, r, light, p };

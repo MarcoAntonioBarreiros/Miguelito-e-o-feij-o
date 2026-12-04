@@ -37,11 +37,16 @@ export function exudateDropletState(item, time, index = 0) {
   }
   if (p <= 0) return { visible: false, x: item.x, y: item.y, r: 0, light: 0, p };
   const surfaceY = Number.isFinite(item.budSurfaceY) ? item.budSurfaceY : item.y + 30;
+  // Repouso do broto acompanha a parede: se a raiz cedeu desde que o item
+  // nasceu, o pedúnculo e a gota presa descem junto; só a gota SOLTA sobe ao
+  // repouso do item (item.y), que é a posição de coleta.
+  const sag = Number.isFinite(item.budSurfaceBaseY) ? surfaceY - item.budSurfaceBaseY : 0;
+  const restY = item.y + sag;
   const grow = easeOut(clamp01((p - .18) / .44));
   const release = clamp01((p - .82) / .18);
   const r = lerp(1.6, EXUDATE_RADIUS, grow);
   // A ponta sobe até um pouco ABAIXO do repouso; ao soltar, a gota termina a subida.
-  const tipY = lerp(surfaceY - 4, item.y + 5, grow);
+  const tipY = lerp(surfaceY - 4, restY + 5, grow);
   const y = lerp(tipY, item.y, easeOut(release)) + bob * smooth(release);
   const light = .25 + .45 * grow + .3 * release;
   return { visible: true, x: item.x, y, r, light, p };

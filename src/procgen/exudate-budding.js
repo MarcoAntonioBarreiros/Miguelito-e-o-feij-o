@@ -43,8 +43,8 @@ function hash01(x, y) {
 // item aparece como antes, sem brotar (4/12/2026: 27 % dos exsudatos de uma
 // amostra brotavam do solo).
 const isRoot = platform => platform?.type === 'root';
-export function budSurfaceY(item, level) {
-  if (item.platform && Number.isFinite(item.platform.y)) return isRoot(item.platform) ? item.platform.y : null;
+export function budSurfacePlatform(item, level) {
+  if (item.platform && Number.isFinite(item.platform.y)) return isRoot(item.platform) ? item.platform : null;
   let best = null;
   for (const platform of level?.platforms || []) {
     if (!isRoot(platform)) continue;
@@ -52,9 +52,12 @@ export function budSurfaceY(item, level) {
     if (item.x < platform.x - 4 || item.x > platform.x + platform.w + 4) continue;
     const drop = platform.y - item.y;
     if (drop < SURFACE_MIN || drop > SURFACE_MAX) continue;
-    if (best === null || drop < best - item.y) best = platform.y;
+    if (best === null || drop < best.y - item.y) best = platform;
   }
   return best;
+}
+export function budSurfaceY(item, level) {
+  return budSurfacePlatform(item, level)?.y ?? null;
 }
 
 export function budProgress(item) {
@@ -84,11 +87,20 @@ export function updateExudateBudding(state, dt) {
       continue;
     }
     if (item.bud === undefined) {
-      const surface = budSurfaceY(item, level);
+      const surface = budSurfacePlatform(item, level);
       if (surface === null) { item.bud = null; continue; } // sem parede: aparece como antes
-      item.budSurfaceY = surface;
+      item.budPlatform = surface;
+      item.budSurfaceY = surface.y;
+      // Altura da parede no instante em que o item nasceu: a diferenca para a
+      // altura AO VIVO e quanto a raiz cedeu (fase 5: fungo oportunista faz a
+      // raiz afundar ate ~47 px). O broto acompanha a parede; so a gota solta
+      // volta ao repouso do item.
+      item.budSurfaceBaseY = surface.y;
       item.bud = 'pending';
     }
+    // superficie AO VIVO enquanto o broto existe (4/12/2026: broto ficava no ar
+    // sobre raiz que cedeu, porque a altura era um retrato da primeira vista)
+    if (item.budPlatform && Number.isFinite(item.budPlatform.y)) item.budSurfaceY = item.budPlatform.y;
     if (item.bud === 'pending') {
       if (!inView(item, state)) continue;
       item.bud = -(.15 + hash01(item.x, item.y) * 1.2);

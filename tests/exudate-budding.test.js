@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { budSurfaceY, updateExudateBudding, isExudateCollectable, BUD_RELEASE } from '../src/procgen/exudate-budding.js';
 import { generateLevel } from '../src/procgen/generator.js';
+import { exudateDropletState } from '../src/render/exudate-bud.js';
 
 function world(platforms, exudates) {
   return { cameraX: 0, visibleWorldWidth: 1280, level: { platforms, exudates } };
@@ -46,6 +47,27 @@ test('na raiz, a gota so e coletavel depois de romper', () => {
   assert.equal(isExudateCollectable(item), false);
   item.bud = BUD_RELEASE;
   assert.equal(isExudateCollectable(item), true);
+});
+
+test('raiz que cede (fase 5) leva o broto junto: superficie ao vivo, gota presa acompanha, gota solta volta ao repouso', () => {
+  const root = { x: 100, y: 400, w: 200, h: 40, type: 'root', rootBaseY: 400 };
+  const item = { x: 180, y: 370, platform: root };
+  const state = world([root], [item]);
+  updateExudateBudding(state, 1 / 60);
+  assert.equal(item.budSurfaceY, 400);
+  // o pedunculo esta crescendo (p ~ .5) quando a raiz afunda 30 px
+  item.bud = .5;
+  const antes = exudateDropletState(item, 0);
+  root.y = 430;
+  updateExudateBudding(state, 1 / 60);
+  assert.equal(item.budSurfaceY, 430, 'superficie segue a raiz');
+  const depois = exudateDropletState(item, 0);
+  // (o update avancou p em 1/144: tolerancia de 1 px)
+  assert.ok(Math.abs((depois.y - antes.y) - 30) < 1, `gota presa desce com a raiz (${(depois.y - antes.y).toFixed(1)}px)`);
+  // ja solta e boiando: volta ao repouso do item (posicao de coleta)
+  item.bud = 1;
+  updateExudateBudding(state, 1 / 60);
+  assert.equal(exudateDropletState(item, 0).y, item.y + Math.sin(0) * 7);
 });
 
 test('30 fases geradas: nenhum exsudato brota de plataforma de solo', () => {
