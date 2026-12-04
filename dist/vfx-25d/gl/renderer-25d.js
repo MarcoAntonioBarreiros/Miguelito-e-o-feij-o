@@ -14,7 +14,6 @@
 // e as regras biologicas nao sabem que este arquivo existe.
 
 import * as THREE from '../vendor/three.bundle.min.js';
-import { exudateDropletState } from '../../../src/render/exudate-bud.js';
 import { createBridgeContext, paintEquipmentOverlay } from './ctx-bridge.js';
 import { writeSpritePlanePositions } from './sprite-plane.js';
 import { authoredNormalSheets, generateSpriteNormalMap, generateSpriteNormalMapAsync, loadAuthoredNormal, sheetKey } from './sprite-normals.js';
@@ -797,7 +796,11 @@ const COLONY_GLOW = {
   pseudomonas: [.55, .72, 1.0], myco: [.84, .69, 1.0],
 };
 
-export function createRenderer25D({ mainCanvas, state, getAgents = () => null, getColonies = () => null, getBiology = () => null, quality = 'high' }) {
+// Nada aqui importa de src/: no site publicado o jogo vai embutido no HTML e
+// src/ nao existe ao lado de vfx-25d/ (um import assim da 404 e derruba o
+// modulo inteiro). O que o 2,5D precisa do jogo chega por estas opcoes —
+// exudateDropletState vem de src/render/exudate-bud.js via app.js.
+export function createRenderer25D({ mainCanvas, state, getAgents = () => null, getColonies = () => null, getBiology = () => null, quality = 'high', exudateDropletState = () => ({ visible: false, light: 0 }) }) {
   const realCtx = mainCanvas.getContext('2d');
   // O canvas WebGL vai para a pagina, ATRAS do canvas do jogo, com o mesmo
   // enquadramento CSS. A primeira versao copiava o quadro da GPU para o canvas

@@ -52,6 +52,7 @@ import { createFrameProfiler, readProfilePreference } from '../../experimental/2
 import { createHitchLog, readHitchPreference } from '../render/hitch-log.js';
 import { organismSprites } from '../render/organism-sprites.js';
 import { BIOLOGICAL_PARALLAX_KEY } from '../render/rhizosphere-parallax.js';
+import { exudateDropletState } from '../render/exudate-bud.js';
 import { createPlatformVisuals } from '../render/platform-visuals.js';
 import { createRhizosphereLighting, readLightingPreference } from '../render/rhizosphere-lighting.js';
 import { createCameraView } from './camera-view.js';
@@ -2322,6 +2323,8 @@ function ensureRenderer25D() {
         ralstonia: ralstoniaControl?.view || null,
       }),
       quality: new URLSearchParams(window.location.search).get('q') || 'high',
+      // gota do exsudato (luz nasce com ela): o 2,5D nao pode importar de src/
+      exudateDropletState,
     });
     if (showPanel25D) {
       module.mount25DPanel?.({

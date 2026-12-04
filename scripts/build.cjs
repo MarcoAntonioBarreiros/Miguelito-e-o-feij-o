@@ -190,6 +190,30 @@ function build() {
     fs.cpSync(path.join(vfxSource, sub), path.join(vfxDist, sub), { recursive: true });
   }
   console.log('Copied 2,5D effects to dist/vfx-25d');
+  // Guarda: os modulos do 2,5D sao servidos soltos, sem src/ ao lado (o jogo
+  // vai embutido no HTML). Um import que saia de vfx-25d/ funciona na pasta
+  // local e da 404 no site — e um modulo ES com import quebrado nao carrega,
+  // o que apaga o 2,5D inteiro em silencio. Melhor o build falhar aqui.
+  const importPattern = /(?:import|export)\s*(?:[^'"`;]*?\s*from\s*)?['"]([^'"]+)['"]|import\(\s*['"]([^'"]+)['"]\s*\)/g;
+  const listJs = dir => fs.readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
+    const full = path.join(dir, entry.name);
+    return entry.isDirectory() ? listJs(full) : (entry.name.endsWith('.js') ? [full] : []);
+  });
+  const escaped = [];
+  for (const file of listJs(vfxDist)) {
+    const source = fs.readFileSync(file, 'utf8');
+    for (const match of source.matchAll(importPattern)) {
+      const spec = match[1] || match[2];
+      if (!spec.startsWith('.') && !spec.startsWith('/')) continue; // pacote/URL: nao e caminho do site
+      const target = spec.startsWith('/') ? spec : path.resolve(path.dirname(file), spec);
+      if (spec.startsWith('/') || !target.startsWith(vfxDist + path.sep)) {
+        escaped.push(`${path.relative(root, file)} -> ${spec}`);
+      }
+    }
+  }
+  if (escaped.length) {
+    throw new Error('Efeitos 2,5D importam de fora de vfx-25d/ (quebra no site publicado; passe pelo createRenderer25D):\n  ' + escaped.join('\n  '));
+  }
 
   const assetsDir = path.join(root, 'assets');
   const distAssetsDir = path.join(dist, 'assets');
