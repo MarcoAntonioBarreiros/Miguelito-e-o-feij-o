@@ -1165,7 +1165,7 @@ html.tutorial-open .phase-lab-toggle, html.tutorial-open .phase-lab { display: n
   </div>
 
   <script>
-window.__BEANS_BUILD__ = {"commit":"8a31f7c","subject":"Minhoca: loops do corpo e dos grãos sustentados a cada quadro","builtAt":"2026-12-04 23:50"};
+window.__BEANS_BUILD__ = {"commit":"d037dcf","subject":"Minhoca: música \"The Weight of the Pulse\" e `minhoca_3` como loop do cor","builtAt":"2026-12-04 23:57"};
 (() => {
 'use strict';
 const __modules = {
@@ -3813,11 +3813,14 @@ function updateCalmMusic(dt) {
   calmMusicTimer = want === calmMusicOn ? 0 : calmMusicTimer + dt;
   // Minhoca gigante: a partir da aparicao o tema dela E a musica da fase (inteira,
   // em loop, ate a fase acabar) e passa por cima da calmaria.
-  const wormTheme = Boolean(st.giantWorm?.musicOn) && st.gameState === 'play';
-  if (wormTheme !== wormMusicOn) {
-    wormMusicOn = wormTheme;
-    gameAudio.setMusicOverride?.(wormMusicOn ? 'musicGiantWorm' : (calmMusicOn ? 'musicCalmaria' : null));
-  }
+  // Independe de cartao/pausa (gameState): o tema nao cai quando um cartao
+  // abre, e e reafirmado a cada quadro (setMusicOverride e idempotente) para
+  // ninguem o derrubar por baixo.
+  const wormTheme = Boolean(st.giantWorm?.musicOn);
+  const wormChanged = wormTheme !== wormMusicOn;
+  wormMusicOn = wormTheme;
+  if (wormMusicOn) gameAudio.setMusicOverride?.('musicGiantWorm');
+  else if (wormChanged) gameAudio.setMusicOverride?.(calmMusicOn ? 'musicCalmaria' : null);
   if (calmMusicTimer >= (want ? .6 : 1.8)) {
     calmMusicOn = want;
     calmMusicTimer = 0;
@@ -29292,9 +29295,13 @@ function createGiantWormEvent({
   // Loops do corpo e dos graos durante a passagem. Contrato dos loops
   // biologicos: quem inicia MANTEM — sem `startLoop` a cada quadro o loop e
   // recolhido em 0,6 s. O ganho respira devagar com a peristalse.
-  function sustainLoops(pulse) {
-    entities?.audio?.startLoop?.('giant-worm:body', 'giantWormBody', { gain: .85 + .15 * pulse, protect: true });
-    entities?.audio?.startLoop?.('giant-worm:soil', 'giantWormSoilTrickle', { gain: .55 + .45 * pulse, protect: true });
+  // `settle` (0 -> 1 nos primeiros 12 s da passagem) baixa o volume depois
+  // que ela entrou: a entrada e o susto, a travessia e companhia.
+  function sustainLoops(pulse, settle = 1) {
+    const body = (.85 - .35 * settle) + .25 * pulse;
+    const soil = (.55 - .25 * settle) + .3 * pulse;
+    entities?.audio?.startLoop?.('giant-worm:body', 'giantWormBody', { gain: body, protect: true });
+    entities?.audio?.startLoop?.('giant-worm:soil', 'giantWormSoilTrickle', { gain: soil, protect: true });
   }
 
   // Tempo da travessia: o corpo inteiro passa pela tela (mesma conta do 2,5D:
@@ -29398,16 +29405,19 @@ function createGiantWormEvent({
       publish({ backgroundFade: Math.min(1, t / 5) });
       if (t >= gw.stageDuration) enter('tremor');
     } else if (gw.stage === 'tremor') {
-      state.shake = Math.max(state.shake || 0, .07);
-      dropGrains(step, 9);
+      // forte na chegada: cresce ao longo do tremor
+      state.shake = Math.max(state.shake || 0, .09 + .06 * k);
+      dropGrains(step, 10);
       lookToward(-gw.dir); // ela entra pelo lado oposto ao sentido em que anda
       if (t >= gw.stageDuration) enter('passage');
     } else if (gw.stage === 'passage') {
       breathe += step;
-      const pulse = .5 + .5 * Math.sin(breathe * 2.1);
-      state.shake = Math.max(state.shake || 0, .018 + .022 * pulse);
-      sustainLoops(pulse);
-      dropGrains(step, 1.2 + 2 * pulse);
+      // tremor em PULSOS enquanto ela esta ali (periodo ~8 s, pico ~1,5 s),
+      // em vez de um tremor continuo; graos e volume dos loops seguem o pulso
+      const pulse = Math.pow(Math.max(0, Math.sin(breathe * .78)), 8);
+      state.shake = Math.max(state.shake || 0, .055 * pulse);
+      sustainLoops(pulse, Math.min(1, t / 12));
+      dropGrains(step, .3 + 6 * pulse);
       const screen = Number(state.visibleWorldWidth) || 1280;
       const headX = gw.speed * t;                                    // avanco da cabeca desde a entrada
       publish({

@@ -160,9 +160,13 @@ export function createGiantWormEvent({
   // Loops do corpo e dos graos durante a passagem. Contrato dos loops
   // biologicos: quem inicia MANTEM — sem `startLoop` a cada quadro o loop e
   // recolhido em 0,6 s. O ganho respira devagar com a peristalse.
-  function sustainLoops(pulse) {
-    entities?.audio?.startLoop?.('giant-worm:body', 'giantWormBody', { gain: .85 + .15 * pulse, protect: true });
-    entities?.audio?.startLoop?.('giant-worm:soil', 'giantWormSoilTrickle', { gain: .55 + .45 * pulse, protect: true });
+  // `settle` (0 -> 1 nos primeiros 12 s da passagem) baixa o volume depois
+  // que ela entrou: a entrada e o susto, a travessia e companhia.
+  function sustainLoops(pulse, settle = 1) {
+    const body = (.85 - .35 * settle) + .25 * pulse;
+    const soil = (.55 - .25 * settle) + .3 * pulse;
+    entities?.audio?.startLoop?.('giant-worm:body', 'giantWormBody', { gain: body, protect: true });
+    entities?.audio?.startLoop?.('giant-worm:soil', 'giantWormSoilTrickle', { gain: soil, protect: true });
   }
 
   // Tempo da travessia: o corpo inteiro passa pela tela (mesma conta do 2,5D:
@@ -266,16 +270,19 @@ export function createGiantWormEvent({
       publish({ backgroundFade: Math.min(1, t / 5) });
       if (t >= gw.stageDuration) enter('tremor');
     } else if (gw.stage === 'tremor') {
-      state.shake = Math.max(state.shake || 0, .07);
-      dropGrains(step, 9);
+      // forte na chegada: cresce ao longo do tremor
+      state.shake = Math.max(state.shake || 0, .09 + .06 * k);
+      dropGrains(step, 10);
       lookToward(-gw.dir); // ela entra pelo lado oposto ao sentido em que anda
       if (t >= gw.stageDuration) enter('passage');
     } else if (gw.stage === 'passage') {
       breathe += step;
-      const pulse = .5 + .5 * Math.sin(breathe * 2.1);
-      state.shake = Math.max(state.shake || 0, .018 + .022 * pulse);
-      sustainLoops(pulse);
-      dropGrains(step, 1.2 + 2 * pulse);
+      // tremor em PULSOS enquanto ela esta ali (periodo ~8 s, pico ~1,5 s),
+      // em vez de um tremor continuo; graos e volume dos loops seguem o pulso
+      const pulse = Math.pow(Math.max(0, Math.sin(breathe * .78)), 8);
+      state.shake = Math.max(state.shake || 0, .055 * pulse);
+      sustainLoops(pulse, Math.min(1, t / 12));
+      dropGrains(step, .3 + 6 * pulse);
       const screen = Number(state.visibleWorldWidth) || 1280;
       const headX = gw.speed * t;                                    // avanco da cabeca desde a entrada
       publish({

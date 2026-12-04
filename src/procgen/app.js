@@ -2678,11 +2678,14 @@ function updateCalmMusic(dt) {
   calmMusicTimer = want === calmMusicOn ? 0 : calmMusicTimer + dt;
   // Minhoca gigante: a partir da aparicao o tema dela E a musica da fase (inteira,
   // em loop, ate a fase acabar) e passa por cima da calmaria.
-  const wormTheme = Boolean(st.giantWorm?.musicOn) && st.gameState === 'play';
-  if (wormTheme !== wormMusicOn) {
-    wormMusicOn = wormTheme;
-    gameAudio.setMusicOverride?.(wormMusicOn ? 'musicGiantWorm' : (calmMusicOn ? 'musicCalmaria' : null));
-  }
+  // Independe de cartao/pausa (gameState): o tema nao cai quando um cartao
+  // abre, e e reafirmado a cada quadro (setMusicOverride e idempotente) para
+  // ninguem o derrubar por baixo.
+  const wormTheme = Boolean(st.giantWorm?.musicOn);
+  const wormChanged = wormTheme !== wormMusicOn;
+  wormMusicOn = wormTheme;
+  if (wormMusicOn) gameAudio.setMusicOverride?.('musicGiantWorm');
+  else if (wormChanged) gameAudio.setMusicOverride?.(calmMusicOn ? 'musicCalmaria' : null);
   if (calmMusicTimer >= (want ? .6 : 1.8)) {
     calmMusicOn = want;
     calmMusicTimer = 0;

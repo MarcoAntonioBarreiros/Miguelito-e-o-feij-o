@@ -87,7 +87,7 @@ test('estagios: pressagio -> tremor -> passagem -> rastro -> fim, com as pistas 
   assert.equal(state.vibrou, true, 'vibra no celular');
   state.shake = 0;
   run(event, state, 1);
-  assert.ok(state.shake > 0 && state.shake < .12, `micro-tremor (${state.shake})`);
+  assert.ok(state.shake >= .09 && state.shake < .16, `tremor forte na chegada (${state.shake})`);
   assert.ok(state.level.particles.length > 0, 'graos caem dos torroes');
   assert.ok(state.level.particles.every(p => p.y >= 500 + 120 - 2), 'graos nascem na base do torrao (ha torrao na tela)');
   assert.equal(state.player.facing, -state.giantWorm.dir, 'Miguelito parado olha para onde ela vem');
