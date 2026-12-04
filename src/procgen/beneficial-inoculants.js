@@ -313,7 +313,10 @@ export function createBeneficialInoculants({ state, input, ecology, entities }) 
     }
     // Efeito de inoculacao (physics-vfx-director): o exsudato pinga na raiz e
     // o inoculo chega e assenta. Acontece uma vez e some (nao ha halo permanente).
-    entities.event?.('inoculate', colony.x, colony.y, { type, color: profile.color, pale: profile.pale });
+    // Os tres organismos da colonia chegam nadando (o desenho so mostra cada um
+    // quando ele chega: arrivedCells); sem efeito nenhum, aparecem direto.
+    if (entities.event && (type === 'rhizobium' || type === 'azospirillum' || type === 'pseudomonas')) colony.arrivedCells = 0;
+    entities.event?.('inoculate', colony.x, colony.y, { type, color: profile.color, pale: profile.pale, colony });
     return colony;
   }
 

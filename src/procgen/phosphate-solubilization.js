@@ -625,7 +625,7 @@ export function createPhosphateSolubilization({
       pool.amount += amount;
       // impacto da bola de luz: lascas do cristal com peso, po, e o fosfato
       // liberado flutuando (physics-vfx-director, so visual)
-      entities?.event?.('phosphate', cx, cy, { amount01: clamp(amount / Math.max(.001, config.amountSolubilizedPerCharge), 0, 1) });
+      entities?.event?.('phosphate', cx, cy, { deposit, amount01: clamp(amount / Math.max(.001, config.amountSolubilizedPerCharge), 0, 1) });
       if (deposit.remainingPhosphate <= .0001) {
         // Transicao broken false -> true, uma vez. Sem cooldown: a conclusao
         // nao pode ser engolida pelo cooldown do impacto parcial.

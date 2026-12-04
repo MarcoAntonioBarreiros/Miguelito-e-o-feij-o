@@ -11,14 +11,17 @@
 //   spore   esporo/celula — browniano + deriva, gruda na primeira superficie
 //   cell    celula em enxame (corre-e-cambalhota) convergindo para um alvo
 //   shard   lasca de cristal (fosfato quebrado): facetada, quica e para
+//   flow    ponto de luz que corre por um caminho (energia subindo pela raiz)
 //   puff    nuvem de po/vapor que cresce e some
 //
 // Coordenadas de mundo. `update` recebe as plataformas e os hazards da fase;
 // `render` recebe o contexto com a camera aplicada e o passe ('matter' desenha
 // torroes e celulas; 'light' desenha gotas, esporos e aneis — no 2,5D cada
 // passe vai para a camada certa).
+import { drawGlow } from './glow-sprite.js';
+
 const TAU = Math.PI * 2;
-const MAX = 480;
+const MAX = 900;
 const GRAVITY = 900;
 const rand = (a, b) => a + Math.random() * (b - a);
 
@@ -137,15 +140,16 @@ export function createPhysicsParticles() {
   }
 
   // Lascas de cristal: facetadas, pesadas, quicam e param. `colors` e a paleta.
-  function shards(x, y, count, colors, { speed = 260 } = {}) {
+  // `hue`: matiz do cristal (o mesmo do deposito); cada lasca varia um pouco.
+  function shards(x, y, count, hue = 320, { speed = 260 } = {}) {
     for (let i = 0; i < count; i++) {
       const a = -Math.PI / 2 + (Math.random() - .5) * 2.6;
       const v = rand(.35, 1) * speed;
       push({
         kind: 'shard', x: x + rand(-5, 5), y: y + rand(-5, 5),
         vx: Math.cos(a) * v, vy: Math.sin(a) * v,
-        r: rand(1.8, 4.2), angle: Math.random() * TAU, spin: rand(-10, 10),
-        color: colors[(Math.random() * colors.length) | 0], facet: Math.random(),
+        r: rand(2, 4.6), angle: Math.random() * TAU, spin: rand(-10, 10),
+        hue: hue - 12 + Math.random() * 18, shade: Math.random(), facet: Math.random(),
         rest: 0, restMax: rand(1.4, 2.6), age: 0, bounces: 0,
       });
     }
@@ -157,7 +161,10 @@ export function createPhysicsParticles() {
   // orbitas). `settle`: ao chegar, em vez de sumir, a celula para, gruda e
   // desvanece (celulas assentando numa superficie). `radius`: raio da origem.
   // `floorY`: superficie que as celulas nao atravessam (nadam por cima dela).
-  function swarm(from, target, count, color, { settle = false, radius = 26, speed = [110, 190], life = 6, len = [2.6, 4.2], floorY = null } = {}) {
+  // `sprite(ctx, p, time)`: desenha a celula com a arte do organismo (devolve
+  // false para cair no vetor). `onArrive(p)`: avisa quem pediu que a celula
+  // chegou (a colonia passa a desenha-la).
+  function swarm(from, target, count, color, { settle = false, radius = 26, speed = [110, 190], life = 6, len = [2.6, 4.2], floorY = null, sprite = null, onArrive = null, spriteHeight = 0 } = {}) {
     for (let i = 0; i < count; i++) {
       const a = Math.random() * TAU;
       const rr = rand(radius * .3, radius);
@@ -170,8 +177,50 @@ export function createPhysicsParticles() {
       push({
         kind: 'cell', x, y, heading, speed: rand(speed[0], speed[1]), run: rand(.08, .3), target, color, settle, floorY,
         settled: 0, age: 0, life, len: rand(len[0], len[1]), phase: Math.random() * TAU,
+        sprite, spriteHeight, onArrive, index: i,
       });
     }
+  }
+
+  // Fluxo: pontos de luz que CORREM por um caminho (a energia subindo pela
+  // raiz). `path` e uma polilinha densa; `u0` posicao inicial (0..1); `speed`
+  // em px/s ao longo do caminho; ao chegar ao fim chamam `onEnd(p)` e somem.
+  function flow(path, count, color, { u0 = 0, speed = [160, 240], radius = [1.4, 2.6], amp = 6, life = 4, onEnd = null } = {}) {
+    if (!path || path.length < 2) return;
+    let len = 0;
+    for (let i = 1; i < path.length; i++) len += Math.hypot(path[i].x - path[i - 1].x, path[i].y - path[i - 1].y);
+    for (let i = 0; i < count; i++) {
+      const p = {
+        kind: 'flow', path, len: Math.max(1, len), u: u0 + Math.random() * .02, speed: rand(speed[0], speed[1]),
+        r: rand(radius[0], radius[1]), amp: amp * rand(.4, 1), phase: Math.random() * TAU, wobble: rand(5, 9),
+        color, age: 0, life, onEnd, x: 0, y: 0, px: 0, py: 0,
+      };
+      placeFlow(p, 0);
+      p.px = p.x; p.py = p.y;
+      push(p);
+    }
+  }
+
+  function placeFlow(p, dt) {
+    const path = p.path;
+    const f = Math.min(1, Math.max(0, p.u)) * (path.length - 1);
+    const i = Math.min(path.length - 2, Math.floor(f)), k = f - i;
+    const a = path[i], b = path[i + 1];
+    const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy) || 1;
+    const nx = -dy / d, ny = dx / d;
+    const off = Math.sin(p.phase + p.age * p.wobble) * p.amp;
+    p.x = a.x + dx * k + nx * off;
+    p.y = a.y + dy * k + ny * off;
+  }
+
+  function stepFlow(p, dt) {
+    p.age += dt;
+    if (p.age > p.life) return true;
+    p.px = p.x; p.py = p.y;
+    p.u += p.speed * dt / p.len;
+    if (p.u >= 1) { placeFlow(p, dt); p.onEnd?.(p); return true; }
+    placeFlow(p, dt);
+    return false;
   }
 
   // ---- fisica ---------------------------------------------------------------
@@ -261,6 +310,7 @@ export function createPhysicsParticles() {
     const dx = t.x - p.x, dy = t.y - p.y;
     const d = Math.hypot(dx, dy);
     if (d < (p.settle ? 9 : 14)) {
+      p.onArrive?.(p);
       if (!p.settle) return true;
       p.settled = .001;
       return false;
@@ -292,6 +342,7 @@ export function createPhysicsParticles() {
       const p = items[i];
       let dead;
       if (p.kind === 'spore') dead = stepSpore(p, dt);
+      else if (p.kind === 'flow') dead = stepFlow(p, dt);
       else if (p.kind === 'puff') { p.age += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.r += p.grow * dt; dead = p.age > p.life; }
       else if (p.kind === 'cell') dead = stepCell(p, dt);
       else dead = stepHeavy(p, dt);
@@ -408,32 +459,38 @@ export function createPhysicsParticles() {
     if (a <= 0) return;
     ctx.save();
     ctx.globalAlpha = a;
-    ctx.translate(p.x, p.y - (p.rest > 0 ? p.r * .5 : 0));
+    ctx.translate(p.x, p.y - (p.rest > 0 ? p.r * .4 : 0));
     ctx.rotate(p.angle);
-    // lasca: losango alongado e fino (nao um quadrado), com uma aresta clara
-    const f = p.facet;
-    const L = p.r * 1.4, T = p.r * (.35 + f * .25);
-    ctx.fillStyle = p.color;
-    ctx.beginPath();
-    ctx.moveTo(-L, 0);
-    ctx.lineTo(-L * (.1 + f * .3), -T);
-    ctx.lineTo(L, T * (.1 - f * .3));
-    ctx.lineTo(L * (.2 - f * .5), T);
-    ctx.closePath();
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(255,255,255,.8)';
+    // mini prisma, como os do deposito: face clara, face escura, aresta escura
+    // e um fio de luz na quina
+    const h = p.hue, f = p.facet;
+    const L = p.r * 1.5, T = p.r * (.5 + f * .3);
+    const tip = [L, 0], top = [-L * (.2 + f * .3), -T], bot = [-L * (.4 - f * .3), T], back = [-L, -T * .2];
+    const ridge = [L * .15, -T * .1];
+    const tint = (hh, ss, ll, aa = 1) => `hsla(${hh},${ss}%,${ll}%,${aa})`;
+    ctx.lineJoin = 'round';
+    ctx.fillStyle = tint(h, 80, 66 + p.shade * 8);
+    ctx.beginPath(); ctx.moveTo(...tip); ctx.lineTo(...top); ctx.lineTo(...back); ctx.lineTo(...ridge); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = tint(h - 20, 62, 34 + p.shade * 6);
+    ctx.beginPath(); ctx.moveTo(...tip); ctx.lineTo(...ridge); ctx.lineTo(...back); ctx.lineTo(...bot); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = tint(h - 24, 46, 20, .85);
     ctx.lineWidth = .7;
-    ctx.beginPath();
-    ctx.moveTo(-L, 0);
-    ctx.lineTo(-L * (.1 + f * .3), -T);
-    ctx.lineTo(L, T * (.1 - f * .3));
-    ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(...tip); ctx.lineTo(...top); ctx.lineTo(...back); ctx.lineTo(...bot); ctx.closePath(); ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,239,244,.85)';
+    ctx.lineWidth = .6;
+    ctx.beginPath(); ctx.moveTo(...tip); ctx.lineTo(...top); ctx.stroke();
     ctx.restore();
   }
 
   function drawCell(ctx, p, time) {
     ctx.save();
     if (p.settled > 0) ctx.globalAlpha = Math.max(0, 1 - Math.max(0, p.settled - .6) / 1);
+    // com arte do organismo quando ha; senao, o vetor (bastonete + flagelo)
+    if (!(p.sprite && p.sprite(ctx, p, time))) drawVectorCell(ctx, p, time);
+    ctx.restore();
+  }
+
+  function drawVectorCell(ctx, p, time) {
     ctx.translate(p.x, p.y);
     ctx.rotate(p.heading);
     ctx.fillStyle = p.color;
@@ -442,7 +499,7 @@ export function createPhysicsParticles() {
     ctx.fill();
     // flagelo: senoide curta atras da celula
     ctx.strokeStyle = p.color;
-    ctx.globalAlpha = .7;
+    ctx.globalAlpha *= .7;
     ctx.lineWidth = .8;
     ctx.beginPath();
     ctx.moveTo(-p.len, 0);
@@ -451,6 +508,34 @@ export function createPhysicsParticles() {
       ctx.lineTo(-p.len - i * 1.8, Math.sin(time * 28 + p.phase + i * 1.3) * wag);
     }
     ctx.stroke();
+  }
+
+  function drawFlow(ctx, p) {
+    const a = Math.min(1, p.age / .15) * Math.min(1, (p.life - p.age) / .4);
+    ctx.save();
+    ctx.globalAlpha = a;
+    // rastro curto no sentido do movimento + nucleo claro com halo
+    ctx.strokeStyle = p.color;
+    ctx.lineCap = 'round';
+    ctx.lineWidth = p.r * 1.3;
+    ctx.globalAlpha = a * .55;
+    // rastro limitado a 14 px: independe da taxa de quadros
+    let tx = (p.x - p.px) * 3, ty = (p.y - p.py) * 3;
+    const tl = Math.hypot(tx, ty);
+    if (tl > 14) { tx *= 14 / tl; ty *= 14 / tl; }
+    ctx.beginPath();
+    ctx.moveTo(p.x - tx, p.y - ty);
+    ctx.lineTo(p.x, p.y);
+    ctx.stroke();
+    ctx.globalAlpha = a;
+    if (!drawGlow(ctx, p.x, p.y, p.r * 4, p.color, .9)) {
+      ctx.fillStyle = p.color;
+      ctx.beginPath(); ctx.arc(p.x, p.y, p.r * 2.2, 0, TAU); ctx.fill();
+    }
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.r * .7, 0, TAU);
+    ctx.fill();
     ctx.restore();
   }
 
@@ -500,6 +585,7 @@ export function createPhysicsParticles() {
       else if (p.kind === 'cell') { if (matter) drawCell(ctx, p, time); }
       else if (p.kind === 'drop') { if (p.lit ? matter : light) drawDrop(ctx, p); }
       else if (p.kind === 'spore') { if (light) drawSpore(ctx, p, time); }
+      else if (p.kind === 'flow') { if (light) drawFlow(ctx, p); }
     }
     for (const r of rings) if (r.liquid ? matter : light) drawRing(ctx, r);
     ctx.restore();
@@ -509,7 +595,7 @@ export function createPhysicsParticles() {
 
   return {
     setLevel, update, render, clear,
-    crumbs, fragments, splash, lateDrops, spores, swarm, puff, drip, shards,
+    crumbs, fragments, splash, lateDrops, spores, swarm, puff, drip, shards, flow,
     get count() { return items.length; },
     get items() { return items; },
     get rings() { return rings; },

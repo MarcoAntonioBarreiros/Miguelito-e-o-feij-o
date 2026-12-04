@@ -17,7 +17,7 @@ import * as THREE from '../vendor/three.bundle.min.js';
 import { exudateDropletState } from '../../../src/render/exudate-bud.js';
 import { createBridgeContext, paintEquipmentOverlay } from './ctx-bridge.js';
 import { writeSpritePlanePositions } from './sprite-plane.js';
-import { authoredNormalSheets, generateSpriteNormalMap, loadAuthoredNormal, sheetKey } from './sprite-normals.js';
+import { authoredNormalSheets, generateSpriteNormalMap, generateSpriteNormalMapAsync, loadAuthoredNormal, sheetKey } from './sprite-normals.js';
 import { LIGHTING_GLSL, MAX_LIGHTS, createSharedUniforms } from './shading.js';
 import { createGrowthLayer, hashString } from './growth.js';
 import { createParticleField } from './particles.js';
@@ -549,6 +549,39 @@ const AGENT_COLORS = {
 
 // ---------------------------------------------------------------- lote de sprites
 
+// Worker que calcula os normal maps gerados fora da thread principal. Um so
+// para todas as folhas; as tarefas saem em fila. Se o worker nao subir (ou
+// falhar), generateSpriteNormalMapAsync faz a conta sincrona.
+let normalWorker = null;
+let normalJobId = 1;
+const normalJobs = new Map();
+function runNormalMapInWorker(data, w, h, options) {
+  if (normalWorker === null) {
+    try {
+      normalWorker = new Worker(new URL('./sprite-normals-worker.js', import.meta.url), { type: 'module' });
+      normalWorker.onmessage = e => {
+        const job = normalJobs.get(e.data.id);
+        if (!job) return;
+        normalJobs.delete(e.data.id);
+        if (e.data.error) job.reject(new Error(e.data.error)); else job.resolve(e.data.data);
+      };
+      normalWorker.onerror = () => {
+        for (const job of normalJobs.values()) job.reject(new Error('worker'));
+        normalJobs.clear();
+        normalWorker = false;
+      };
+    } catch (_) {
+      normalWorker = false;
+    }
+  }
+  if (!normalWorker) return Promise.reject(new Error('sem worker'));
+  const id = normalJobId++;
+  return new Promise((resolve, reject) => {
+    normalJobs.set(id, { resolve, reject });
+    normalWorker.postMessage({ id, data, w, h, options }, [data.buffer]);
+  });
+}
+
 function createSpriteBatch(image, shared, maxTexture, onNormalTexture = null) {
   const cap = 96;
   let source = image;
@@ -638,8 +671,10 @@ function createSpriteBatch(image, shared, maxTexture, onNormalTexture = null) {
     const wantsAuthored = mode === 'arquivo' || listed;
     const authored = wantsAuthored ? await loadAuthoredNormal(image.src) : null;
     if (listed && !authored) console.warn(`[2,5D] normal map listado em assets/normal-maps.json mas não encontrado: ${info.key.replace(/\.png$/i, '_n.png')}`);
-    const run = () => {
-      const nm = authored || generateSpriteNormalMap(image);
+    // gerado num worker: a conta (250-500 ms numa folha grande) nao segura o
+    // quadro — antes isso era a engasgada ao aquecer as folhas no inicio da fase
+    const run = async () => {
+      const nm = authored || await generateSpriteNormalMapAsync(image, {}, runNormalMapInWorker);
       info.source = authored ? 'pintado' : 'gerado';
       info.map = nm;
       const nt = new THREE.Texture(nm);

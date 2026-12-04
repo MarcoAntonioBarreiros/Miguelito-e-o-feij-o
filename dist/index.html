@@ -1158,7 +1158,7 @@ html.tutorial-open .phase-lab-toggle, html.tutorial-open .phase-lab { display: n
   </div>
 
   <script>
-window.__BEANS_BUILD__ = {"commit":"a840dd0","subject":"Exsudato brota da parede da raiz: inchaço, pedúnculo, gota que estrangul","builtAt":"2026-12-04 00:16"};
+window.__BEANS_BUILD__ = {"commit":"cc65e18","subject":"Partículas de evento refeitas no estilo com física: inoculação, vigor, f","builtAt":"2026-12-04 01:01"};
 (() => {
 'use strict';
 const __modules = {
@@ -1228,7 +1228,7 @@ const { drawContactShadow } = __require("src/render/contact-shadow.js");
 const { drawThreatRadar } = __require("src/render/threat-radar.js");
 const { installLowTunnels, lowTunnelDiagnostics } = __require("src/procgen/low-tunnels.js");
 const coarsePointerQuery = window.matchMedia?.('(pointer: coarse)');
-const { FINAL_ROOT_MAIN_LOCAL, FINAL_ROOT_SCALE, FINAL_ROOT_COLLAR_OFFSET } = __require("src/render/final-root-visual.js");
+const { FINAL_ROOT_MAIN_LOCAL, FINAL_ROOT_BRANCHES_LOCAL, FINAL_ROOT_SCALE, FINAL_ROOT_COLLAR_OFFSET } = __require("src/render/final-root-visual.js");
 const { celebrationCycleSeconds, resolvePlayerSkin } = __require("src/render/player-skins.js");
 const { drawCalmGrade2D } = __require("src/render/calm-grade-2d.js");
 const { drawCalmSparkles } = __require("src/render/calm-motes.js");
@@ -3657,11 +3657,35 @@ function finalRootPoints(goal) {
   const gx = Number(goal.x) || 0;
   const anchorY = (Number(goal.y) || 0) + FINAL_ROOT_COLLAR_OFFSET;
   const collarY = Number.isFinite(goal.collarY) ? goal.collarY : anchorY;
-  const pts = FINAL_ROOT_MAIN_LOCAL.map(p => ({ x: gx + p.x * FINAL_ROOT_SCALE, y: anchorY + p.y * FINAL_ROOT_SCALE })).reverse();
+  const toWorld = p => ({ x: gx + p.x * FINAL_ROOT_SCALE, y: anchorY + p.y * FINAL_ROOT_SCALE });
+  const pts = FINAL_ROOT_MAIN_LOCAL.map(toWorld).reverse();
   // trecho reto ate o colo quando a superficie subiu
   for (let y = anchorY - 60; y > collarY; y -= 60) pts.push({ x: gx, y });
   if (collarY < anchorY) pts.push({ x: gx, y: collarY });
   return pts;
+}
+
+// Eixo (da ponta ao colo) e ramos da raiz final, para a onda da comemoracao
+// percorrer a raiz inteira.
+function finalRootPath(goal) {
+  const main = finalRootPoints(goal);
+  if (!main.length) return null;
+  const gx = Number(goal.x) || 0;
+  const anchorY = (Number(goal.y) || 0) + FINAL_ROOT_COLLAR_OFFSET;
+  const toWorld = p => ({ x: gx + p.x * FINAL_ROOT_SCALE, y: anchorY + p.y * FINAL_ROOT_SCALE });
+  return { main, branches: FINAL_ROOT_BRANCHES_LOCAL.map(branch => branch.map(toWorld)) };
+}
+
+// Organismos que o Miguelito ja conheceu e tem arte de sprite: sao eles que
+// aparecem na comemoracao (rodeando-o e escoltando a onda da raiz).
+const FINALE_SPRITE_TYPES = { rhizobium: 'rhizobium', azospirillum: 'azospirillum', pseudomonas: 'pseudomonas', bacillus: 'bacillus', myco: 'micorriza', mycorrhiza: 'micorriza', trichoderma: 'trichoderma' };
+function finaleOrganismTypes() {
+  const seen = new Set();
+  for (const id of sim.state.discoveredMicrobes || []) {
+    const type = FINALE_SPRITE_TYPES[id];
+    if (type) seen.add(type);
+  }
+  return [...seen];
 }
 
 // Aquecimento das folhas de sprite no 2,5D: as folhas carregam de forma
@@ -3684,9 +3708,13 @@ function updateEventParticles(dt, frozen) {
   if (mode !== finaleVfxMode) {
     const player = sim.state.player;
     if (finaleVfxMode === 'idle' && (mode === 'celebrate' || mode === 'rootPulse') && player) {
-      physicsVfx.celebrate(player.x + player.w / 2, player.y + player.h / 2, phaseFinale.celebrationSeconds, player.y + player.h);
+      const types = finaleOrganismTypes();
+      physicsVfx.celebrate(player.x + player.w / 2, player.y + player.h / 2, phaseFinale.celebrationSeconds, player.y + player.h, { types });
+      // a onda percorre a raiz inteira durante a comemoracao e chega ao colo
+      // no pulso da raiz (rootPulse, 0,9 s)
+      const wave = mode === 'celebrate' ? phaseFinale.celebrationSeconds + .9 : .9;
+      physicsVfx.rootWave(finalRootPath(sim.state.level?.goal), wave);
     }
-    if (mode === 'rootPulse') physicsVfx.rootWave(finalRootPoints(sim.state.level?.goal), .9);
     finaleVfxMode = mode;
   }
   if (!frozen) physicsVfx.update(dt, sim.state);
@@ -17710,7 +17738,10 @@ function createBeneficialInoculants({ state, input, ecology, entities }) {
     }
     // Efeito de inoculacao (physics-vfx-director): o exsudato pinga na raiz e
     // o inoculo chega e assenta. Acontece uma vez e some (nao ha halo permanente).
-    entities.event?.('inoculate', colony.x, colony.y, { type, color: profile.color, pale: profile.pale });
+    // Os tres organismos da colonia chegam nadando (o desenho so mostra cada um
+    // quando ele chega: arrivedCells); sem efeito nenhum, aparecem direto.
+    if (entities.event && (type === 'rhizobium' || type === 'azospirillum' || type === 'pseudomonas')) colony.arrivedCells = 0;
+    entities.event?.('inoculate', colony.x, colony.y, { type, color: profile.color, pale: profile.pale, colony });
     return colony;
   }
 
@@ -18030,6 +18061,10 @@ function createPainter(view) {
     const colonySpriteType = colony.type === 'myco' ? 'micorriza' : colony.type;
     const colonySpriteStatus = organismSprites.status(colonySpriteType);
     const colonySpriteReady = colonySpriteStatus.enabled && colonySpriteStatus.loaded && !colonySpriteStatus.failed;
+    // Na inoculacao os organismos chegam nadando (physics-vfx-director) e cada
+    // um so e desenhado aqui depois de chegar. Colonias sem esse efeito
+    // (autorais, carregadas) mostram os tres de cara.
+    const arrived = colony.age > 2.4 ? 3 : (colony.arrivedCells ?? 3);
     for (let i = 0; i < cellCount; i++) {
       const angle = i / cellCount * TAU + colony.phase;
       const rr = radius * (.25 + (i % 4) * .18);
@@ -18039,7 +18074,7 @@ function createPainter(view) {
       ctx.beginPath();
       if (colony.type === 'rhizobium') {
         if (colonySpriteReady) {
-          if (i < 3) organismSprites.draw(ctx, 'rhizobium', {
+          if (i < arrived) organismSprites.draw(ctx, 'rhizobium', {
             x: (i - 1) * 25,
             y: -22 + Math.sin(state.time * 2 + i) * 3,
             height: 55,
@@ -18055,7 +18090,7 @@ function createPainter(view) {
         }
       } else if (colony.type === 'azospirillum') {
         if (colonySpriteReady) {
-          if (i < 3) organismSprites.draw(ctx, 'azospirillum', {
+          if (i < arrived) organismSprites.draw(ctx, 'azospirillum', {
             x: (i - 1) * 25,
             y: -24 + Math.sin(state.time * 2 + i) * 3,
             height: 64,
@@ -18072,7 +18107,7 @@ function createPainter(view) {
       } else if (colony.type === 'pseudomonas' || colony.type === 'myco') {
         if (colonySpriteReady) {
           const spriteType = colony.type === 'myco' ? 'micorriza' : 'pseudomonas';
-          if (i < 3) organismSprites.draw(ctx, spriteType, {
+          if (i < arrived) organismSprites.draw(ctx, spriteType, {
             x: (i - 1) * 24,
             y: -21 + Math.sin(state.time * 2.1 + i) * 3,
             height: colony.type === 'myco' ? 50 : 57,
@@ -32644,7 +32679,7 @@ function createPhosphateSolubilization({
       pool.amount += amount;
       // impacto da bola de luz: lascas do cristal com peso, po, e o fosfato
       // liberado flutuando (physics-vfx-director, so visual)
-      entities?.event?.('phosphate', cx, cy, { amount01: clamp(amount / Math.max(.001, config.amountSolubilizedPerCharge), 0, 1) });
+      entities?.event?.('phosphate', cx, cy, { deposit, amount01: clamp(amount / Math.max(.001, config.amountSolubilizedPerCharge), 0, 1) });
       if (deposit.remainingPhosphate <= .0001) {
         // Transicao broken false -> true, uma vez. Sem cooldown: a conclusao
         // nao pode ser engolida pelo cooldown do impacto parcial.
@@ -54558,20 +54593,58 @@ function inflatedHeight(alpha, lum, w, h, R, creaseR, face) {
   return height;
 }
 
-function generateSpriteNormalMap(image, { volume = 1, detail = .35, inflate = .17, crease = .028 } = {}) {
+// Le os pixels da folha (reduzida a MAX_WIDTH) para a conta.
+function sheetPixels(image) {
   const iw = image.naturalWidth || image.width;
   const ih = image.naturalHeight || image.height;
   const scale = Math.min(1, MAX_WIDTH / iw);
   const w = Math.max(1, Math.round(iw * scale));
   const h = Math.max(1, Math.round(ih * scale));
-
   const c = document.createElement('canvas');
   c.width = w; c.height = h;
   const g = c.getContext('2d', { willReadFrequently: true });
   g.drawImage(image, 0, 0, w, h);
-  const px = g.getImageData(0, 0, w, h);
-  const d = px.data;
+  return { canvas: c, ctx: g, px: g.getImageData(0, 0, w, h), w, h };
+}
 
+// Versao sincrona (bloqueia o quadro ~250-500 ms numa folha grande). Use a
+// assincrona durante o jogo; esta serve a ferramenta de exportar o PNG.
+function generateSpriteNormalMap(image, options = {}) {
+  const { canvas, ctx, px, w, h } = sheetPixels(image);
+  computeNormalPixels(px.data, w, h, options);
+  ctx.putImageData(px, 0, 0);
+  return canvas;
+}
+
+// Versao assincrona: `runner(data, w, h, options)` devolve uma Promise com os
+// pixels calculados fora da thread principal (o renderizador 2,5D passa um
+// Web Worker — sprite-normals-worker.js); sem runner, ou se ele falhar, cai
+// na conta sincrona. Telemetria em normalMapStats.
+const normalMapStats = { worker: 0, fallback: 0 };
+
+const generateSpriteNormalMapAsync = async function generateSpriteNormalMapAsync(image, options = {}, runner = null) {
+  const { canvas, ctx, px, w, h } = sheetPixels(image);
+  let done = false;
+  if (runner) {
+    try {
+      const out = await runner(px.data.slice(), w, h, options);
+      px.data.set(out);
+      normalMapStats.worker++;
+      done = true;
+    } catch (_) { /* cai na sincrona */ }
+  }
+  if (!done) {
+    normalMapStats.fallback++;
+    computeNormalPixels(px.data, w, h, options);
+  }
+  ctx.putImageData(px, 0, 0);
+  return canvas;
+};
+
+// A conta em si, pura: recebe os pixels RGBA da folha e os substitui pelo
+// normal map (tangente da imagem) com o alfa original. Roda igual na thread
+// principal e no worker.
+function computeNormalPixels(d, w, h, { volume = 1, detail = .35, inflate = .17, crease = .028 } = {}) {
   const n = w * h;
   const alpha = new Float32Array(n);
   const lum = new Float32Array(n);
@@ -54636,8 +54709,7 @@ function generateSpriteNormalMap(image, { volume = 1, detail = .35, inflate = .1
       d[j + 3] = Math.round(alpha[i] * 255);
     }
   }
-  g.putImageData(px, 0, 0);
-  return c;
+  return d;
 }
 
 // Manifesto das folhas com normal map pintado a mao: `assets/normal-maps.json`
@@ -54678,7 +54750,7 @@ function loadAuthoredNormal(src) {
     img.src = alt;
   });
 }
-Object.assign(__exports, { generateSpriteNormalMap, authoredNormalSheets, sheetKey, loadAuthoredNormal });
+Object.assign(__exports, { generateSpriteNormalMap, normalMapStats, generateSpriteNormalMapAsync, computeNormalPixels, authoredNormalSheets, sheetKey, loadAuthoredNormal });
 },
 "src/procgen/responsive-canvas.js": (__exports, __require) => {
 const { H, W } = __require("src/core/constants.js");
@@ -60374,6 +60446,9 @@ Object.assign(__exports, { renderPhaseFinaleWorldLayer, renderPhaseFinaleOverlay
 // entities.event) em particulas com fisica. E o unico lugar que decide "o que
 // acontece visualmente" em cada evento; a simulacao so diz o que ocorreu.
 const { physicsParticles } = __require("src/render/physics-particles.js");
+const { organismSprites } = __require("src/render/organism-sprites.js");
+const { drawRoamingBacillusSprite } = __require("src/render/bacillus-sprite.js");
+const { createPhosphateCrystalGeometry } = __require("src/render/phosphate-crystals.js");
 const NECROTIC = '#a0305f';
 const NECROTIC_DARK = '#6a2452';
 
@@ -60438,22 +60513,44 @@ function createPhysicsVfxDirector({ particles = physicsParticles } = {}) {
       return;
     }
     if (kind === 'phosphate') {
-      // cristal quebrando: lascas facetadas com peso, po lilas, e o fosfato
-      // liberado como pontinhos dourados que flutuam e se dispersam
-      particles.shards(x, y, 12 + Math.round((data?.amount01 ?? .5) * 8), ['#e9a8ff', '#c98cf0', '#f5e2ff'], { speed: 280 });
-      particles.puff(x, y, 4, { color: 'rgba(214,180,245,', size: 6, rise: 22 });
-      particles.spores(x, y, 10, '#ffd98a', { speed: 55, life: 2, drift: -36, stick: false, spread: 6 });
+      // cristal quebrando: lascas (mini prismas na matiz do deposito) com
+      // peso, po, e o fosfato liberado como pontinhos rosa/dourados (os
+      // mesmos da poca soluvel) que se dispersam
+      const hue = data?.deposit ? createPhosphateCrystalGeometry(data.deposit).hue : 320;
+      particles.shards(x, y, 10 + Math.round((data?.amount01 ?? .5) * 8), hue, { speed: 280 });
+      particles.puff(x, y, 4, { color: 'rgba(230,190,240,', size: 6, rise: 22 });
+      particles.spores(x, y, 6, '#f2b4ff', { speed: 55, life: 1.8, drift: -30, stick: false, spread: 6, radius: [1.2, 2] });
+      particles.spores(x, y, 6, '#ffc966', { speed: 55, life: 1.8, drift: -30, stick: false, spread: 6, radius: [1.2, 2] });
       return;
     }
   }
 
-  // Inoculacao: o exsudato pinga na raiz e o inoculo chega e assenta. Cada
-  // grupo chega do seu jeito: bacterias saem de quem as carrega (o Miguelito),
-  // nadam ate o ponto e param; fungos chegam como esporos que derivam e grudam
-  // na superficie.
-  function inoculation(x, y, { type, color, pale } = {}, player = null) {
-    const point = { x, y };
-    const target = () => point;
+  // ---- celulas com a arte do organismo ------------------------------------
+
+  // Tipo da colonia -> folha de sprite do organismo (a mesma que a colonia
+  // desenha depois), e altura em que ela o desenha.
+  const SPRITE_OF = { rhizobium: ['rhizobium', 55], azospirillum: ['azospirillum', 64], pseudomonas: ['pseudomonas', 57], myco: ['micorriza', 50], trichoderma: ['trichoderma', 50] };
+
+  function spriteDrawer(type, height) {
+    if (type === 'bacillus') {
+      return (ctx, p, time) => drawRoamingBacillusSprite(ctx, p.x, p.y, height, time, p.phase, ctx.globalAlpha);
+    }
+    const sheet = SPRITE_OF[type]?.[0] || type;
+    return (ctx, p, time) => {
+      const right = Math.cos(p.heading) >= 0;
+      return organismSprites.draw(ctx, sheet, {
+        x: p.x, y: p.y, height, time, phase: p.phase, alpha: 1,
+        flipX: !right, rotation: Math.sin(p.heading) * .3 * (right ? 1 : -1),
+      });
+    };
+  }
+
+  // Inoculacao: o exsudato pinga na raiz e o inoculo chega. Bacterias: os
+  // mesmos tres organismos que a colonia desenha saem das maos do Miguelito,
+  // nadam ate o lugar deles na colonia e viram a colonia (ela so desenha cada
+  // um quando ele chega). Bacillus: celulas nadam ate a superficie do filme.
+  // Fungos: esporos que derivam e grudam na superficie.
+  function inoculation(x, y, { type, color, pale, colony = null } = {}, player = null) {
     const from = player
       ? { x: player.x + player.w / 2, y: player.y + player.h * .45 }
       : { x: x - 40, y: y - 30 };
@@ -60468,64 +60565,127 @@ function createPhysicsVfxDirector({ particles = physicsParticles } = {}) {
       particles.spores(x, y - 10, 24, color, { speed: 70, life: 3, drift: 36, spread: 18, radius: [.8, 1.4] });
       return;
     }
-    const fast = type === 'azospirillum' || type === 'pseudomonas';
-    particles.swarm(from, target, fast ? 14 : 11, color, {
-      settle: true, radius: 16, speed: fast ? [150, 230] : [90, 150], len: fast ? [2.4, 3.6] : [2.8, 4.4], floorY: y,
-    });
     if (type === 'bacillus') {
-      // endosporos junto com as celulas vegetativas
-      schedule(.25, () => particles.spores(x, y - 6, 10, pale || color, { speed: 50, life: 3, drift: 40, spread: 14 }));
+      for (let i = 0; i < 5; i++) {
+        const slot = { x: x + (i - 2) * 11, y: y - 7 };
+        particles.swarm(from, () => slot, 1, color, {
+          radius: 10, speed: [60, 90], floorY: y, sprite: spriteDrawer('bacillus', 26),
+        });
+      }
+      schedule(.25, () => particles.spores(x, y - 6, 8, pale || color, { speed: 50, life: 3, drift: 40, spread: 14 }));
+      return;
     }
+    const [sheet, height] = SPRITE_OF[type] || ['rhizobium', 55];
+    const fast = type === 'azospirillum' || type === 'pseudomonas';
+    const arrive = () => { if (colony) colony.arrivedCells = (colony.arrivedCells || 0) + 1; };
+    for (let i = 0; i < 3; i++) {
+      // o mesmo lugar em que a colonia desenha o organismo i
+      const slot = { x: x + (i - 1) * 25, y: y - height * .4 };
+      // devagar o bastante para se ver a chegada (~1,2-1,8 s de nado)
+      schedule(i * .25, () => particles.swarm(from, () => slot, 1, color, {
+        radius: 12, speed: fast ? [70, 100] : [55, 80], floorY: y + 2,
+        sprite: spriteDrawer(sheet, height * .9), onArrive: arrive,
+      }));
+    }
+    // seguranca: se alguma celula se perder, a colonia aparece inteira mesmo assim
+    schedule(3.5, () => { if (colony) colony.arrivedCells = 3; });
   }
 
-  // Comemoracao do fim da fase, em volta do Miguelito: a rizosfera responde.
-  // Torroes saltam do suporte (a raiz pulsa), celulas beneficas rodeiam o
-  // Miguelito, e esporos dourados sobem como polen durante a animacao.
-  function celebrate(x, y, seconds = 1.4, feetY = y + 24) {
+  // Comemoracao do fim da fase. A rizosfera responde em volta do Miguelito:
+  // torroes saltam do suporte (a raiz pulsa), os organismos que ele conheceu
+  // rodeiam-no e esporos dourados sobem como polen durante a animacao toda.
+  function celebrate(x, y, seconds = 1.4, feetY = y + 24, { types = ['rhizobium'] } = {}) {
     const span = Math.max(.9, seconds);
-    const palette = ['#86efad', '#7fd2ff', '#ffd36f'];
-    particles.puff(x, feetY, 5, { size: 7, rise: 30 });
-    particles.crumbs(x - 14, feetY, 4, { power: .6, dir: -.7, spread: .6 });
-    particles.crumbs(x + 14, feetY, 4, { power: .6, dir: .7, spread: .6 });
-    schedule(.45, () => {
-      particles.crumbs(x - 10, feetY, 3, { power: .45, dir: -.5, spread: .6 });
-      particles.crumbs(x + 10, feetY, 3, { power: .45, dir: .5, spread: .6 });
-    });
-    // orbita: cada celula tem a sua fase; o alvo gira em volta do Miguelito
+    particles.puff(x, feetY, 5, { size: 8, rise: 34 });
     const center = { x, y };
     const orbit = p => {
-      const a = p.phase + p.age * 2.6;
-      return { x: center.x + Math.cos(a) * 44, y: center.y + Math.sin(a) * 30 };
+      const a = p.phase + p.age * 1.6;
+      return { x: center.x + Math.cos(a) * 54, y: center.y + Math.sin(a) * 34 };
     };
-    palette.forEach((color, i) => schedule(i * .12, () => (
-      particles.swarm({ x: x + (i - 1) * 60, y: y + 20 }, orbit, 5, color, { radius: 20, speed: [140, 200], life: span + 1.2 })
-    )));
-    for (let t = .1; t < span; t += .2) {
-      schedule(t, () => particles.spores(x, feetY - 4, 4, t % .4 < .2 ? '#ffe08a' : '#d9ef88', {
-        speed: 30, life: 2.6, drift: -70, stick: false, spread: 40, radius: [1, 1.8],
+    const list = types.length ? types : ['rhizobium'];
+    for (let i = 0; i < 4; i++) {
+      const type = list[i % list.length];
+      schedule(i * .15, () => particles.swarm({ x: x + (i % 2 ? 80 : -80), y: y + 30 }, orbit, 1, '#86efad', {
+        radius: 14, speed: [90, 130], life: span + 1.4, sprite: spriteDrawer(type, type === 'bacillus' ? 22 : 30),
+      }));
+    }
+    for (let t = .05; t < span; t += .12) {
+      schedule(t, () => particles.spores(x, feetY - 4, 7, Math.round(t / .12) % 2 ? '#ffe08a' : '#d9ef88', {
+        speed: 36, life: 2.8, drift: -80, stick: false, spread: 46, radius: [1.1, 2.1],
       }));
     }
   }
 
-  // Pulso da raiz final: a onda sobe da ponta ate o colo. No caminho a raiz
-  // exsuda (gotas que pingam), solta esporos que flutuam e sacode o solo; no
-  // colo, uma nuvem de esporos sobe.
-  function rootWave(points, seconds = .9) {
-    if (!points?.length) return;
-    const n = points.length;
-    points.forEach((pt, i) => {
-      schedule(i / Math.max(1, n - 1) * seconds * .85, () => {
-        particles.drip(pt.x, pt.y, 2, '#cfff88', { toss: 60, spread: 6 });
-        particles.spores(pt.x, pt.y, 2, '#d9ef88', { speed: 30, life: 2.2, drift: -50, stick: false, spread: 8 });
-        if (i % 3 === 0) particles.crumbs(pt.x, pt.y + 4, 2, { power: .35, spread: 1 });
+  // Pulso da raiz final: ENERGIA FLUINDO pela raiz inteira. Pontos de luz
+  // correm da ponta ao colo pelo eixo; por onde a frente passa, a raiz acende
+  // (mais luz entra na corrente) e solta esporos que flutuam; os ramos
+  // descarregam para dentro do eixo quando a frente chega a insercao; no colo
+  // a corrente irrompe para cima, numa nuvem de esporos dourados. `path` =
+  // { main: [{x,y}...] da ponta ao colo, branches: [[{x,y}...], ...] cada um
+  // da insercao para fora }.
+  function rootWave(path, seconds = .9) {
+    const main = Array.isArray(path) ? path : path?.main;
+    if (!main?.length) return;
+    const branches = Array.isArray(path) ? [] : (path.branches || []);
+    const dense = densify(main, 10);
+    const total = dense.length;
+    let len = 0;
+    for (let i = 1; i < dense.length; i++) len += Math.hypot(dense[i].x - dense[i - 1].x, dense[i].y - dense[i - 1].y);
+    const travel = Math.max(.6, seconds * .88);
+    const v = len / travel;
+    const top = main[main.length - 1];
+    // ao chegar ao colo, cada ponto de luz vira um esporo que sobe
+    const erupt = p => particles.spores(p.x, p.y, 1, p.color, { speed: 70, life: 2.6, drift: -140, stick: false, spread: 4, radius: [1.1, 2] });
+    // a frente: sai da ponta
+    particles.flow(dense, 36, '#d9ff8a', { speed: [v * .92, v * 1.08], radius: [1.6, 2.8], amp: 7, life: travel + 1, onEnd: erupt });
+    particles.flow(dense, 16, '#ffe08a', { speed: [v * .85, v], radius: [1.3, 2.2], amp: 9, life: travel + 1, onEnd: erupt });
+    // a raiz acende por onde a frente passa: mais luz entra na corrente e
+    // esporos sobem da superficie
+    for (let i = 0; i < total; i += 2) {
+      const u = i / Math.max(1, total - 1);
+      schedule(u * travel, () => {
+        particles.flow(dense, 3, i % 4 ? '#d9ff8a' : '#ffe08a', { u0: u, speed: [v * .9, v * 1.1], radius: [1.2, 2.2], amp: 8, life: travel + 1, onEnd: erupt });
+        const pt = dense[i];
+        particles.spores(pt.x, pt.y, 2, '#d9ef88', { speed: 30, life: 2.2, drift: -70, stick: false, spread: 10, radius: [.9, 1.7] });
       });
+    }
+    // ramos: descarregam para dentro do eixo pouco antes de a frente passar
+    for (const branch of branches) {
+      if (!branch?.length) continue;
+      const at = nearestT(main, branch[0]);
+      const inward = densify(branch.slice().reverse(), 8);
+      let blen = 0;
+      for (let i = 1; i < inward.length; i++) blen += Math.hypot(inward[i].x - inward[i - 1].x, inward[i].y - inward[i - 1].y);
+      const dur = .35;
+      schedule(Math.max(0, at * travel - dur), () => {
+        particles.flow(inward, 10, '#d9ff8a', { speed: [blen / dur * .9, blen / dur * 1.1], radius: [1.1, 2], amp: 4, life: dur + .5 });
+      });
+    }
+    // colo: irrupcao
+    schedule(travel, () => {
+      particles.puff(top.x, top.y, 6, { color: 'rgba(220,255,190,', size: 10, rise: 40 });
+      particles.spores(top.x, top.y, 40, '#d9ef88', { speed: 110, life: 3.2, drift: -120, stick: false, spread: 14, radius: [1.1, 2.2] });
+      particles.spores(top.x, top.y, 24, '#ffe08a', { speed: 90, life: 3, drift: -110, stick: false, spread: 12, radius: [1.1, 2.2] });
     });
-    const top = points[n - 1];
-    schedule(seconds * .9, () => {
-      particles.puff(top.x, top.y, 4, { color: 'rgba(220,255,190,', size: 8, rise: 30 });
-      particles.spores(top.x, top.y, 18, '#d9ef88', { speed: 60, life: 3, drift: -60, stick: false, spread: 18, radius: [1, 1.9] });
-      particles.drip(top.x, top.y - 4, 6, '#cfff88', { toss: 120, spread: 14 });
-    });
+  }
+
+  // pontos a cada `step` px ao longo de uma polilinha
+  function densify(points, step) {
+    const out = [];
+    for (let i = 0; i < points.length - 1; i++) {
+      const a = points[i], b = points[i + 1];
+      const d = Math.hypot(b.x - a.x, b.y - a.y);
+      const k = Math.max(1, Math.round(d / step));
+      for (let j = 0; j < k; j++) out.push({ x: a.x + (b.x - a.x) * j / k, y: a.y + (b.y - a.y) * j / k });
+    }
+    out.push(points[points.length - 1]);
+    return out;
+  }
+  // posicao (0..1) ao longo de `main` do ponto mais proximo de `pt`
+  function nearestT(main, pt) {
+    let best = 0, bd = Infinity;
+    main.forEach((m, i) => { const d = Math.hypot(m.x - pt.x, m.y - pt.y); if (d < bd) { bd = d; best = i; } });
+    return best / Math.max(1, main.length - 1);
   }
 
   function update(dt, state) {
@@ -60564,14 +60724,16 @@ Object.assign(__exports, { createPhysicsVfxDirector, physicsVfx });
 //   spore   esporo/celula — browniano + deriva, gruda na primeira superficie
 //   cell    celula em enxame (corre-e-cambalhota) convergindo para um alvo
 //   shard   lasca de cristal (fosfato quebrado): facetada, quica e para
+//   flow    ponto de luz que corre por um caminho (energia subindo pela raiz)
 //   puff    nuvem de po/vapor que cresce e some
 //
 // Coordenadas de mundo. `update` recebe as plataformas e os hazards da fase;
 // `render` recebe o contexto com a camera aplicada e o passe ('matter' desenha
 // torroes e celulas; 'light' desenha gotas, esporos e aneis — no 2,5D cada
 // passe vai para a camada certa).
+const { drawGlow } = __require("src/render/glow-sprite.js");
 const TAU = Math.PI * 2;
-const MAX = 480;
+const MAX = 900;
 const GRAVITY = 900;
 const rand = (a, b) => a + Math.random() * (b - a);
 
@@ -60690,15 +60852,16 @@ function createPhysicsParticles() {
   }
 
   // Lascas de cristal: facetadas, pesadas, quicam e param. `colors` e a paleta.
-  function shards(x, y, count, colors, { speed = 260 } = {}) {
+  // `hue`: matiz do cristal (o mesmo do deposito); cada lasca varia um pouco.
+  function shards(x, y, count, hue = 320, { speed = 260 } = {}) {
     for (let i = 0; i < count; i++) {
       const a = -Math.PI / 2 + (Math.random() - .5) * 2.6;
       const v = rand(.35, 1) * speed;
       push({
         kind: 'shard', x: x + rand(-5, 5), y: y + rand(-5, 5),
         vx: Math.cos(a) * v, vy: Math.sin(a) * v,
-        r: rand(1.8, 4.2), angle: Math.random() * TAU, spin: rand(-10, 10),
-        color: colors[(Math.random() * colors.length) | 0], facet: Math.random(),
+        r: rand(2, 4.6), angle: Math.random() * TAU, spin: rand(-10, 10),
+        hue: hue - 12 + Math.random() * 18, shade: Math.random(), facet: Math.random(),
         rest: 0, restMax: rand(1.4, 2.6), age: 0, bounces: 0,
       });
     }
@@ -60710,7 +60873,10 @@ function createPhysicsParticles() {
   // orbitas). `settle`: ao chegar, em vez de sumir, a celula para, gruda e
   // desvanece (celulas assentando numa superficie). `radius`: raio da origem.
   // `floorY`: superficie que as celulas nao atravessam (nadam por cima dela).
-  function swarm(from, target, count, color, { settle = false, radius = 26, speed = [110, 190], life = 6, len = [2.6, 4.2], floorY = null } = {}) {
+  // `sprite(ctx, p, time)`: desenha a celula com a arte do organismo (devolve
+  // false para cair no vetor). `onArrive(p)`: avisa quem pediu que a celula
+  // chegou (a colonia passa a desenha-la).
+  function swarm(from, target, count, color, { settle = false, radius = 26, speed = [110, 190], life = 6, len = [2.6, 4.2], floorY = null, sprite = null, onArrive = null, spriteHeight = 0 } = {}) {
     for (let i = 0; i < count; i++) {
       const a = Math.random() * TAU;
       const rr = rand(radius * .3, radius);
@@ -60723,8 +60889,50 @@ function createPhysicsParticles() {
       push({
         kind: 'cell', x, y, heading, speed: rand(speed[0], speed[1]), run: rand(.08, .3), target, color, settle, floorY,
         settled: 0, age: 0, life, len: rand(len[0], len[1]), phase: Math.random() * TAU,
+        sprite, spriteHeight, onArrive, index: i,
       });
     }
+  }
+
+  // Fluxo: pontos de luz que CORREM por um caminho (a energia subindo pela
+  // raiz). `path` e uma polilinha densa; `u0` posicao inicial (0..1); `speed`
+  // em px/s ao longo do caminho; ao chegar ao fim chamam `onEnd(p)` e somem.
+  function flow(path, count, color, { u0 = 0, speed = [160, 240], radius = [1.4, 2.6], amp = 6, life = 4, onEnd = null } = {}) {
+    if (!path || path.length < 2) return;
+    let len = 0;
+    for (let i = 1; i < path.length; i++) len += Math.hypot(path[i].x - path[i - 1].x, path[i].y - path[i - 1].y);
+    for (let i = 0; i < count; i++) {
+      const p = {
+        kind: 'flow', path, len: Math.max(1, len), u: u0 + Math.random() * .02, speed: rand(speed[0], speed[1]),
+        r: rand(radius[0], radius[1]), amp: amp * rand(.4, 1), phase: Math.random() * TAU, wobble: rand(5, 9),
+        color, age: 0, life, onEnd, x: 0, y: 0, px: 0, py: 0,
+      };
+      placeFlow(p, 0);
+      p.px = p.x; p.py = p.y;
+      push(p);
+    }
+  }
+
+  function placeFlow(p, dt) {
+    const path = p.path;
+    const f = Math.min(1, Math.max(0, p.u)) * (path.length - 1);
+    const i = Math.min(path.length - 2, Math.floor(f)), k = f - i;
+    const a = path[i], b = path[i + 1];
+    const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy) || 1;
+    const nx = -dy / d, ny = dx / d;
+    const off = Math.sin(p.phase + p.age * p.wobble) * p.amp;
+    p.x = a.x + dx * k + nx * off;
+    p.y = a.y + dy * k + ny * off;
+  }
+
+  function stepFlow(p, dt) {
+    p.age += dt;
+    if (p.age > p.life) return true;
+    p.px = p.x; p.py = p.y;
+    p.u += p.speed * dt / p.len;
+    if (p.u >= 1) { placeFlow(p, dt); p.onEnd?.(p); return true; }
+    placeFlow(p, dt);
+    return false;
   }
 
   // ---- fisica ---------------------------------------------------------------
@@ -60814,6 +61022,7 @@ function createPhysicsParticles() {
     const dx = t.x - p.x, dy = t.y - p.y;
     const d = Math.hypot(dx, dy);
     if (d < (p.settle ? 9 : 14)) {
+      p.onArrive?.(p);
       if (!p.settle) return true;
       p.settled = .001;
       return false;
@@ -60845,6 +61054,7 @@ function createPhysicsParticles() {
       const p = items[i];
       let dead;
       if (p.kind === 'spore') dead = stepSpore(p, dt);
+      else if (p.kind === 'flow') dead = stepFlow(p, dt);
       else if (p.kind === 'puff') { p.age += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.r += p.grow * dt; dead = p.age > p.life; }
       else if (p.kind === 'cell') dead = stepCell(p, dt);
       else dead = stepHeavy(p, dt);
@@ -60961,32 +61171,38 @@ function createPhysicsParticles() {
     if (a <= 0) return;
     ctx.save();
     ctx.globalAlpha = a;
-    ctx.translate(p.x, p.y - (p.rest > 0 ? p.r * .5 : 0));
+    ctx.translate(p.x, p.y - (p.rest > 0 ? p.r * .4 : 0));
     ctx.rotate(p.angle);
-    // lasca: losango alongado e fino (nao um quadrado), com uma aresta clara
-    const f = p.facet;
-    const L = p.r * 1.4, T = p.r * (.35 + f * .25);
-    ctx.fillStyle = p.color;
-    ctx.beginPath();
-    ctx.moveTo(-L, 0);
-    ctx.lineTo(-L * (.1 + f * .3), -T);
-    ctx.lineTo(L, T * (.1 - f * .3));
-    ctx.lineTo(L * (.2 - f * .5), T);
-    ctx.closePath();
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(255,255,255,.8)';
+    // mini prisma, como os do deposito: face clara, face escura, aresta escura
+    // e um fio de luz na quina
+    const h = p.hue, f = p.facet;
+    const L = p.r * 1.5, T = p.r * (.5 + f * .3);
+    const tip = [L, 0], top = [-L * (.2 + f * .3), -T], bot = [-L * (.4 - f * .3), T], back = [-L, -T * .2];
+    const ridge = [L * .15, -T * .1];
+    const tint = (hh, ss, ll, aa = 1) => `hsla(${hh},${ss}%,${ll}%,${aa})`;
+    ctx.lineJoin = 'round';
+    ctx.fillStyle = tint(h, 80, 66 + p.shade * 8);
+    ctx.beginPath(); ctx.moveTo(...tip); ctx.lineTo(...top); ctx.lineTo(...back); ctx.lineTo(...ridge); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = tint(h - 20, 62, 34 + p.shade * 6);
+    ctx.beginPath(); ctx.moveTo(...tip); ctx.lineTo(...ridge); ctx.lineTo(...back); ctx.lineTo(...bot); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = tint(h - 24, 46, 20, .85);
     ctx.lineWidth = .7;
-    ctx.beginPath();
-    ctx.moveTo(-L, 0);
-    ctx.lineTo(-L * (.1 + f * .3), -T);
-    ctx.lineTo(L, T * (.1 - f * .3));
-    ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(...tip); ctx.lineTo(...top); ctx.lineTo(...back); ctx.lineTo(...bot); ctx.closePath(); ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,239,244,.85)';
+    ctx.lineWidth = .6;
+    ctx.beginPath(); ctx.moveTo(...tip); ctx.lineTo(...top); ctx.stroke();
     ctx.restore();
   }
 
   function drawCell(ctx, p, time) {
     ctx.save();
     if (p.settled > 0) ctx.globalAlpha = Math.max(0, 1 - Math.max(0, p.settled - .6) / 1);
+    // com arte do organismo quando ha; senao, o vetor (bastonete + flagelo)
+    if (!(p.sprite && p.sprite(ctx, p, time))) drawVectorCell(ctx, p, time);
+    ctx.restore();
+  }
+
+  function drawVectorCell(ctx, p, time) {
     ctx.translate(p.x, p.y);
     ctx.rotate(p.heading);
     ctx.fillStyle = p.color;
@@ -60995,7 +61211,7 @@ function createPhysicsParticles() {
     ctx.fill();
     // flagelo: senoide curta atras da celula
     ctx.strokeStyle = p.color;
-    ctx.globalAlpha = .7;
+    ctx.globalAlpha *= .7;
     ctx.lineWidth = .8;
     ctx.beginPath();
     ctx.moveTo(-p.len, 0);
@@ -61004,6 +61220,34 @@ function createPhysicsParticles() {
       ctx.lineTo(-p.len - i * 1.8, Math.sin(time * 28 + p.phase + i * 1.3) * wag);
     }
     ctx.stroke();
+  }
+
+  function drawFlow(ctx, p) {
+    const a = Math.min(1, p.age / .15) * Math.min(1, (p.life - p.age) / .4);
+    ctx.save();
+    ctx.globalAlpha = a;
+    // rastro curto no sentido do movimento + nucleo claro com halo
+    ctx.strokeStyle = p.color;
+    ctx.lineCap = 'round';
+    ctx.lineWidth = p.r * 1.3;
+    ctx.globalAlpha = a * .55;
+    // rastro limitado a 14 px: independe da taxa de quadros
+    let tx = (p.x - p.px) * 3, ty = (p.y - p.py) * 3;
+    const tl = Math.hypot(tx, ty);
+    if (tl > 14) { tx *= 14 / tl; ty *= 14 / tl; }
+    ctx.beginPath();
+    ctx.moveTo(p.x - tx, p.y - ty);
+    ctx.lineTo(p.x, p.y);
+    ctx.stroke();
+    ctx.globalAlpha = a;
+    if (!drawGlow(ctx, p.x, p.y, p.r * 4, p.color, .9)) {
+      ctx.fillStyle = p.color;
+      ctx.beginPath(); ctx.arc(p.x, p.y, p.r * 2.2, 0, TAU); ctx.fill();
+    }
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.r * .7, 0, TAU);
+    ctx.fill();
     ctx.restore();
   }
 
@@ -61053,6 +61297,7 @@ function createPhysicsParticles() {
       else if (p.kind === 'cell') { if (matter) drawCell(ctx, p, time); }
       else if (p.kind === 'drop') { if (p.lit ? matter : light) drawDrop(ctx, p); }
       else if (p.kind === 'spore') { if (light) drawSpore(ctx, p, time); }
+      else if (p.kind === 'flow') { if (light) drawFlow(ctx, p); }
     }
     for (const r of rings) if (r.liquid ? matter : light) drawRing(ctx, r);
     ctx.restore();
@@ -61062,7 +61307,7 @@ function createPhysicsParticles() {
 
   return {
     setLevel, update, render, clear,
-    crumbs, fragments, splash, lateDrops, spores, swarm, puff, drip, shards,
+    crumbs, fragments, splash, lateDrops, spores, swarm, puff, drip, shards, flow,
     get count() { return items.length; },
     get items() { return items; },
     get rings() { return rings; },

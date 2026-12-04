@@ -72,6 +72,10 @@ function createPainter(view) {
     const colonySpriteType = colony.type === 'myco' ? 'micorriza' : colony.type;
     const colonySpriteStatus = organismSprites.status(colonySpriteType);
     const colonySpriteReady = colonySpriteStatus.enabled && colonySpriteStatus.loaded && !colonySpriteStatus.failed;
+    // Na inoculacao os organismos chegam nadando (physics-vfx-director) e cada
+    // um so e desenhado aqui depois de chegar. Colonias sem esse efeito
+    // (autorais, carregadas) mostram os tres de cara.
+    const arrived = colony.age > 2.4 ? 3 : (colony.arrivedCells ?? 3);
     for (let i = 0; i < cellCount; i++) {
       const angle = i / cellCount * TAU + colony.phase;
       const rr = radius * (.25 + (i % 4) * .18);
@@ -81,7 +85,7 @@ function createPainter(view) {
       ctx.beginPath();
       if (colony.type === 'rhizobium') {
         if (colonySpriteReady) {
-          if (i < 3) organismSprites.draw(ctx, 'rhizobium', {
+          if (i < arrived) organismSprites.draw(ctx, 'rhizobium', {
             x: (i - 1) * 25,
             y: -22 + Math.sin(state.time * 2 + i) * 3,
             height: 55,
@@ -97,7 +101,7 @@ function createPainter(view) {
         }
       } else if (colony.type === 'azospirillum') {
         if (colonySpriteReady) {
-          if (i < 3) organismSprites.draw(ctx, 'azospirillum', {
+          if (i < arrived) organismSprites.draw(ctx, 'azospirillum', {
             x: (i - 1) * 25,
             y: -24 + Math.sin(state.time * 2 + i) * 3,
             height: 64,
@@ -114,7 +118,7 @@ function createPainter(view) {
       } else if (colony.type === 'pseudomonas' || colony.type === 'myco') {
         if (colonySpriteReady) {
           const spriteType = colony.type === 'myco' ? 'micorriza' : 'pseudomonas';
-          if (i < 3) organismSprites.draw(ctx, spriteType, {
+          if (i < arrived) organismSprites.draw(ctx, spriteType, {
             x: (i - 1) * 24,
             y: -21 + Math.sin(state.time * 2.1 + i) * 3,
             height: colony.type === 'myco' ? 50 : 57,

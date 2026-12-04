@@ -180,20 +180,58 @@ function inflatedHeight(alpha, lum, w, h, R, creaseR, face) {
   return height;
 }
 
-export function generateSpriteNormalMap(image, { volume = 1, detail = .35, inflate = .17, crease = .028 } = {}) {
+// Le os pixels da folha (reduzida a MAX_WIDTH) para a conta.
+function sheetPixels(image) {
   const iw = image.naturalWidth || image.width;
   const ih = image.naturalHeight || image.height;
   const scale = Math.min(1, MAX_WIDTH / iw);
   const w = Math.max(1, Math.round(iw * scale));
   const h = Math.max(1, Math.round(ih * scale));
-
   const c = document.createElement('canvas');
   c.width = w; c.height = h;
   const g = c.getContext('2d', { willReadFrequently: true });
   g.drawImage(image, 0, 0, w, h);
-  const px = g.getImageData(0, 0, w, h);
-  const d = px.data;
+  return { canvas: c, ctx: g, px: g.getImageData(0, 0, w, h), w, h };
+}
 
+// Versao sincrona (bloqueia o quadro ~250-500 ms numa folha grande). Use a
+// assincrona durante o jogo; esta serve a ferramenta de exportar o PNG.
+export function generateSpriteNormalMap(image, options = {}) {
+  const { canvas, ctx, px, w, h } = sheetPixels(image);
+  computeNormalPixels(px.data, w, h, options);
+  ctx.putImageData(px, 0, 0);
+  return canvas;
+}
+
+// Versao assincrona: `runner(data, w, h, options)` devolve uma Promise com os
+// pixels calculados fora da thread principal (o renderizador 2,5D passa um
+// Web Worker — sprite-normals-worker.js); sem runner, ou se ele falhar, cai
+// na conta sincrona. Telemetria em normalMapStats.
+export const normalMapStats = { worker: 0, fallback: 0 };
+
+export const generateSpriteNormalMapAsync = async function generateSpriteNormalMapAsync(image, options = {}, runner = null) {
+  const { canvas, ctx, px, w, h } = sheetPixels(image);
+  let done = false;
+  if (runner) {
+    try {
+      const out = await runner(px.data.slice(), w, h, options);
+      px.data.set(out);
+      normalMapStats.worker++;
+      done = true;
+    } catch (_) { /* cai na sincrona */ }
+  }
+  if (!done) {
+    normalMapStats.fallback++;
+    computeNormalPixels(px.data, w, h, options);
+  }
+  ctx.putImageData(px, 0, 0);
+  return canvas;
+};
+
+// A conta em si, pura: recebe os pixels RGBA da folha e os substitui pelo
+// normal map (tangente da imagem) com o alfa original. Roda igual na thread
+// principal e no worker.
+export function computeNormalPixels(d, w, h, { volume = 1, detail = .35, inflate = .17, crease = .028 } = {}) {
   const n = w * h;
   const alpha = new Float32Array(n);
   const lum = new Float32Array(n);
@@ -258,8 +296,7 @@ export function generateSpriteNormalMap(image, { volume = 1, detail = .35, infla
       d[j + 3] = Math.round(alpha[i] * 255);
     }
   }
-  g.putImageData(px, 0, 0);
-  return c;
+  return d;
 }
 
 // Manifesto das folhas com normal map pintado a mao: `assets/normal-maps.json`

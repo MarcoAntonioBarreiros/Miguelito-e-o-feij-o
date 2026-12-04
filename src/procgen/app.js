@@ -90,7 +90,7 @@ import { drawContactShadow } from '../render/contact-shadow.js';
 import { drawThreatRadar } from '../render/threat-radar.js';
 import { installLowTunnels, lowTunnelDiagnostics } from './low-tunnels.js';
 const coarsePointerQuery = window.matchMedia?.('(pointer: coarse)');
-import { FINAL_ROOT_MAIN_LOCAL, FINAL_ROOT_SCALE, FINAL_ROOT_COLLAR_OFFSET } from '../render/final-root-visual.js';
+import { FINAL_ROOT_MAIN_LOCAL, FINAL_ROOT_BRANCHES_LOCAL, FINAL_ROOT_SCALE, FINAL_ROOT_COLLAR_OFFSET } from '../render/final-root-visual.js';
 import { celebrationCycleSeconds, resolvePlayerSkin } from '../render/player-skins.js';
 import { drawCalmGrade2D } from '../render/calm-grade-2d.js';
 import { drawCalmSparkles } from '../render/calm-motes.js';
@@ -2530,11 +2530,35 @@ function finalRootPoints(goal) {
   const gx = Number(goal.x) || 0;
   const anchorY = (Number(goal.y) || 0) + FINAL_ROOT_COLLAR_OFFSET;
   const collarY = Number.isFinite(goal.collarY) ? goal.collarY : anchorY;
-  const pts = FINAL_ROOT_MAIN_LOCAL.map(p => ({ x: gx + p.x * FINAL_ROOT_SCALE, y: anchorY + p.y * FINAL_ROOT_SCALE })).reverse();
+  const toWorld = p => ({ x: gx + p.x * FINAL_ROOT_SCALE, y: anchorY + p.y * FINAL_ROOT_SCALE });
+  const pts = FINAL_ROOT_MAIN_LOCAL.map(toWorld).reverse();
   // trecho reto ate o colo quando a superficie subiu
   for (let y = anchorY - 60; y > collarY; y -= 60) pts.push({ x: gx, y });
   if (collarY < anchorY) pts.push({ x: gx, y: collarY });
   return pts;
+}
+
+// Eixo (da ponta ao colo) e ramos da raiz final, para a onda da comemoracao
+// percorrer a raiz inteira.
+function finalRootPath(goal) {
+  const main = finalRootPoints(goal);
+  if (!main.length) return null;
+  const gx = Number(goal.x) || 0;
+  const anchorY = (Number(goal.y) || 0) + FINAL_ROOT_COLLAR_OFFSET;
+  const toWorld = p => ({ x: gx + p.x * FINAL_ROOT_SCALE, y: anchorY + p.y * FINAL_ROOT_SCALE });
+  return { main, branches: FINAL_ROOT_BRANCHES_LOCAL.map(branch => branch.map(toWorld)) };
+}
+
+// Organismos que o Miguelito ja conheceu e tem arte de sprite: sao eles que
+// aparecem na comemoracao (rodeando-o e escoltando a onda da raiz).
+const FINALE_SPRITE_TYPES = { rhizobium: 'rhizobium', azospirillum: 'azospirillum', pseudomonas: 'pseudomonas', bacillus: 'bacillus', myco: 'micorriza', mycorrhiza: 'micorriza', trichoderma: 'trichoderma' };
+function finaleOrganismTypes() {
+  const seen = new Set();
+  for (const id of sim.state.discoveredMicrobes || []) {
+    const type = FINALE_SPRITE_TYPES[id];
+    if (type) seen.add(type);
+  }
+  return [...seen];
 }
 
 // Aquecimento das folhas de sprite no 2,5D: as folhas carregam de forma
@@ -2557,9 +2581,13 @@ function updateEventParticles(dt, frozen) {
   if (mode !== finaleVfxMode) {
     const player = sim.state.player;
     if (finaleVfxMode === 'idle' && (mode === 'celebrate' || mode === 'rootPulse') && player) {
-      physicsVfx.celebrate(player.x + player.w / 2, player.y + player.h / 2, phaseFinale.celebrationSeconds, player.y + player.h);
+      const types = finaleOrganismTypes();
+      physicsVfx.celebrate(player.x + player.w / 2, player.y + player.h / 2, phaseFinale.celebrationSeconds, player.y + player.h, { types });
+      // a onda percorre a raiz inteira durante a comemoracao e chega ao colo
+      // no pulso da raiz (rootPulse, 0,9 s)
+      const wave = mode === 'celebrate' ? phaseFinale.celebrationSeconds + .9 : .9;
+      physicsVfx.rootWave(finalRootPath(sim.state.level?.goal), wave);
     }
-    if (mode === 'rootPulse') physicsVfx.rootWave(finalRootPoints(sim.state.level?.goal), .9);
     finaleVfxMode = mode;
   }
   if (!frozen) physicsVfx.update(dt, sim.state);
