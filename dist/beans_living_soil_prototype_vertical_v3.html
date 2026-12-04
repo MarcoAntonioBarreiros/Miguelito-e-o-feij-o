@@ -1158,7 +1158,7 @@ html.tutorial-open .phase-lab-toggle, html.tutorial-open .phase-lab { display: n
   </div>
 
   <script>
-window.__BEANS_BUILD__ = {"commit":"cc65e18","subject":"Partículas de evento refeitas no estilo com física: inoculação, vigor, f","builtAt":"2026-12-04 01:01"};
+window.__BEANS_BUILD__ = {"commit":"60bfb86","subject":"Partículas de evento v2: organismos com a arte de verdade, inoculação ma","builtAt":"2026-12-04 01:33"};
 (() => {
 'use strict';
 const __modules = {
@@ -1194,6 +1194,7 @@ const { advanceGameplayFrame, createTutorialInputGate } = __require("src/procgen
 const { createRenderer } = __require("src/render/renderer.js");
 const { createLayerSwitch, read25DPreference } = __require("experimental/2_5d/gl/layer-switch.js");
 const { createFrameProfiler, readProfilePreference } = __require("experimental/2_5d/gl/frame-profiler.js");
+const { createHitchLog, readHitchPreference } = __require("src/render/hitch-log.js");
 const { BIOLOGICAL_PARALLAX_KEY } = __require("src/render/rhizosphere-parallax.js");
 const { createPlatformVisuals } = __require("src/render/platform-visuals.js");
 const { createRhizosphereLighting, readLightingPreference } = __require("src/render/rhizosphere-lighting.js");
@@ -1241,6 +1242,9 @@ const responsiveCanvas = createResponsiveCanvas({ canvas, windowObject: window }
 const ctx = canvas.getContext('2d');
 // ?perfil=1: mede o custo de cada parte do quadro 2D (experimental)
 const frameProfiler = createFrameProfiler(ctx, readProfilePreference(window.location));
+// Registrador de engasgos (?engasgo=1): quadros lentos com o contexto do que
+// estava acontecendo, para achar a causa em vez de adivinhar.
+const hitchLog = createHitchLog({ enabled: readHitchPreference(window.location) });
 window.miguelitoPerfil = frameProfiler;
 // EXPERIMENTAL (branch experimental/visual-2_5d): renderizador 2,5D em WebGL.
 // So existe com ?render=25d na URL. Sem o parametro nada abaixo roda e o jogo
@@ -1931,6 +1935,11 @@ const gameAudio = createGameAudio({
   getCampaign: () => campaign,
 });
 gameAudio.init();
+if (hitchLog.enabled) {
+  // anota no registrador de engasgos cada som disparado no quadro
+  const originalPlayFx = gameAudio.playFx;
+  gameAudio.playFx = (id, options) => { hitchLog.note(`som ${id}`); return originalPlayFx(id, options); };
+}
 
 // Gerenciador de loops dos processos biológicos. Usa o MESMO AudioContext do
 // controlador (via `getAudioBridge`) — nunca cria um segundo.
@@ -3873,6 +3882,7 @@ function loop(now) {
   try {
     const dt = Math.max(0, Math.min((now - lastTime) / 1000, .1));
     lastTime = now;
+    hitchLog.begin();
 
     const tutorialManager = window.miguelitoTutorial || null;
     const advanced = advanceGameplayFrame({
@@ -3923,7 +3933,9 @@ function loop(now) {
     updateNodulationShowcase(pauseMenu.isOpen || tutorialManager?.isOpen ? 0 : dt);
     arrivalTour.update(pauseMenu.isOpen ? 0 : dt);
     announceLowTunnel();
+    hitchLog.mark('sim');
     renderWorld();
+    hitchLog.mark('render');
     // Cartao em coordenadas de tela, fora da transformacao do mundo.
     phaseFinale.renderOverlay(ctx);
     // Radar de Ralstonia e nematoide (borda da tela; so alvos fora do quadro)
@@ -4107,6 +4119,14 @@ function loop(now) {
         + jetpackDebug(sim);
     }
 
+    if (hitchLog.enabled) {
+      hitchLog.end({
+        state: sim.state,
+        particles: physicsVfx.particles.count,
+        budding: (sim.state.level?.exudates || []).filter(e => !e.taken && Number.isFinite(e.bud) && e.bud < 1).length,
+        sheets: renderer25D?.spriteSheets?.length ?? -1,
+      });
+    }
     requestAnimationFrame(loop);
   } catch (error) {
     // Sem repedir o quadro aqui, qualquer excecao pontual congelava o jogo para
@@ -51278,6 +51298,136 @@ function createFrameProfiler(ctx, active) {
 }
 Object.assign(__exports, { readProfilePreference, createFrameProfiler });
 },
+"src/render/hitch-log.js": (__exports, __require) => {
+// Registrador de engasgos (?engasgo=1)
+// ====================================
+//
+// Um engasgo e um quadro que demorou demais. Este modulo nao tenta adivinhar
+// a causa: grava, para cada quadro acima do limiar, O QUE estava acontecendo —
+// quanto custou a simulacao e quanto o desenho, se o Miguelito estava no ar e
+// ha quanto tempo saltou, quantas particulas havia, se entrou folha nova na
+// GPU, que sons dispararam no quadro, e se o navegador registrou uma tarefa
+// longa (coleta de lixo, decodificacao) fora do nosso codigo. O painel mostra
+// os ultimos registros e um botao copia tudo como texto para colar na conversa.
+//
+// Sem `?engasgo=1` nada disto existe: `createHitchLog` devolve um objeto cujos
+// metodos sao vazios.
+
+const LIMIT_MS = 50;
+const KEEP = 14;
+
+function readHitchPreference(locationLike) {
+  try { return new URLSearchParams(locationLike?.search || '').get('engasgo') === '1'; } catch (_) { return false; }
+}
+
+function createHitchLog({ enabled = false, thresholdMs = LIMIT_MS } = {}) {
+  if (!enabled || typeof document === 'undefined') {
+    const noop = () => {};
+    return { enabled: false, begin: noop, mark: noop, end: noop, note: noop, entries: [] };
+  }
+  const entries = [];
+  const notes = [];          // anotacoes do quadro corrente (sons, folhas novas)
+  let longTasks = [];        // tarefas longas vistas pelo navegador desde o ultimo quadro
+  let t0 = 0, last = 0;
+  let marks = {};
+  let lastJumpAt = null;
+  let prevOnGround = true;
+  let frames = 0;
+
+  try {
+    const obs = new PerformanceObserver(list => { for (const e of list.getEntries()) longTasks.push(Math.round(e.duration)); });
+    obs.observe({ entryTypes: ['longtask'] });
+  } catch (_) { /* sem longtask neste navegador */ }
+
+  const panel = document.createElement('div');
+  panel.style.cssText = 'position:fixed;left:8px;bottom:8px;z-index:9999;max-width:46vw;max-height:46vh;overflow:auto;'
+    + 'background:rgba(10,14,18,.86);color:#d9f0c8;font:11px/1.35 ui-monospace,Menlo,Consolas,monospace;'
+    + 'padding:8px 10px;border:1px solid rgba(180,255,150,.35);border-radius:8px;white-space:pre-wrap;pointer-events:auto';
+  const head = document.createElement('div');
+  head.style.cssText = 'display:flex;gap:8px;align-items:center;margin-bottom:6px';
+  const title = document.createElement('b');
+  title.textContent = `engasgos (> ${thresholdMs} ms)`;
+  const copy = document.createElement('button');
+  copy.textContent = 'copiar';
+  copy.style.cssText = 'font:inherit;padding:2px 8px;border-radius:6px;border:1px solid #9fd36a;background:#20321a;color:#d9f0c8;cursor:pointer';
+  copy.onclick = () => {
+    const text = render(true);
+    (navigator.clipboard?.writeText(text) || Promise.reject()).then(() => { copy.textContent = 'copiado'; setTimeout(() => { copy.textContent = 'copiar'; }, 1200); }).catch(() => { window.prompt('copie:', text); });
+  };
+  const clear = document.createElement('button');
+  clear.textContent = 'limpar';
+  clear.style.cssText = copy.style.cssText;
+  clear.onclick = () => { entries.length = 0; body.textContent = '(nenhum)'; };
+  head.append(title, copy, clear);
+  const body = document.createElement('div');
+  body.textContent = '(nenhum ainda)';
+  panel.append(head, body);
+  document.body.appendChild(panel);
+
+  function render(full = false) {
+    const list = full ? entries : entries.slice(-KEEP);
+    const lines = list.map(e => (
+      `#${e.frame} t=${e.time}s total ${e.total}ms = sim ${e.sim} + desenho ${e.render} + resto ${e.rest}`
+      + ` | ${e.air ? 'NO AR' : 'chao'} vy ${e.vy}${e.sinceJump !== null ? ` salto ha ${e.sinceJump}s` : ''}`
+      + ` | part ${e.particles} exsud.brotando ${e.budding} | folhas GPU ${e.sheets}${e.newSheets ? ` (+${e.newSheets})` : ''}`
+      + ` | heap ${e.heap}${e.longTasks.length ? ` | tarefas longas ${e.longTasks.join('/')}ms` : ''}`
+      + (e.notes.length ? ` | ${e.notes.join(', ')}` : '')
+    ));
+    const text = `${navigator.userAgent}\n${lines.join('\n') || '(nenhum)'}`;
+    if (!full) body.textContent = lines.join('\n') || '(nenhum ainda)';
+    return text;
+  }
+
+  let lastSheets = -1;
+  let lastHeap = 0;
+  return {
+    enabled: true,
+    entries,
+    begin() {
+      frames++;
+      t0 = last = performance.now();
+      marks = {};
+      notes.length = 0;
+    },
+    // fecha o trecho `name` (do ultimo mark/begin ate agora)
+    mark(name) {
+      const now = performance.now();
+      marks[name] = (marks[name] || 0) + (now - last);
+      last = now;
+    },
+    // anotacao livre do quadro (som disparado, folha nova...)
+    note(text) { if (notes.length < 8) notes.push(text); },
+    end(ctx = {}) {
+      const now = performance.now();
+      const total = now - t0;
+      const state = ctx.state;
+      const player = state?.player;
+      const onGround = player ? Boolean(player.onGround) : true;
+      if (prevOnGround && !onGround && player && player.vy < -100) lastJumpAt = state.time;
+      prevOnGround = onGround;
+      const sheets = ctx.sheets ?? -1;
+      const newSheets = lastSheets >= 0 && sheets > lastSheets ? sheets - lastSheets : 0;
+      lastSheets = sheets;
+      const heapNow = performance.memory?.usedJSHeapSize ? Math.round(performance.memory.usedJSHeapSize / 1048576) : null;
+      const heap = heapNow === null ? '?' : `${heapNow}MB${lastHeap && heapNow < lastHeap - 4 ? ' (GC)' : ''}`;
+      if (heapNow !== null) lastHeap = heapNow;
+      const tasks = longTasks; longTasks = [];
+      if (total < thresholdMs) return;
+      const simMs = Math.round(marks.sim || 0), renderMs = Math.round(marks.render || 0);
+      entries.push({
+        frame: frames, time: state ? Number(state.time).toFixed(2) : '?', total: Math.round(total), sim: simMs, render: renderMs,
+        rest: Math.max(0, Math.round(total) - simMs - renderMs),
+        air: !onGround, vy: player ? Math.round(player.vy) : 0,
+        sinceJump: lastJumpAt !== null && state ? Number(state.time - lastJumpAt).toFixed(2) : null,
+        particles: ctx.particles ?? 0, budding: ctx.budding ?? 0, sheets, newSheets, heap, longTasks: tasks, notes: notes.slice(),
+      });
+      if (entries.length > 400) entries.splice(0, entries.length - 400);
+      render(false);
+    },
+  };
+}
+Object.assign(__exports, { readHitchPreference, createHitchLog });
+},
 "src/render/rhizosphere-lighting.js": (__exports, __require) => {
 // Iluminação e atmosfera da rizosfera.
 //
@@ -60500,10 +60650,15 @@ function createPhysicsVfxDirector({ particles = physicsParticles } = {}) {
       return;
     }
     if (kind === 'recruit') {
+      // recrutamento: tres exemplares do organismo recrutado (com a arte dele,
+      // pequenos) saem da nuvem e nadam ate o Miguelito, onde somem
       const player = state?.player;
       if (!player) return;
       const target = () => ({ x: player.x + player.w / 2, y: player.y + player.h / 2 });
-      particles.swarm({ x, y }, target, 7, data.color);
+      const type = data.type || 'rhizobium';
+      particles.swarm({ x, y }, target, 3, data.color, {
+        radius: 18, speed: [120, 170], sprite: spriteDrawer(type, type === 'bacillus' ? 20 : 26),
+      });
       return;
     }
     if (kind === 'inoculate') { inoculation(x, y, data, state?.player); return; }
@@ -60616,13 +60771,12 @@ function createPhysicsVfxDirector({ particles = physicsParticles } = {}) {
     }
   }
 
-  // Pulso da raiz final: ENERGIA FLUINDO pela raiz inteira. Pontos de luz
-  // correm da ponta ao colo pelo eixo; por onde a frente passa, a raiz acende
-  // (mais luz entra na corrente) e solta esporos que flutuam; os ramos
-  // descarregam para dentro do eixo quando a frente chega a insercao; no colo
-  // a corrente irrompe para cima, numa nuvem de esporos dourados. `path` =
-  // { main: [{x,y}...] da ponta ao colo, branches: [[{x,y}...], ...] cada um
-  // da insercao para fora }.
+  // Pulso da raiz final: um PULSO DE ENERGIA sobe pela raiz inteira e, por
+  // onde passa, a raiz se energiza — arcos voltaicos saltam da superficie para
+  // o solo em volta e rajadas de luz que se replicam (fogos) estouram dos dois
+  // lados. A festa acontece ao longo da raiz, onde a camera esta; no colo so o
+  // fechamento. `path` = { main: [{x,y}...] da ponta ao colo, branches:
+  // [[{x,y}...], ...] cada um da insercao para fora }.
   function rootWave(path, seconds = .9) {
     const main = Array.isArray(path) ? path : path?.main;
     if (!main?.length) return;
@@ -60631,25 +60785,39 @@ function createPhysicsVfxDirector({ particles = physicsParticles } = {}) {
     const total = dense.length;
     let len = 0;
     for (let i = 1; i < dense.length; i++) len += Math.hypot(dense[i].x - dense[i - 1].x, dense[i].y - dense[i - 1].y);
-    const travel = Math.max(.6, seconds * .88);
+    const travel = Math.max(.8, seconds * .88);
     const v = len / travel;
     const top = main[main.length - 1];
-    // ao chegar ao colo, cada ponto de luz vira um esporo que sobe
-    const erupt = p => particles.spores(p.x, p.y, 1, p.color, { speed: 70, life: 2.6, drift: -140, stick: false, spread: 4, radius: [1.1, 2] });
-    // a frente: sai da ponta
-    particles.flow(dense, 36, '#d9ff8a', { speed: [v * .92, v * 1.08], radius: [1.6, 2.8], amp: 7, life: travel + 1, onEnd: erupt });
-    particles.flow(dense, 16, '#ffe08a', { speed: [v * .85, v], radius: [1.3, 2.2], amp: 9, life: travel + 1, onEnd: erupt });
-    // a raiz acende por onde a frente passa: mais luz entra na corrente e
-    // esporos sobem da superficie
+    const GREEN = '#d9ff8a', GOLD = '#ffe08a', WHITE = '#f4ffe0';
+
+    // o pulso: corrente de luz subindo pelo eixo
+    particles.flow(dense, 40, GREEN, { speed: [v * .94, v * 1.06], radius: [1.6, 2.8], amp: 6, life: travel + .6 });
+    particles.flow(dense, 14, GOLD, { speed: [v * .88, v], radius: [1.3, 2.2], amp: 8, life: travel + .6 });
+
+    // por onde a frente passa: arcos e rajadas, alternando os lados
     for (let i = 0; i < total; i += 2) {
       const u = i / Math.max(1, total - 1);
+      const pt = dense[i];
+      const side = (i / 2) % 2 ? 1 : -1;
       schedule(u * travel, () => {
-        particles.flow(dense, 3, i % 4 ? '#d9ff8a' : '#ffe08a', { u0: u, speed: [v * .9, v * 1.1], radius: [1.2, 2.2], amp: 8, life: travel + 1, onEnd: erupt });
-        const pt = dense[i];
-        particles.spores(pt.x, pt.y, 2, '#d9ef88', { speed: 30, life: 2.2, drift: -70, stick: false, spread: 10, radius: [.9, 1.7] });
+        particles.flow(dense, 2, GREEN, { u0: u, speed: [v * .9, v * 1.1], radius: [1.2, 2], amp: 7, life: travel + .6 });
+        // arco: da superficie da raiz para um ponto do solo ao redor
+        const from = { x: pt.x + side * 10, y: pt.y };
+        const ang = side > 0 ? rand(-.9, .5) : Math.PI - rand(-.9, .5);
+        const d = rand(28, 62);
+        particles.arcs(from, { x: from.x + Math.cos(ang) * d, y: from.y + Math.sin(ang) * d }, 1, i % 6 ? GREEN : WHITE, { life: .16, width: 1.3, jitter: 7 });
+        if (i % 4 === 0) {
+          const d2 = rand(22, 48), ang2 = ang + rand(-.9, .9);
+          particles.arcs(from, { x: from.x + Math.cos(ang2) * d2, y: from.y + Math.sin(ang2) * d2 }, 1, GREEN, { life: .12, width: 1, jitter: 5 });
+        }
+        // rajada que se replica, a cada ~30 px
+        if (i % 6 === 0) {
+          particles.sparks(pt.x + side * 14, pt.y - 4, 9, i % 12 ? GREEN : GOLD, { speed: [100, 230], radius: [1.3, 2.3] });
+        }
+        if (i % 4 === 2) particles.spores(pt.x, pt.y, 2, GREEN, { speed: 30, life: 2, drift: -60, stick: false, spread: 10, radius: [.9, 1.6] });
       });
     }
-    // ramos: descarregam para dentro do eixo pouco antes de a frente passar
+    // ramos: energizam para dentro do eixo pouco antes de a frente passar
     for (const branch of branches) {
       if (!branch?.length) continue;
       const at = nearestT(main, branch[0]);
@@ -60657,17 +60825,25 @@ function createPhysicsVfxDirector({ particles = physicsParticles } = {}) {
       let blen = 0;
       for (let i = 1; i < inward.length; i++) blen += Math.hypot(inward[i].x - inward[i - 1].x, inward[i].y - inward[i - 1].y);
       const dur = .35;
+      const tipPt = inward[0], midPt = inward[Math.floor(inward.length / 2)];
       schedule(Math.max(0, at * travel - dur), () => {
-        particles.flow(inward, 10, '#d9ff8a', { speed: [blen / dur * .9, blen / dur * 1.1], radius: [1.1, 2], amp: 4, life: dur + .5 });
+        particles.flow(inward, 10, GREEN, { speed: [blen / dur * .9, blen / dur * 1.1], radius: [1.1, 2], amp: 4, life: dur + .5 });
+        particles.arcs(tipPt, { x: tipPt.x + rand(-30, 30), y: tipPt.y + rand(-30, 30) }, 1, GREEN, { life: .14, width: 1, jitter: 5 });
+        particles.sparks(midPt.x, midPt.y, 6, GOLD, { speed: [70, 160], radius: [1.1, 1.9] });
       });
     }
-    // colo: irrupcao
+    // colo: fechamento — coroa de arcos e uma rajada, sem jato
     schedule(travel, () => {
-      particles.puff(top.x, top.y, 6, { color: 'rgba(220,255,190,', size: 10, rise: 40 });
-      particles.spores(top.x, top.y, 40, '#d9ef88', { speed: 110, life: 3.2, drift: -120, stick: false, spread: 14, radius: [1.1, 2.2] });
-      particles.spores(top.x, top.y, 24, '#ffe08a', { speed: 90, life: 3, drift: -110, stick: false, spread: 12, radius: [1.1, 2.2] });
+      for (let k = 0; k < 5; k++) {
+        const ang = -Math.PI / 2 + (k - 2) * .5;
+        particles.arcs({ x: top.x, y: top.y }, { x: top.x + Math.cos(ang) * rand(30, 50), y: top.y + Math.sin(ang) * rand(30, 50) }, 1, WHITE, { life: .2, width: 1.4, jitter: 8 });
+      }
+      particles.sparks(top.x, top.y - 6, 16, GOLD, { speed: [120, 260], radius: [1.4, 2.6] });
+      particles.spores(top.x, top.y, 14, GREEN, { speed: 60, life: 2.6, drift: -70, stick: false, spread: 14, radius: [1, 1.9] });
     });
   }
+
+  const rand = (a, b) => a + Math.random() * (b - a);
 
   // pontos a cada `step` px ao longo de uma polilinha
   function densify(points, step) {
@@ -60725,6 +60901,8 @@ Object.assign(__exports, { createPhysicsVfxDirector, physicsVfx });
 //   cell    celula em enxame (corre-e-cambalhota) convergindo para um alvo
 //   shard   lasca de cristal (fosfato quebrado): facetada, quica e para
 //   flow    ponto de luz que corre por um caminho (energia subindo pela raiz)
+//   arc     arco voltaico curto e tremulo entre dois pontos
+//   spark   rajada de luz que freia e se divide (fogos)
 //   puff    nuvem de po/vapor que cresce e some
 //
 // Coordenadas de mundo. `update` recebe as plataformas e os hazards da fase;
@@ -60733,7 +60911,7 @@ Object.assign(__exports, { createPhysicsVfxDirector, physicsVfx });
 // passe vai para a camada certa).
 const { drawGlow } = __require("src/render/glow-sprite.js");
 const TAU = Math.PI * 2;
-const MAX = 900;
+const MAX = 1400;
 const GRAVITY = 900;
 const rand = (a, b) => a + Math.random() * (b - a);
 
@@ -60935,6 +61113,51 @@ function createPhysicsParticles() {
     return false;
   }
 
+  // Arco voltaico: um raio curto e tremulo entre dois pontos, que vive
+  // ~0,15 s. A forma e sorteada de novo a cada quadro (tremor).
+  function arcs(a, b, count = 1, color = '#e8ffb0', { life = .15, width = 1.2, jitter = 7 } = {}) {
+    for (let i = 0; i < count; i++) {
+      push({
+        kind: 'arc', ax: a.x, ay: a.y, bx: b.x, by: b.y, color, age: 0, life: life * rand(.7, 1.3),
+        width, jitter, seed: Math.random() * 1e4, x: (a.x + b.x) / 2, y: (a.y + b.y) / 2,
+      });
+    }
+  }
+
+  // Rajada que se replica (fogos): pontos de luz saem em todas as direcoes,
+  // freiam, e no meio do voo cada um se divide em tres menores.
+  function sparks(x, y, count, color, { speed = [90, 220], radius = [1.3, 2.4], gravity = 120, life = [.7, 1.1], split = true, splitAt = .32 } = {}) {
+    for (let i = 0; i < count; i++) {
+      const a = Math.random() * TAU;
+      const v = rand(speed[0], speed[1]);
+      push({
+        kind: 'spark', x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, r: rand(radius[0], radius[1]),
+        color, age: 0, life: rand(life[0], life[1]), gravity, split, splitAt, px: x, py: y,
+      });
+    }
+  }
+
+  function stepSpark(p, dt) {
+    p.age += dt;
+    if (p.age > p.life) return true;
+    p.px = p.x; p.py = p.y;
+    const drag = Math.pow(.22, dt);     // freia forte: a rajada abre e para
+    p.vx *= drag;
+    p.vy = p.vy * drag + p.gravity * dt;
+    p.x += p.vx * dt; p.y += p.vy * dt;
+    if (p.split && p.age >= p.splitAt) {
+      p.split = false;
+      for (let i = 0; i < 3; i++) {
+        const a = Math.random() * TAU, v = rand(60, 150);
+        push({
+          kind: 'spark', x: p.x, y: p.y, vx: p.vx * .4 + Math.cos(a) * v, vy: p.vy * .4 + Math.sin(a) * v, r: p.r * .6,
+          color: p.color, age: 0, life: rand(.45, .75), gravity: p.gravity, split: false, splitAt: 0, px: p.x, py: p.y,
+        });
+      }
+    }
+    return false;
+  }
+
   // ---- fisica ---------------------------------------------------------------
 
   function landingPlatform(x, prevY, y) {
@@ -61055,6 +61278,8 @@ function createPhysicsParticles() {
       let dead;
       if (p.kind === 'spore') dead = stepSpore(p, dt);
       else if (p.kind === 'flow') dead = stepFlow(p, dt);
+      else if (p.kind === 'spark') dead = stepSpark(p, dt);
+      else if (p.kind === 'arc') { p.age += dt; dead = p.age > p.life; }
       else if (p.kind === 'puff') { p.age += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.r += p.grow * dt; dead = p.age > p.life; }
       else if (p.kind === 'cell') dead = stepCell(p, dt);
       else dead = stepHeavy(p, dt);
@@ -61251,6 +61476,58 @@ function createPhysicsParticles() {
     ctx.restore();
   }
 
+  function drawArc(ctx, p) {
+    const k = p.age / p.life;
+    const a = k < .15 ? k / .15 : 1 - (k - .15) / .85;
+    const segs = 7;
+    const dx = p.bx - p.ax, dy = p.by - p.ay;
+    const len = Math.hypot(dx, dy) || 1;
+    const nx = -dy / len, ny = dx / len;
+    // tremor: deslocamentos sorteados por quadro
+    const pts = [];
+    for (let i = 0; i <= segs; i++) {
+      const u = i / segs;
+      const off = (i === 0 || i === segs) ? 0 : (Math.random() - .5) * 2 * p.jitter * Math.sin(u * Math.PI);
+      pts.push([p.ax + dx * u + nx * off, p.ay + dy * u + ny * off]);
+    }
+    ctx.save();
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    ctx.globalAlpha = a * .45;
+    ctx.strokeStyle = p.color; ctx.lineWidth = p.width * 4;
+    ctx.beginPath(); ctx.moveTo(...pts[0]); for (let i = 1; i < pts.length; i++) ctx.lineTo(...pts[i]); ctx.stroke();
+    ctx.globalAlpha = a;
+    ctx.strokeStyle = '#ffffff'; ctx.lineWidth = p.width;
+    ctx.beginPath(); ctx.moveTo(...pts[0]); for (let i = 1; i < pts.length; i++) ctx.lineTo(...pts[i]); ctx.stroke();
+    // um ramo lateral curto, as vezes
+    if (p.seed % 3 < 1.2) {
+      const m = pts[3];
+      ctx.globalAlpha = a * .8; ctx.lineWidth = p.width * .7;
+      ctx.beginPath(); ctx.moveTo(...m);
+      ctx.lineTo(m[0] + nx * p.jitter * 2.2 + dx * .1, m[1] + ny * p.jitter * 2.2 + dy * .1);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function drawSpark(ctx, p) {
+    const k = p.age / p.life;
+    const a = Math.min(1, p.age / .05) * (1 - k * k);
+    ctx.save();
+    ctx.globalAlpha = a * .6;
+    ctx.strokeStyle = p.color; ctx.lineCap = 'round'; ctx.lineWidth = p.r;
+    let tx = (p.x - p.px) * 2.5, ty = (p.y - p.py) * 2.5;
+    const tl = Math.hypot(tx, ty);
+    if (tl > 10) { tx *= 10 / tl; ty *= 10 / tl; }
+    ctx.beginPath(); ctx.moveTo(p.x - tx, p.y - ty); ctx.lineTo(p.x, p.y); ctx.stroke();
+    ctx.globalAlpha = a;
+    if (!drawGlow(ctx, p.x, p.y, p.r * 3.5, p.color, .85)) {
+      ctx.fillStyle = p.color; ctx.beginPath(); ctx.arc(p.x, p.y, p.r * 1.8, 0, TAU); ctx.fill();
+    }
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath(); ctx.arc(p.x, p.y, p.r * .6, 0, TAU); ctx.fill();
+    ctx.restore();
+  }
+
   function drawPuff(ctx, p) {
     const k = p.age / p.life;
     ctx.save();
@@ -61298,6 +61575,8 @@ function createPhysicsParticles() {
       else if (p.kind === 'drop') { if (p.lit ? matter : light) drawDrop(ctx, p); }
       else if (p.kind === 'spore') { if (light) drawSpore(ctx, p, time); }
       else if (p.kind === 'flow') { if (light) drawFlow(ctx, p); }
+      else if (p.kind === 'spark') { if (light) drawSpark(ctx, p); }
+      else if (p.kind === 'arc') { if (light) drawArc(ctx, p); }
     }
     for (const r of rings) if (r.liquid ? matter : light) drawRing(ctx, r);
     ctx.restore();
@@ -61307,7 +61586,7 @@ function createPhysicsParticles() {
 
   return {
     setLevel, update, render, clear,
-    crumbs, fragments, splash, lateDrops, spores, swarm, puff, drip, shards, flow,
+    crumbs, fragments, splash, lateDrops, spores, swarm, puff, drip, shards, flow, arcs, sparks,
     get count() { return items.length; },
     get items() { return items; },
     get rings() { return rings; },

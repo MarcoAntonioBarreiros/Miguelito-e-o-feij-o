@@ -57,10 +57,15 @@ export function createPhysicsVfxDirector({ particles = physicsParticles } = {}) 
       return;
     }
     if (kind === 'recruit') {
+      // recrutamento: tres exemplares do organismo recrutado (com a arte dele,
+      // pequenos) saem da nuvem e nadam ate o Miguelito, onde somem
       const player = state?.player;
       if (!player) return;
       const target = () => ({ x: player.x + player.w / 2, y: player.y + player.h / 2 });
-      particles.swarm({ x, y }, target, 7, data.color);
+      const type = data.type || 'rhizobium';
+      particles.swarm({ x, y }, target, 3, data.color, {
+        radius: 18, speed: [120, 170], sprite: spriteDrawer(type, type === 'bacillus' ? 20 : 26),
+      });
       return;
     }
     if (kind === 'inoculate') { inoculation(x, y, data, state?.player); return; }
@@ -173,13 +178,12 @@ export function createPhysicsVfxDirector({ particles = physicsParticles } = {}) 
     }
   }
 
-  // Pulso da raiz final: ENERGIA FLUINDO pela raiz inteira. Pontos de luz
-  // correm da ponta ao colo pelo eixo; por onde a frente passa, a raiz acende
-  // (mais luz entra na corrente) e solta esporos que flutuam; os ramos
-  // descarregam para dentro do eixo quando a frente chega a insercao; no colo
-  // a corrente irrompe para cima, numa nuvem de esporos dourados. `path` =
-  // { main: [{x,y}...] da ponta ao colo, branches: [[{x,y}...], ...] cada um
-  // da insercao para fora }.
+  // Pulso da raiz final: um PULSO DE ENERGIA sobe pela raiz inteira e, por
+  // onde passa, a raiz se energiza — arcos voltaicos saltam da superficie para
+  // o solo em volta e rajadas de luz que se replicam (fogos) estouram dos dois
+  // lados. A festa acontece ao longo da raiz, onde a camera esta; no colo so o
+  // fechamento. `path` = { main: [{x,y}...] da ponta ao colo, branches:
+  // [[{x,y}...], ...] cada um da insercao para fora }.
   function rootWave(path, seconds = .9) {
     const main = Array.isArray(path) ? path : path?.main;
     if (!main?.length) return;
@@ -188,25 +192,39 @@ export function createPhysicsVfxDirector({ particles = physicsParticles } = {}) 
     const total = dense.length;
     let len = 0;
     for (let i = 1; i < dense.length; i++) len += Math.hypot(dense[i].x - dense[i - 1].x, dense[i].y - dense[i - 1].y);
-    const travel = Math.max(.6, seconds * .88);
+    const travel = Math.max(.8, seconds * .88);
     const v = len / travel;
     const top = main[main.length - 1];
-    // ao chegar ao colo, cada ponto de luz vira um esporo que sobe
-    const erupt = p => particles.spores(p.x, p.y, 1, p.color, { speed: 70, life: 2.6, drift: -140, stick: false, spread: 4, radius: [1.1, 2] });
-    // a frente: sai da ponta
-    particles.flow(dense, 36, '#d9ff8a', { speed: [v * .92, v * 1.08], radius: [1.6, 2.8], amp: 7, life: travel + 1, onEnd: erupt });
-    particles.flow(dense, 16, '#ffe08a', { speed: [v * .85, v], radius: [1.3, 2.2], amp: 9, life: travel + 1, onEnd: erupt });
-    // a raiz acende por onde a frente passa: mais luz entra na corrente e
-    // esporos sobem da superficie
+    const GREEN = '#d9ff8a', GOLD = '#ffe08a', WHITE = '#f4ffe0';
+
+    // o pulso: corrente de luz subindo pelo eixo
+    particles.flow(dense, 40, GREEN, { speed: [v * .94, v * 1.06], radius: [1.6, 2.8], amp: 6, life: travel + .6 });
+    particles.flow(dense, 14, GOLD, { speed: [v * .88, v], radius: [1.3, 2.2], amp: 8, life: travel + .6 });
+
+    // por onde a frente passa: arcos e rajadas, alternando os lados
     for (let i = 0; i < total; i += 2) {
       const u = i / Math.max(1, total - 1);
+      const pt = dense[i];
+      const side = (i / 2) % 2 ? 1 : -1;
       schedule(u * travel, () => {
-        particles.flow(dense, 3, i % 4 ? '#d9ff8a' : '#ffe08a', { u0: u, speed: [v * .9, v * 1.1], radius: [1.2, 2.2], amp: 8, life: travel + 1, onEnd: erupt });
-        const pt = dense[i];
-        particles.spores(pt.x, pt.y, 2, '#d9ef88', { speed: 30, life: 2.2, drift: -70, stick: false, spread: 10, radius: [.9, 1.7] });
+        particles.flow(dense, 2, GREEN, { u0: u, speed: [v * .9, v * 1.1], radius: [1.2, 2], amp: 7, life: travel + .6 });
+        // arco: da superficie da raiz para um ponto do solo ao redor
+        const from = { x: pt.x + side * 10, y: pt.y };
+        const ang = side > 0 ? rand(-.9, .5) : Math.PI - rand(-.9, .5);
+        const d = rand(28, 62);
+        particles.arcs(from, { x: from.x + Math.cos(ang) * d, y: from.y + Math.sin(ang) * d }, 1, i % 6 ? GREEN : WHITE, { life: .16, width: 1.3, jitter: 7 });
+        if (i % 4 === 0) {
+          const d2 = rand(22, 48), ang2 = ang + rand(-.9, .9);
+          particles.arcs(from, { x: from.x + Math.cos(ang2) * d2, y: from.y + Math.sin(ang2) * d2 }, 1, GREEN, { life: .12, width: 1, jitter: 5 });
+        }
+        // rajada que se replica, a cada ~30 px
+        if (i % 6 === 0) {
+          particles.sparks(pt.x + side * 14, pt.y - 4, 9, i % 12 ? GREEN : GOLD, { speed: [100, 230], radius: [1.3, 2.3] });
+        }
+        if (i % 4 === 2) particles.spores(pt.x, pt.y, 2, GREEN, { speed: 30, life: 2, drift: -60, stick: false, spread: 10, radius: [.9, 1.6] });
       });
     }
-    // ramos: descarregam para dentro do eixo pouco antes de a frente passar
+    // ramos: energizam para dentro do eixo pouco antes de a frente passar
     for (const branch of branches) {
       if (!branch?.length) continue;
       const at = nearestT(main, branch[0]);
@@ -214,17 +232,25 @@ export function createPhysicsVfxDirector({ particles = physicsParticles } = {}) 
       let blen = 0;
       for (let i = 1; i < inward.length; i++) blen += Math.hypot(inward[i].x - inward[i - 1].x, inward[i].y - inward[i - 1].y);
       const dur = .35;
+      const tipPt = inward[0], midPt = inward[Math.floor(inward.length / 2)];
       schedule(Math.max(0, at * travel - dur), () => {
-        particles.flow(inward, 10, '#d9ff8a', { speed: [blen / dur * .9, blen / dur * 1.1], radius: [1.1, 2], amp: 4, life: dur + .5 });
+        particles.flow(inward, 10, GREEN, { speed: [blen / dur * .9, blen / dur * 1.1], radius: [1.1, 2], amp: 4, life: dur + .5 });
+        particles.arcs(tipPt, { x: tipPt.x + rand(-30, 30), y: tipPt.y + rand(-30, 30) }, 1, GREEN, { life: .14, width: 1, jitter: 5 });
+        particles.sparks(midPt.x, midPt.y, 6, GOLD, { speed: [70, 160], radius: [1.1, 1.9] });
       });
     }
-    // colo: irrupcao
+    // colo: fechamento — coroa de arcos e uma rajada, sem jato
     schedule(travel, () => {
-      particles.puff(top.x, top.y, 6, { color: 'rgba(220,255,190,', size: 10, rise: 40 });
-      particles.spores(top.x, top.y, 40, '#d9ef88', { speed: 110, life: 3.2, drift: -120, stick: false, spread: 14, radius: [1.1, 2.2] });
-      particles.spores(top.x, top.y, 24, '#ffe08a', { speed: 90, life: 3, drift: -110, stick: false, spread: 12, radius: [1.1, 2.2] });
+      for (let k = 0; k < 5; k++) {
+        const ang = -Math.PI / 2 + (k - 2) * .5;
+        particles.arcs({ x: top.x, y: top.y }, { x: top.x + Math.cos(ang) * rand(30, 50), y: top.y + Math.sin(ang) * rand(30, 50) }, 1, WHITE, { life: .2, width: 1.4, jitter: 8 });
+      }
+      particles.sparks(top.x, top.y - 6, 16, GOLD, { speed: [120, 260], radius: [1.4, 2.6] });
+      particles.spores(top.x, top.y, 14, GREEN, { speed: 60, life: 2.6, drift: -70, stick: false, spread: 14, radius: [1, 1.9] });
     });
   }
+
+  const rand = (a, b) => a + Math.random() * (b - a);
 
   // pontos a cada `step` px ao longo de uma polilinha
   function densify(points, step) {

@@ -12,6 +12,8 @@
 //   cell    celula em enxame (corre-e-cambalhota) convergindo para um alvo
 //   shard   lasca de cristal (fosfato quebrado): facetada, quica e para
 //   flow    ponto de luz que corre por um caminho (energia subindo pela raiz)
+//   arc     arco voltaico curto e tremulo entre dois pontos
+//   spark   rajada de luz que freia e se divide (fogos)
 //   puff    nuvem de po/vapor que cresce e some
 //
 // Coordenadas de mundo. `update` recebe as plataformas e os hazards da fase;
@@ -21,7 +23,7 @@
 import { drawGlow } from './glow-sprite.js';
 
 const TAU = Math.PI * 2;
-const MAX = 900;
+const MAX = 1400;
 const GRAVITY = 900;
 const rand = (a, b) => a + Math.random() * (b - a);
 
@@ -223,6 +225,51 @@ export function createPhysicsParticles() {
     return false;
   }
 
+  // Arco voltaico: um raio curto e tremulo entre dois pontos, que vive
+  // ~0,15 s. A forma e sorteada de novo a cada quadro (tremor).
+  function arcs(a, b, count = 1, color = '#e8ffb0', { life = .15, width = 1.2, jitter = 7 } = {}) {
+    for (let i = 0; i < count; i++) {
+      push({
+        kind: 'arc', ax: a.x, ay: a.y, bx: b.x, by: b.y, color, age: 0, life: life * rand(.7, 1.3),
+        width, jitter, seed: Math.random() * 1e4, x: (a.x + b.x) / 2, y: (a.y + b.y) / 2,
+      });
+    }
+  }
+
+  // Rajada que se replica (fogos): pontos de luz saem em todas as direcoes,
+  // freiam, e no meio do voo cada um se divide em tres menores.
+  function sparks(x, y, count, color, { speed = [90, 220], radius = [1.3, 2.4], gravity = 120, life = [.7, 1.1], split = true, splitAt = .32 } = {}) {
+    for (let i = 0; i < count; i++) {
+      const a = Math.random() * TAU;
+      const v = rand(speed[0], speed[1]);
+      push({
+        kind: 'spark', x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, r: rand(radius[0], radius[1]),
+        color, age: 0, life: rand(life[0], life[1]), gravity, split, splitAt, px: x, py: y,
+      });
+    }
+  }
+
+  function stepSpark(p, dt) {
+    p.age += dt;
+    if (p.age > p.life) return true;
+    p.px = p.x; p.py = p.y;
+    const drag = Math.pow(.22, dt);     // freia forte: a rajada abre e para
+    p.vx *= drag;
+    p.vy = p.vy * drag + p.gravity * dt;
+    p.x += p.vx * dt; p.y += p.vy * dt;
+    if (p.split && p.age >= p.splitAt) {
+      p.split = false;
+      for (let i = 0; i < 3; i++) {
+        const a = Math.random() * TAU, v = rand(60, 150);
+        push({
+          kind: 'spark', x: p.x, y: p.y, vx: p.vx * .4 + Math.cos(a) * v, vy: p.vy * .4 + Math.sin(a) * v, r: p.r * .6,
+          color: p.color, age: 0, life: rand(.45, .75), gravity: p.gravity, split: false, splitAt: 0, px: p.x, py: p.y,
+        });
+      }
+    }
+    return false;
+  }
+
   // ---- fisica ---------------------------------------------------------------
 
   function landingPlatform(x, prevY, y) {
@@ -343,6 +390,8 @@ export function createPhysicsParticles() {
       let dead;
       if (p.kind === 'spore') dead = stepSpore(p, dt);
       else if (p.kind === 'flow') dead = stepFlow(p, dt);
+      else if (p.kind === 'spark') dead = stepSpark(p, dt);
+      else if (p.kind === 'arc') { p.age += dt; dead = p.age > p.life; }
       else if (p.kind === 'puff') { p.age += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.r += p.grow * dt; dead = p.age > p.life; }
       else if (p.kind === 'cell') dead = stepCell(p, dt);
       else dead = stepHeavy(p, dt);
@@ -539,6 +588,58 @@ export function createPhysicsParticles() {
     ctx.restore();
   }
 
+  function drawArc(ctx, p) {
+    const k = p.age / p.life;
+    const a = k < .15 ? k / .15 : 1 - (k - .15) / .85;
+    const segs = 7;
+    const dx = p.bx - p.ax, dy = p.by - p.ay;
+    const len = Math.hypot(dx, dy) || 1;
+    const nx = -dy / len, ny = dx / len;
+    // tremor: deslocamentos sorteados por quadro
+    const pts = [];
+    for (let i = 0; i <= segs; i++) {
+      const u = i / segs;
+      const off = (i === 0 || i === segs) ? 0 : (Math.random() - .5) * 2 * p.jitter * Math.sin(u * Math.PI);
+      pts.push([p.ax + dx * u + nx * off, p.ay + dy * u + ny * off]);
+    }
+    ctx.save();
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    ctx.globalAlpha = a * .45;
+    ctx.strokeStyle = p.color; ctx.lineWidth = p.width * 4;
+    ctx.beginPath(); ctx.moveTo(...pts[0]); for (let i = 1; i < pts.length; i++) ctx.lineTo(...pts[i]); ctx.stroke();
+    ctx.globalAlpha = a;
+    ctx.strokeStyle = '#ffffff'; ctx.lineWidth = p.width;
+    ctx.beginPath(); ctx.moveTo(...pts[0]); for (let i = 1; i < pts.length; i++) ctx.lineTo(...pts[i]); ctx.stroke();
+    // um ramo lateral curto, as vezes
+    if (p.seed % 3 < 1.2) {
+      const m = pts[3];
+      ctx.globalAlpha = a * .8; ctx.lineWidth = p.width * .7;
+      ctx.beginPath(); ctx.moveTo(...m);
+      ctx.lineTo(m[0] + nx * p.jitter * 2.2 + dx * .1, m[1] + ny * p.jitter * 2.2 + dy * .1);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function drawSpark(ctx, p) {
+    const k = p.age / p.life;
+    const a = Math.min(1, p.age / .05) * (1 - k * k);
+    ctx.save();
+    ctx.globalAlpha = a * .6;
+    ctx.strokeStyle = p.color; ctx.lineCap = 'round'; ctx.lineWidth = p.r;
+    let tx = (p.x - p.px) * 2.5, ty = (p.y - p.py) * 2.5;
+    const tl = Math.hypot(tx, ty);
+    if (tl > 10) { tx *= 10 / tl; ty *= 10 / tl; }
+    ctx.beginPath(); ctx.moveTo(p.x - tx, p.y - ty); ctx.lineTo(p.x, p.y); ctx.stroke();
+    ctx.globalAlpha = a;
+    if (!drawGlow(ctx, p.x, p.y, p.r * 3.5, p.color, .85)) {
+      ctx.fillStyle = p.color; ctx.beginPath(); ctx.arc(p.x, p.y, p.r * 1.8, 0, TAU); ctx.fill();
+    }
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath(); ctx.arc(p.x, p.y, p.r * .6, 0, TAU); ctx.fill();
+    ctx.restore();
+  }
+
   function drawPuff(ctx, p) {
     const k = p.age / p.life;
     ctx.save();
@@ -586,6 +687,8 @@ export function createPhysicsParticles() {
       else if (p.kind === 'drop') { if (p.lit ? matter : light) drawDrop(ctx, p); }
       else if (p.kind === 'spore') { if (light) drawSpore(ctx, p, time); }
       else if (p.kind === 'flow') { if (light) drawFlow(ctx, p); }
+      else if (p.kind === 'spark') { if (light) drawSpark(ctx, p); }
+      else if (p.kind === 'arc') { if (light) drawArc(ctx, p); }
     }
     for (const r of rings) if (r.liquid ? matter : light) drawRing(ctx, r);
     ctx.restore();
@@ -595,7 +698,7 @@ export function createPhysicsParticles() {
 
   return {
     setLevel, update, render, clear,
-    crumbs, fragments, splash, lateDrops, spores, swarm, puff, drip, shards, flow,
+    crumbs, fragments, splash, lateDrops, spores, swarm, puff, drip, shards, flow, arcs, sparks,
     get count() { return items.length; },
     get items() { return items; },
     get rings() { return rings; },

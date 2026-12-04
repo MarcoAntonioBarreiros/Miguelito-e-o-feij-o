@@ -49,6 +49,7 @@ import {
 import { createRenderer } from '../render/renderer.js';
 import { createLayerSwitch, read25DPreference } from '../../experimental/2_5d/gl/layer-switch.js';
 import { createFrameProfiler, readProfilePreference } from '../../experimental/2_5d/gl/frame-profiler.js';
+import { createHitchLog, readHitchPreference } from '../render/hitch-log.js';
 import { BIOLOGICAL_PARALLAX_KEY } from '../render/rhizosphere-parallax.js';
 import { createPlatformVisuals } from '../render/platform-visuals.js';
 import { createRhizosphereLighting, readLightingPreference } from '../render/rhizosphere-lighting.js';
@@ -114,6 +115,9 @@ const responsiveCanvas = createResponsiveCanvas({ canvas, windowObject: window }
 const ctx = canvas.getContext('2d');
 // ?perfil=1: mede o custo de cada parte do quadro 2D (experimental)
 const frameProfiler = createFrameProfiler(ctx, readProfilePreference(window.location));
+// Registrador de engasgos (?engasgo=1): quadros lentos com o contexto do que
+// estava acontecendo, para achar a causa em vez de adivinhar.
+const hitchLog = createHitchLog({ enabled: readHitchPreference(window.location) });
 window.miguelitoPerfil = frameProfiler;
 // EXPERIMENTAL (branch experimental/visual-2_5d): renderizador 2,5D em WebGL.
 // So existe com ?render=25d na URL. Sem o parametro nada abaixo roda e o jogo
@@ -804,6 +808,11 @@ const gameAudio = createGameAudio({
   getCampaign: () => campaign,
 });
 gameAudio.init();
+if (hitchLog.enabled) {
+  // anota no registrador de engasgos cada som disparado no quadro
+  const originalPlayFx = gameAudio.playFx;
+  gameAudio.playFx = (id, options) => { hitchLog.note(`som ${id}`); return originalPlayFx(id, options); };
+}
 
 // Gerenciador de loops dos processos biológicos. Usa o MESMO AudioContext do
 // controlador (via `getAudioBridge`) — nunca cria um segundo.
@@ -2746,6 +2755,7 @@ function loop(now) {
   try {
     const dt = Math.max(0, Math.min((now - lastTime) / 1000, .1));
     lastTime = now;
+    hitchLog.begin();
 
     const tutorialManager = window.miguelitoTutorial || null;
     const advanced = advanceGameplayFrame({
@@ -2796,7 +2806,9 @@ function loop(now) {
     updateNodulationShowcase(pauseMenu.isOpen || tutorialManager?.isOpen ? 0 : dt);
     arrivalTour.update(pauseMenu.isOpen ? 0 : dt);
     announceLowTunnel();
+    hitchLog.mark('sim');
     renderWorld();
+    hitchLog.mark('render');
     // Cartao em coordenadas de tela, fora da transformacao do mundo.
     phaseFinale.renderOverlay(ctx);
     // Radar de Ralstonia e nematoide (borda da tela; so alvos fora do quadro)
@@ -2980,6 +2992,14 @@ function loop(now) {
         + jetpackDebug(sim);
     }
 
+    if (hitchLog.enabled) {
+      hitchLog.end({
+        state: sim.state,
+        particles: physicsVfx.particles.count,
+        budding: (sim.state.level?.exudates || []).filter(e => !e.taken && Number.isFinite(e.bud) && e.bud < 1).length,
+        sheets: renderer25D?.spriteSheets?.length ?? -1,
+      });
+    }
     requestAnimationFrame(loop);
   } catch (error) {
     // Sem repedir o quadro aqui, qualquer excecao pontual congelava o jogo para
