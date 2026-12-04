@@ -26,6 +26,15 @@ export const RENEWABLE_EXUDATE_DEFAULTS = Object.freeze({
   jitterMaximum: 1.2,
   maximumActiveGlobal: 4,
   maximumActivePerRoot: 1,
+  // Espalhamento (4/12/2026): o teto global sozinho deixava os 4 renovaveis
+  // onde os cronometros vencessem primeiro — podiam ficar todos telas atras.
+  // O nivel e dividido em `spreadBands` faixas de x (uma por vaga do teto) e
+  // cada faixa sustenta no maximo um renovavel ativo: eles ficam espalhados
+  // pela fase inteira, ainda com o ritmo por raiz (saude + jitter).
+  spreadBands: 4,
+  // A PRIMEIRA raiz elegivel da rota regenera sempre, fora do teto e das
+  // faixas: ha um ponto conhecido para onde voltar quando o exsudato acabou.
+  firstRootAlways: true,
   emergencyGraceSeconds: 8,
   emergencyRetrySeconds: 6,
   // Abaixo disto a raiz esta doente/morta demais para exsudar naturalmente.
@@ -112,12 +121,46 @@ export function createRenewableExudates({ state, seedValue = null, phase = null,
     return slot;
   }
 
+  // Renovaveis ativos que contam no teto: a primeira raiz (reserva fixa) nao.
   function activeCount() {
     let count = 0;
     for (const slot of slots.values()) {
-      if (slot.item && !slot.item.taken) count++;
+      if (slot.item && !slot.item.taken && !slot.reserved) count++;
     }
     return count;
+  }
+
+  // Faixas de x da fase: da primeira a ultima raiz elegivel, em `spreadBands`
+  // partes iguais. A faixa de uma raiz e a do centro dela.
+  function bandOf(platform, roots) {
+    const bands = Math.max(1, Math.floor(settings.spreadBands ?? 1));
+    if (bands <= 1 || roots.length < 2) return 0;
+    let minX = Infinity, maxX = -Infinity;
+    for (const root of roots) {
+      const center = root.x + root.w / 2;
+      if (center < minX) minX = center;
+      if (center > maxX) maxX = center;
+    }
+    if (!(maxX > minX)) return 0;
+    const t = (platform.x + platform.w / 2 - minX) / (maxX - minX);
+    return Math.min(bands - 1, Math.max(0, Math.floor(t * bands)));
+  }
+
+  function bandOccupied(band, roots) {
+    for (const slot of slots.values()) {
+      if (!slot.item || slot.item.taken || slot.reserved) continue;
+      if (bandOf(slot.platform, roots) === band) return true;
+    }
+    return false;
+  }
+
+  function firstRoot(roots) {
+    if (!settings.firstRootAlways) return null;
+    let first = null;
+    for (const root of roots) {
+      if (!first || root.logicIndex < first.logicIndex || (root.logicIndex === first.logicIndex && root.x < first.x)) first = root;
+    }
+    return first;
   }
 
   function scheduleNext(slot) {
@@ -138,10 +181,11 @@ export function createRenewableExudates({ state, seedValue = null, phase = null,
     return { offsetX, offsetY };
   }
 
-  function spawnOn(platform, { emergency = false } = {}) {
+  function spawnOn(platform, { emergency = false, reserved = false } = {}) {
     const slot = slotFor(platform);
     if (slot.item && !slot.item.taken) return slot.item; // ja existe um ativo nesta raiz
-    if (activeCount() >= (settings.maximumActiveGlobal ?? 4)) return null;
+    slot.reserved = reserved;
+    if (!reserved && activeCount() >= (settings.maximumActiveGlobal ?? 4)) return null;
 
     const { offsetX, offsetY } = placeOn(platform, slot);
     if (slot.item) {
@@ -291,6 +335,7 @@ export function createRenewableExudates({ state, seedValue = null, phase = null,
 
     const roots = eligibleRoots();
     const known = new Set(roots);
+    const reservedRoot = firstRoot(roots);
     for (const platform of roots) {
       const slot = slotFor(platform);
       // Um exsudato ativo por raiz: enquanto nao for coletado, nada e agendado.
@@ -298,8 +343,11 @@ export function createRenewableExudates({ state, seedValue = null, phase = null,
       if (!slot.scheduled) { scheduleNext(slot); continue; }
       slot.timer -= dt;
       if (slot.timer > 0) continue;
+      if (platform === reservedRoot) { spawnOn(platform, { reserved: true }); continue; }
       // Reavalia a saude ATUAL ao brotar: uma raiz que piorou espera mais.
       if (activeCount() >= (settings.maximumActiveGlobal ?? 4)) { scheduleNext(slot); continue; }
+      // Espalhamento: a faixa desta raiz ja tem um renovavel -> espera a proxima.
+      if (bandOccupied(bandOf(platform, roots), roots)) { scheduleNext(slot); continue; }
       spawnOn(platform);
     }
     // Raiz que deixou de ser elegivel (morreu/foi removida) para de contar.

@@ -180,11 +180,51 @@ test('o teto global de renovaveis ativos e respeitado', () => {
   const state = makeState({ roots });
   const system = createRenewableExudates({ state });
   run(system, 400);
-  const ativos = state.level.exudates.filter(e => e.renewable && !e.taken).length;
+  // a reserva fixa da primeira raiz fica fora do teto
+  const ativos = state.level.exudates.filter(e => e.renewable && !e.taken && e.platform !== roots[0]).length;
   assert.ok(
     ativos <= RENEWABLE_EXUDATE_DEFAULTS.maximumActiveGlobal,
     `${ativos} renovaveis ativos passa do teto de ${RENEWABLE_EXUDATE_DEFAULTS.maximumActiveGlobal}`,
   );
+});
+
+test('espalhamento: no maximo um renovavel por faixa de x da fase (alem da reserva da primeira raiz)', () => {
+  const roots = Array.from({ length: 16 }, (_, index) => root({
+    logicIndex: index, x: 200 + index * 300, id: `r${index}`,
+  }));
+  const state = makeState({ roots });
+  const system = createRenewableExudates({ state });
+  run(system, 400);
+  const ativos = state.level.exudates.filter(e => e.renewable && !e.taken);
+  const first = roots[0];
+  const naoReservados = ativos.filter(e => e.platform !== first);
+  assert.ok(naoReservados.length <= RENEWABLE_EXUDATE_DEFAULTS.maximumActiveGlobal);
+  assert.ok(naoReservados.length >= 3, `esperava renovaveis espalhados, veio ${naoReservados.length}`);
+  // faixas: 4 partes iguais entre a primeira e a ultima raiz
+  const minX = 200 + 100, maxX = 200 + 15 * 300 + 100;
+  const faixa = e => Math.min(3, Math.floor(((e.platform.x + e.platform.w / 2 - minX) / (maxX - minX)) * 4));
+  const faixas = naoReservados.map(faixa);
+  assert.equal(new Set(faixas).size, faixas.length, `duas na mesma faixa: ${faixas.join(',')}`);
+});
+
+test('a primeira raiz elegivel regenera sempre, mesmo com o teto cheio', () => {
+  const roots = Array.from({ length: 12 }, (_, index) => root({
+    logicIndex: index, x: 200 + index * 300, id: `r${index}`,
+  }));
+  const state = makeState({ roots });
+  const system = createRenewableExudates({ state });
+  run(system, 400);
+  const first = roots[0];
+  const naPrimeira = () => state.level.exudates.find(e => e.renewable && !e.taken && e.platform === first);
+  assert.ok(naPrimeira(), 'a primeira raiz tem renovavel');
+  // teto cheio noutras raizes: coleta o da primeira e ela volta a regenerar
+  const outros = state.level.exudates.filter(e => e.renewable && !e.taken && e.platform !== first).length;
+  assert.ok(outros >= 3);
+  naPrimeira().taken = true;
+  run(system, 120);
+  assert.ok(naPrimeira(), 'a primeira raiz regenerou com o teto cheio');
+  const total = state.level.exudates.filter(e => e.renewable && !e.taken).length;
+  assert.ok(total <= RENEWABLE_EXUDATE_DEFAULTS.maximumActiveGlobal + 1);
 });
 
 test('nunca nasce em bloco de solo', () => {
