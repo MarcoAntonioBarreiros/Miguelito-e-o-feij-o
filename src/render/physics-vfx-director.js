@@ -203,7 +203,12 @@ export function createPhysicsVfxDirector({ particles = physicsParticles } = {}) 
 
   // `seconds` e a duracao de UM pulso; `pulses` subidas encadeadas, cada uma
   // com outra paleta — a comemoracao dura ~pulses × seconds.
-  function rootWave(path, seconds = .9, { pulses = 3, view = null } = {}) {
+  // `stem`: funcao que devolve o caminho do caule (colo → ponta ja crescida)
+  // no instante da chamada, ou []. O 1º pulso para no colo (o caule ainda nao
+  // nasceu); os seguintes continuam pelo caule ate onde ele cresceu, e o
+  // fechamento do ultimo estoura na copa, no ceu — a energia da rizosfera
+  // subindo da raiz a parte aerea.
+  function rootWave(path, seconds = .9, { pulses = 3, view = null, stem = null } = {}) {
     const main = Array.isArray(path) ? path : path?.main;
     if (!main?.length) return;
     const branches = Array.isArray(path) ? [] : (path.branches || []);
@@ -282,18 +287,47 @@ export function createPhysicsVfxDirector({ particles = physicsParticles } = {}) 
           particles.sparks(midPt.x, midPt.y, 6, pick(theme(pal)), { speed: [70, 160] });
         });
       }
-      // fechamento no colo: coroa de arcos e o fogo do colo (o maior no ultimo pulso)
+      // no colo: coroa de arcos; depois, se o caule ja nasceu, o pulso
+      // continua por ele (mesma velocidade) e o fogo de fechamento nasce na
+      // ponta que ja cresceu — na copa, no ultimo pulso
       schedule(travel, () => {
         for (let j = 0; j < 5; j++) {
           const ang = -Math.PI / 2 + (j - 2) * .5;
           particles.arcs({ x: top.x, y: top.y }, { x: top.x + Math.cos(ang) * rand(30, 50), y: top.y + Math.sin(ang) * rand(30, 50) }, 1, WHITE, { life: .2, width: 1.4, jitter: 8 });
         }
-        particles.fireworks(top.x, top.y - 8, theme(pal), { scale: last ? 1.15 : .8, shape: last ? 'chrys' : null, generations: last ? 3 : 2, seeds: last ? 3 : 1, palettes: ALL_THEMES });
-        if (last) {
-          schedule(.35, () => particles.fireworks(top.x - 40, top.y - 20, theme(pal), { scale: .7, shape: 'willow', generations: 2, seeds: 1, palettes: ALL_THEMES }));
-          schedule(.6, () => particles.fireworks(top.x + 44, top.y - 16, theme(pal), { scale: .7, shape: 'spiral', generations: 2, seeds: 1, palettes: ALL_THEMES }));
+        particles.spores(top.x, top.y, 10, pal.flow, { speed: 60, life: 2.6, drift: -70, stick: false, spread: 14, radius: [1, 1.9] });
+        const stemPts = typeof stem === 'function' ? stem() : null;
+        const climb = Array.isArray(stemPts) && stemPts.length >= 2 ? densify(stemPts, 8) : null;
+        if (!climb) {
+          particles.fireworks(top.x, top.y - 8, theme(pal), { scale: last ? 1.15 : .8, shape: last ? 'chrys' : null, generations: last ? 3 : 2, seeds: last ? 3 : 1, palettes: ALL_THEMES });
+          return;
         }
-        particles.spores(top.x, top.y, 14, pal.flow, { speed: 60, life: 2.6, drift: -70, stick: false, spread: 14, radius: [1, 1.9] });
+        let slen = 0;
+        for (let i = 1; i < climb.length; i++) slen += Math.hypot(climb[i].x - climb[i - 1].x, climb[i].y - climb[i - 1].y);
+        const sTravel = Math.max(.25, slen / v);
+        particles.flow(climb, 26, pal.flow, { speed: [v * .94, v * 1.06], radius: [1.4, 2.4], amp: 4, life: sTravel + .6 });
+        particles.flow(climb, 10, pal.flow2, { speed: [v * .88, v], radius: [1.2, 2], amp: 5, life: sTravel + .6 });
+        const n = climb.length;
+        for (let i = 0; i < n; i += 2) {
+          const u = i / Math.max(1, n - 1), pt = climb[i], side = (i / 2) % 2 ? 1 : -1;
+          schedule(u * sTravel, () => {
+            // arcos mais finos e curtos pelo caule
+            const ang = side > 0 ? rand(-.9, .5) : Math.PI - rand(-.9, .5), d = rand(18, 40);
+            particles.arcs({ x: pt.x + side * 5, y: pt.y }, { x: pt.x + side * 5 + Math.cos(ang) * d, y: pt.y + Math.sin(ang) * d }, 1, i % 6 ? pal.arc : WHITE, { life: .14, width: 1, jitter: 5 });
+            if (i % 4 === 2) particles.spores(pt.x, pt.y, 1, pick(theme(pal)), { speed: 25, life: 1.8, drift: -50, stick: false, spread: 8, radius: [.8, 1.4] });
+          });
+        }
+        // um fogo medio a meio caule e o fechamento na ponta
+        const midPt = climb[Math.floor(n * .5)], tipPt = climb[n - 1];
+        schedule(sTravel * .5, () => particles.fireworks(midPt.x, midPt.y, theme(pal), { scale: .7, generations: 2, seeds: 1, palettes: ALL_THEMES }));
+        schedule(sTravel, () => {
+          particles.fireworks(tipPt.x, tipPt.y - 10, theme(pal), { scale: last ? 1.2 : .85, shape: last ? 'chrys' : null, generations: last ? 3 : 2, seeds: last ? 3 : 1, palettes: ALL_THEMES });
+          if (last) {
+            schedule(.35, () => particles.fireworks(tipPt.x - 70, tipPt.y - 30, theme(pal), { scale: .75, shape: 'willow', generations: 2, seeds: 1, palettes: ALL_THEMES }));
+            schedule(.6, () => particles.fireworks(tipPt.x + 76, tipPt.y - 24, theme(pal), { scale: .75, shape: 'spiral', generations: 2, seeds: 1, palettes: ALL_THEMES }));
+            schedule(.9, () => particles.fireworks(tipPt.x, tipPt.y - 90, theme(pal), { scale: .9, shape: 'halo', generations: 2, seeds: 1, palettes: ALL_THEMES }));
+          }
+        });
       });
     };
 

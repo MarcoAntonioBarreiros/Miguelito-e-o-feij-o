@@ -1,3 +1,4 @@
+import { beanPlantStemPath } from '../render/bean-plant-visual.js';
 import { generateLevel, auditTraversableRoute } from './generator.js';
 import { generateCampaignEncounters } from './campaign-encounters.js';
 import { generateUnderdevelopedNitrogenRoots } from './nitrogen-root.js';
@@ -2619,7 +2620,13 @@ function updateEventParticles(dt, frozen) {
       // os fogos grandes nascem no trecho da raiz que esta no enquadramento
       const st = sim.state;
       const view = Number.isFinite(st.visibleWorldWidth) ? { x: st.cameraX || 0, y: st.cameraY || 0, w: st.visibleWorldWidth, h: st.visibleWorldHeight || st.visibleWorldWidth * .56 } : null;
-      physicsVfx.rootWave(finalRootPath(st.level?.goal), wave, { view });
+      // o caule do feijoeiro (nasce no reveal): os pulsos seguintes sobem por ele
+      const stem = () => {
+        const v = phaseFinale.view;
+        if (!v?.collar || !(v.growth > .02)) return [];
+        return beanPlantStemPath({ collarX: v.collar.x, collarY: v.collar.y, scale: v.BEAN_PLANT_SCALE, plantState: v.plantState, growth: v.growth, time: v.clock });
+      };
+      physicsVfx.rootWave(finalRootPath(st.level?.goal), wave, { view, stem });
     }
     finaleVfxMode = mode;
   }

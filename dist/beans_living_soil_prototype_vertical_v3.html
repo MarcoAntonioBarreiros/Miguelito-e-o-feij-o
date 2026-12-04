@@ -1158,11 +1158,12 @@ html.tutorial-open .phase-lab-toggle, html.tutorial-open .phase-lab { display: n
   </div>
 
   <script>
-window.__BEANS_BUILD__ = {"commit":"785658b","subject":"Comemoração limpa: uma família de cor (dourado, verde-lima, branco-quent","builtAt":"2026-12-04 11:25"};
+window.__BEANS_BUILD__ = {"commit":"bb9f83d","subject":"Comemoração: os pulsos 2 e 3 continuam da raiz pelo caule do feijoeiro a","builtAt":"2026-12-04 11:26"};
 (() => {
 'use strict';
 const __modules = {
 "src/procgen/app.js": (__exports, __require) => {
+const { beanPlantStemPath } = __require("src/render/bean-plant-visual.js");
 const { generateLevel, auditTraversableRoute } = __require("src/procgen/generator.js");
 const { generateCampaignEncounters } = __require("src/procgen/campaign-encounters.js");
 const { generateUnderdevelopedNitrogenRoots } = __require("src/procgen/nitrogen-root.js");
@@ -3746,7 +3747,13 @@ function updateEventParticles(dt, frozen) {
       // os fogos grandes nascem no trecho da raiz que esta no enquadramento
       const st = sim.state;
       const view = Number.isFinite(st.visibleWorldWidth) ? { x: st.cameraX || 0, y: st.cameraY || 0, w: st.visibleWorldWidth, h: st.visibleWorldHeight || st.visibleWorldWidth * .56 } : null;
-      physicsVfx.rootWave(finalRootPath(st.level?.goal), wave, { view });
+      // o caule do feijoeiro (nasce no reveal): os pulsos seguintes sobem por ele
+      const stem = () => {
+        const v = phaseFinale.view;
+        if (!v?.collar || !(v.growth > .02)) return [];
+        return beanPlantStemPath({ collarX: v.collar.x, collarY: v.collar.y, scale: v.BEAN_PLANT_SCALE, plantState: v.plantState, growth: v.growth, time: v.clock });
+      };
+      physicsVfx.rootWave(finalRootPath(st.level?.goal), wave, { view, stem });
     }
     finaleVfxMode = mode;
   }
@@ -4174,6 +4181,408 @@ function loop(now) {
 }
 
 requestAnimationFrame(loop);
+},
+"src/render/bean-plant-visual.js": (__exports, __require) => {
+// O FEIJOEIRO — MORFOLOGIA DO PROTÓTIPO APROVADO
+// ==============================================
+//
+// Feijoeiro, não árvore genérica: caule cônico, cotilédones no primeiro nó,
+// folhas TRIFOLIADAS (folíolo terminal maior e dois laterais), flores papilionadas
+// rosa-claro e vagens de inserção lateral. As três configurações são as do
+// protótipo, sem simplificação.
+//
+// Tudo em coordenadas LOCAIS, com o COLO NA ORIGEM e o caule subindo para -y. O
+// colo é o mesmo ponto que `final-root-visual.js` calcula a partir de
+// `state.level.goal` — o pé do caule e a cabeça da raiz não são dois pontos que
+// possam divergir, são o mesmo.
+//
+// A PLANTA É O BOLETIM. O porte sai de `buildPhaseReport().score`, e a diferença
+// não é texto: o debilitado é menor, de caule fino, folha amarelada e caída, sem
+// flor nem vagem; o sadio floresce e vinga algumas vagens; o super sadio é maior,
+// com mais nós, mais flores e mais vagens.
+
+const lerp = (a, b, t) => a + (b - a) * t;
+
+const BEAN_PLANT_LABEL = Object.freeze([
+  'Feijoeiro doente',
+  'Feijoeiro saudável',
+  'Feijoeiro super saudável',
+]);
+
+const BEAN_PLANT_CONFIG = Object.freeze([
+  Object.freeze({
+    height: 280, stemBaseW: 28, stemTopW: 10, nodes: 3, size: 0.78,
+    droop: 1.1, flowers: false, pods: false,
+    colors: Object.freeze({
+      base: '#8a943a', light: '#aebd4f', dark: '#4a521a', stem: '#6e7529', cotyledon: '#696336',
+    }),
+  }),
+  Object.freeze({
+    height: 520, stemBaseW: 40, stemTopW: 14, nodes: 5, size: 1.0,
+    droop: 0.05, flowers: true, pods: true,
+    colors: Object.freeze({
+      base: '#38a825', light: '#5cd645', dark: '#1b5910', stem: '#328f22', cotyledon: '#7fa638',
+    }),
+  }),
+  Object.freeze({
+    height: 680, stemBaseW: 46, stemTopW: 18, nodes: 7, size: 1.25,
+    droop: -0.08, flowers: true, pods: true,
+    colors: Object.freeze({
+      base: '#2a9e1b', light: '#4de838', dark: '#12420a', stem: '#248217', cotyledon: '#68a12d',
+    }),
+  }),
+]);
+
+/**
+ * O ESTADO DA PLANTA SAI DO DESEMPENHO, não de um sorteio.
+ *
+ * `buildPhaseReport().score` já combina saúde radicular (40), ausência de
+ * infestação (20), fixação de N (15), proteção por Bacillus (15) e transporte
+ * vascular (10) — reusá-lo mantém a planta honesta em vez de criar um segundo
+ * critério que pode divergir do que o jogo diz na mesma tela.
+ */
+function plantStateFromScore(score) {
+  // Só número mesmo. `Number(null)` e `Number('')` valem 0 — um relatório vazio
+  // viraria a planta doente, punindo o jogador por uma falha de leitura.
+  if (typeof score !== 'number' || !Number.isFinite(score)) return 1;
+  if (score < 55) return 0;
+  if (score >= 85) return 2;
+  return 1;
+}
+
+function beanPlantConfig(plantState) {
+  return BEAN_PLANT_CONFIG[plantState] || BEAN_PLANT_CONFIG[1];
+}
+
+/** Altura da copa acima do colo, em unidades locais. A câmera enquadra por aqui. */
+function beanPlantHeight(plantState) {
+  return beanPlantConfig(plantState).height;
+}
+
+function bezierPoint(t, p0, p1, p2, p3) {
+  const u = 1 - t, tt = t * t, uu = u * u, uuu = uu * u, ttt = tt * t;
+  return {
+    x: uuu * p0.x + 3 * uu * t * p1.x + 3 * u * tt * p2.x + ttt * p3.x,
+    y: uuu * p0.y + 3 * uu * t * p1.y + 3 * u * tt * p2.y + ttt * p3.y,
+  };
+}
+
+function bezierAngle(t, p0, p1, p2, p3) {
+  const u = 1 - t;
+  const dx = 3 * u * u * (p1.x - p0.x) + 6 * u * t * (p2.x - p1.x) + 3 * t * t * (p3.x - p2.x);
+  const dy = 3 * u * u * (p1.y - p0.y) + 6 * u * t * (p2.y - p1.y) + 3 * t * t * (p3.y - p2.y);
+  return Math.atan2(dy, dx);
+}
+
+// Folíolo: contorno em duas béziers, gradiente longitudinal, brilho recortado
+// dentro da própria forma e nervura central com quatro pares de secundárias.
+function drawLeaflet(ctx, length, maxWidth, colors) {
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.bezierCurveTo(length * 0.25, -maxWidth * 0.8, length * 0.7, -maxWidth * 0.6, length, 0);
+  ctx.bezierCurveTo(length * 0.7, maxWidth * 0.6, length * 0.25, maxWidth * 0.8, 0, 0);
+
+  const fill = ctx.createLinearGradient(0, -maxWidth, length, maxWidth);
+  fill.addColorStop(0, colors.light);
+  fill.addColorStop(0.5, colors.base);
+  fill.addColorStop(1, colors.dark);
+  ctx.fillStyle = fill;
+  ctx.fill();
+
+  ctx.save();
+  ctx.clip();
+  const shine = ctx.createLinearGradient(0, -maxWidth * 0.8, length * 0.8, maxWidth * 0.2);
+  shine.addColorStop(0, 'rgba(255, 255, 255, 0.35)');
+  shine.addColorStop(0.5, 'rgba(255, 255, 255, 0.08)');
+  shine.addColorStop(1, 'transparent');
+  ctx.fillStyle = shine;
+  ctx.fill();
+  ctx.restore();
+
+  ctx.strokeStyle = colors.dark;
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.lineTo(length * 0.95, 0);
+  for (let index = 1; index <= 4; index++) {
+    const vx = length * (index / 4.8);
+    ctx.moveTo(vx, 0);
+    ctx.quadraticCurveTo(vx + length * 0.1, -maxWidth * 0.35, vx + length * 0.22, -maxWidth * 0.52);
+    ctx.moveTo(vx, 0);
+    ctx.quadraticCurveTo(vx + length * 0.1, maxWidth * 0.35, vx + length * 0.22, maxWidth * 0.52);
+  }
+  ctx.strokeStyle = colors.dark;
+  ctx.lineWidth = 1.1;
+  ctx.globalAlpha *= 0.65;
+  ctx.stroke();
+  ctx.restore();
+}
+
+// Folha trifoliada do feijoeiro (revisada com a Luciana): pecíolo longo saindo
+// do nó para o lado e um pouco para cima, curvando para baixo na ponta; ali
+// nascem os dois folíolos laterais, abertos quase em ângulo reto com a raque e
+// um pouco caídos; a raque continua e leva o folíolo terminal, maior, na
+// direção do pecíolo. `angle` é absoluto (0 = para a direita, y para baixo) e
+// `side` diz para que lado do caule a folha abre.
+function drawTrifoliate(ctx, x, y, angle, scale, colors, droop, side = 1) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(angle);
+  ctx.scale(scale, scale);
+  const petiole = 70;
+  const bend = (6 + droop * 14) * side;   // ponta do pecíolo cai (no referencial girado)
+  ctx.fillStyle = colors.dark;
+  ctx.beginPath(); ctx.ellipse(0, 0, 4.5, 3.2, 0, 0, Math.PI * 2); ctx.fill();   // pulvino
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.quadraticCurveTo(petiole * 0.55, -bend * 0.4, petiole, bend);
+  ctx.strokeStyle = colors.dark; ctx.lineWidth = 4; ctx.lineCap = 'round'; ctx.stroke();
+  ctx.strokeStyle = colors.stem; ctx.lineWidth = 2.4; ctx.stroke();
+  ctx.save();
+  ctx.translate(petiole, bend);
+  // direção da raque na ponta do pecíolo (já inclinada para baixo)
+  const rachis = Math.atan2(bend * 1.4, petiole * 0.45);
+  ctx.rotate(rachis * 0.6);
+  // laterais: curtos peciólulos, quase perpendiculares, caídos para o lado de baixo
+  const down = side;   // no referencial girado, "para baixo" é +y quando side=1
+  ctx.save(); ctx.rotate(-1.15 + droop * 0.3 * down); drawLeaflet(ctx, 56, 30, colors); ctx.restore();
+  ctx.save(); ctx.rotate(1.15 + droop * 0.3 * down); drawLeaflet(ctx, 56, 30, colors); ctx.restore();
+  // raque + folíolo terminal
+  ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(18, 0);
+  ctx.strokeStyle = colors.stem; ctx.lineWidth = 2; ctx.stroke();
+  ctx.save(); ctx.translate(18, 0); ctx.rotate(droop * 0.2 * down); drawLeaflet(ctx, 72, 40, colors); ctx.restore();
+  ctx.restore();
+  ctx.restore();
+}
+
+// Folhas primárias: o par de folhas SIMPLES e opostas, em forma de coração, no
+// primeiro nó acima dos cotilédones — só o feijoeiro jovem/sadio as mantém.
+function drawPrimaryLeaves(ctx, x, y, scale, colors) {
+  for (const side of [-1, 1]) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(scale, scale);
+    ctx.rotate(side > 0 ? -0.35 : Math.PI + 0.35);
+    ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(24, 0);
+    ctx.strokeStyle = colors.stem; ctx.lineWidth = 2.2; ctx.stroke();
+    ctx.translate(24, 0);
+    ctx.rotate(0.35 * side * -1 + 0.35);
+    drawLeaflet(ctx, 50, 34, colors);
+    ctx.restore();
+  }
+}
+
+// Cotilédones: as duas reservas do grão, no primeiro nó. Sem eles a planta lê
+// como muda genérica; com eles, como feijoeiro recém-emergido.
+function drawCotyledonPair(ctx, x, y, angle, scale, colors) {
+  ctx.save();
+  ctx.translate(x, y);
+  // eixo local x atravessa o caule: um cotilédone de cada lado (antes ficavam
+  // empilhados ao longo do caule e pareciam vagens na base)
+  ctx.rotate(angle + Math.PI / 2);
+  ctx.scale(scale, scale);
+  for (const side of [-1, 1]) {
+    ctx.save();
+    ctx.translate(side * 8, -4);
+    ctx.rotate(side * 0.35);
+    ctx.beginPath();
+    ctx.ellipse(side * 14, 0, 18, 11, side * 0.2, 0, Math.PI * 2);
+    const grad = ctx.createRadialGradient(side * 14, -3, 2, side * 14, 0, 18);
+    grad.addColorStop(0, '#a8d654');
+    grad.addColorStop(1, colors.cotyledon || '#709632');
+    ctx.fillStyle = grad;
+    ctx.fill();
+    ctx.strokeStyle = colors.dark;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
+// Flor papilionada: estandarte grande e asas menores, em par no racemo.
+function drawFlowerCluster(ctx, x, y, angle, scale) {
+  ctx.save();
+  ctx.translate(x, y); ctx.rotate(angle); ctx.scale(scale, scale);
+  ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(16, -10);
+  ctx.strokeStyle = '#386b24'; ctx.lineWidth = 2.4; ctx.stroke();
+  ctx.translate(16, -10);
+  for (let flower = 0; flower < 2; flower++) {
+    ctx.save();
+    ctx.translate(flower * 10, flower * 5);
+    ctx.fillStyle = '#4c8235';
+    ctx.beginPath(); ctx.arc(-2, 0, 5, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#fbeaf2'; ctx.strokeStyle = '#db8fb7'; ctx.lineWidth = 1.4;
+    ctx.beginPath(); ctx.ellipse(5, -6, 10, 12, 0.2, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#f3cfe0';
+    ctx.beginPath(); ctx.ellipse(7, 3, 8, 5, -0.3, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
+// Vagem: pendente — pende do nó para BAIXO por um pedúnculo curto, longa e
+// estreita, levemente curva; `tilt` (radianos) só inclina para fora do caule.
+function drawPod(ctx, x, y, tilt, scale, length = 92, out = 0) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(scale, scale);
+  // pedúnculo do racemo: sai do nó para fora do caule antes de a vagem pender
+  ctx.beginPath(); ctx.moveTo(0, 0); ctx.quadraticCurveTo(out * 0.6, -4, out, 10);
+  ctx.strokeStyle = '#2c5417'; ctx.lineWidth = 2.2; ctx.lineCap = 'round'; ctx.stroke();
+  ctx.translate(out, 10);
+  ctx.rotate(tilt);
+  const L = length;
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.bezierCurveTo(9, L * 0.25, 10, L * 0.65, 3, L);
+  ctx.bezierCurveTo(1, L + 5, -2, L + 5, -3, L - 2);
+  ctx.bezierCurveTo(2, L * 0.65, 0, L * 0.25, -4, 0);
+  ctx.closePath();
+  const grad = ctx.createLinearGradient(-5, 0, 12, L);
+  grad.addColorStop(0, '#80c955'); grad.addColorStop(0.5, '#56a132'); grad.addColorStop(1, '#376b20');
+  ctx.fillStyle = grad; ctx.fill();
+  ctx.strokeStyle = '#234513'; ctx.lineWidth = 1.6; ctx.stroke();
+  // grãos marcando a vagem
+  ctx.fillStyle = 'rgba(160, 220, 110, .55)';
+  for (let k = 1; k <= 4; k++) {
+    const t = k / 5;
+    ctx.beginPath(); ctx.ellipse(3 + Math.sin(t * Math.PI) * 4, L * t, 2.6, 5, 0, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.restore();
+}
+
+// Caule cônico: casca escura, corpo e um realce claro deslocado à esquerda.
+function drawTaperedStem(ctx, p0, p1, p2, p3, config, growth) {
+  const steps = 32;
+  const passes = [
+    [config.colors.dark, 1, 0],
+    [config.colors.stem, 0.76, 0],
+    ['rgba(255, 255, 255, 0.38)', 0.22, -2],
+  ];
+  for (const [color, factor, shift] of passes) {
+    for (let index = 0; index < steps; index++) {
+      const t1 = (index / steps) * growth;
+      const t2 = ((index + 1) / steps) * growth;
+      const a = bezierPoint(t1, p0, p1, p2, p3);
+      const b = bezierPoint(t2, p0, p1, p2, p3);
+      ctx.beginPath();
+      ctx.moveTo(a.x + shift, a.y);
+      ctx.lineTo(b.x + shift, b.y);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = lerp(config.stemBaseW * factor, config.stemTopW * factor, (t1 + t2) / 2);
+      ctx.lineCap = 'round';
+      ctx.stroke();
+    }
+  }
+}
+
+/**
+ * Caminho do caule em coordenadas de mundo, do colo até onde o caule já
+ * cresceu (`growth`), com a mesma Bézier e o mesmo balanço de `drawBeanPlant`
+ * — para efeitos que sobem pela planta (o pulso da comemoração) seguirem
+ * exatamente o caule desenhado. Devolve [] enquanto o caule não nasceu.
+ */
+function beanPlantStemPath({ collarX = 0, collarY = 0, scale = 1, plantState = 1, growth = 1, time = 0, samples = 24 } = {}) {
+  const reveal = Math.max(0, Math.min(1, Number(growth) || 0));
+  if (reveal <= 0.02) return [];
+  const config = beanPlantConfig(plantState);
+  const sway = Math.sin(time * 1.4) * 12;
+  const p0 = { x: 0, y: 0 };
+  const p1 = { x: -10, y: -config.height * 0.28 };
+  const p2 = { x: sway + 18, y: -config.height * 0.68 };
+  const p3 = { x: sway * 1.2, y: -config.height };
+  const out = [];
+  for (let i = 0; i <= samples; i++) {
+    const q = bezierPoint((i / samples) * reveal, p0, p1, p2, p3);
+    out.push({ x: collarX + q.x * scale, y: collarY + q.y * scale });
+  }
+  return out;
+}
+
+/**
+ * Desenha o feijoeiro com o pé exatamente no colo informado.
+ *
+ * `growth` (0..1) revela o caule a partir do colo — é o crescimento da
+ * cinemática, não um fade: os nós entram quando o caule chega neles.
+ */
+function drawBeanPlant(ctx, {
+  collarX = 0,
+  collarY = 0,
+  scale = 1,
+  plantState = 1,
+  growth = 1,
+  alpha = 1,
+  time = 0,
+} = {}) {
+  const reveal = Math.max(0, Math.min(1, Number(growth) || 0));
+  if (reveal <= 0.001 || alpha <= 0.001) return false;
+  const config = beanPlantConfig(plantState);
+
+  ctx.save();
+  ctx.globalAlpha *= Math.max(0, Math.min(1, alpha));
+  ctx.translate(collarX, collarY);
+  ctx.scale(scale, scale);
+
+  const sway = Math.sin(time * 1.4) * 12;
+  const p0 = { x: 0, y: 0 };
+  const p1 = { x: -10, y: -config.height * 0.28 };
+  const p2 = { x: sway + 18, y: -config.height * 0.68 };
+  const p3 = { x: sway * 1.2, y: -config.height };
+
+  drawTaperedStem(ctx, p0, p1, p2, p3, config, reveal);
+
+  if (reveal > 0.06) {
+    const cotyledon = bezierPoint(0.05, p0, p1, p2, p3);
+    drawCotyledonPair(
+      ctx, cotyledon.x, cotyledon.y, bezierAngle(0.05, p0, p1, p2, p3),
+      config.size * 1.1, config.colors,
+    );
+  }
+
+  for (let index = 1; index <= config.nodes; index++) {
+    const t = index / (config.nodes + 0.8);
+    if (t > reveal) break;
+    const pos = bezierPoint(t, p0, p1, p2, p3);
+    const side = index % 2 === 0 ? 1 : -1;
+    ctx.fillStyle = config.colors.dark;
+    ctx.beginPath(); ctx.arc(pos.x, pos.y, 6 * config.size, 0, Math.PI * 2); ctx.fill();
+    // primeiro nó: folhas primárias (simples, opostas); depois, trifólios alternos
+    if (index === 1 && plantState > 0) {
+      drawPrimaryLeaves(ctx, pos.x, pos.y, config.size * 0.9, config.colors);
+      continue;
+    }
+    // pecíolo sai ~35° acima da horizontal, para o lado do nó (alterno)
+    const petioleAngle = side > 0 ? -0.6 : Math.PI + 0.6;
+    drawTrifoliate(ctx, pos.x, pos.y, petioleAngle, config.size * (0.85 + t * 0.3), config.colors, config.droop, side);
+    if (!config.flowers || index < 2) continue;
+    // racemo axilar: flores no lado oposto ao pecíolo, vagens pendentes abaixo
+    const flowerAngle = side > 0 ? Math.PI + 0.9 : -0.9;
+    if (plantState === 1 && index % 2 === 0) {
+      drawFlowerCluster(ctx, pos.x, pos.y, flowerAngle, config.size * 1.1);
+      drawPod(ctx, pos.x, pos.y + 4, side * 0.12, config.size, 92, -side * 30);
+    } else if (plantState === 2) {
+      drawFlowerCluster(ctx, pos.x, pos.y, flowerAngle, config.size * 1.15);
+      drawPod(ctx, pos.x, pos.y + 4, side * 0.1, config.size * 1.05, 92, -side * 30);
+      if (index > 2) drawPod(ctx, pos.x, pos.y + 6, side * 0.32, config.size * 0.95, 84, -side * 44);
+    }
+  }
+
+  // ápice: trifólio jovem ainda se abrindo, voltado para cima
+  if (reveal >= 0.999) {
+    drawTrifoliate(
+      ctx, p3.x, p3.y, -Math.PI / 2 + 0.35,
+      config.size * 0.75, config.colors, 0, 1,
+    );
+  }
+
+  ctx.restore();
+  return true;
+}
+Object.assign(__exports, { BEAN_PLANT_LABEL, BEAN_PLANT_CONFIG, plantStateFromScore, beanPlantConfig, beanPlantHeight, beanPlantStemPath, drawBeanPlant });
 },
 "src/procgen/generator.js": (__exports, __require) => {
 const { createRandom } = __require("src/procgen/random.js");
@@ -21651,385 +22060,6 @@ function createRhizosphereGeometry({ state, painters }) {
   };
 }
 Object.assign(__exports, { geometryEnabled, currentCeilingLine, rootBandThickness, visibleRootRect, rootEffectY, rhizosphereSurfaceY, createRhizosphereGeometry });
-},
-"src/render/bean-plant-visual.js": (__exports, __require) => {
-// O FEIJOEIRO — MORFOLOGIA DO PROTÓTIPO APROVADO
-// ==============================================
-//
-// Feijoeiro, não árvore genérica: caule cônico, cotilédones no primeiro nó,
-// folhas TRIFOLIADAS (folíolo terminal maior e dois laterais), flores papilionadas
-// rosa-claro e vagens de inserção lateral. As três configurações são as do
-// protótipo, sem simplificação.
-//
-// Tudo em coordenadas LOCAIS, com o COLO NA ORIGEM e o caule subindo para -y. O
-// colo é o mesmo ponto que `final-root-visual.js` calcula a partir de
-// `state.level.goal` — o pé do caule e a cabeça da raiz não são dois pontos que
-// possam divergir, são o mesmo.
-//
-// A PLANTA É O BOLETIM. O porte sai de `buildPhaseReport().score`, e a diferença
-// não é texto: o debilitado é menor, de caule fino, folha amarelada e caída, sem
-// flor nem vagem; o sadio floresce e vinga algumas vagens; o super sadio é maior,
-// com mais nós, mais flores e mais vagens.
-
-const lerp = (a, b, t) => a + (b - a) * t;
-
-const BEAN_PLANT_LABEL = Object.freeze([
-  'Feijoeiro doente',
-  'Feijoeiro saudável',
-  'Feijoeiro super saudável',
-]);
-
-const BEAN_PLANT_CONFIG = Object.freeze([
-  Object.freeze({
-    height: 280, stemBaseW: 28, stemTopW: 10, nodes: 3, size: 0.78,
-    droop: 1.1, flowers: false, pods: false,
-    colors: Object.freeze({
-      base: '#8a943a', light: '#aebd4f', dark: '#4a521a', stem: '#6e7529', cotyledon: '#696336',
-    }),
-  }),
-  Object.freeze({
-    height: 520, stemBaseW: 40, stemTopW: 14, nodes: 5, size: 1.0,
-    droop: 0.05, flowers: true, pods: true,
-    colors: Object.freeze({
-      base: '#38a825', light: '#5cd645', dark: '#1b5910', stem: '#328f22', cotyledon: '#7fa638',
-    }),
-  }),
-  Object.freeze({
-    height: 680, stemBaseW: 46, stemTopW: 18, nodes: 7, size: 1.25,
-    droop: -0.08, flowers: true, pods: true,
-    colors: Object.freeze({
-      base: '#2a9e1b', light: '#4de838', dark: '#12420a', stem: '#248217', cotyledon: '#68a12d',
-    }),
-  }),
-]);
-
-/**
- * O ESTADO DA PLANTA SAI DO DESEMPENHO, não de um sorteio.
- *
- * `buildPhaseReport().score` já combina saúde radicular (40), ausência de
- * infestação (20), fixação de N (15), proteção por Bacillus (15) e transporte
- * vascular (10) — reusá-lo mantém a planta honesta em vez de criar um segundo
- * critério que pode divergir do que o jogo diz na mesma tela.
- */
-function plantStateFromScore(score) {
-  // Só número mesmo. `Number(null)` e `Number('')` valem 0 — um relatório vazio
-  // viraria a planta doente, punindo o jogador por uma falha de leitura.
-  if (typeof score !== 'number' || !Number.isFinite(score)) return 1;
-  if (score < 55) return 0;
-  if (score >= 85) return 2;
-  return 1;
-}
-
-function beanPlantConfig(plantState) {
-  return BEAN_PLANT_CONFIG[plantState] || BEAN_PLANT_CONFIG[1];
-}
-
-/** Altura da copa acima do colo, em unidades locais. A câmera enquadra por aqui. */
-function beanPlantHeight(plantState) {
-  return beanPlantConfig(plantState).height;
-}
-
-function bezierPoint(t, p0, p1, p2, p3) {
-  const u = 1 - t, tt = t * t, uu = u * u, uuu = uu * u, ttt = tt * t;
-  return {
-    x: uuu * p0.x + 3 * uu * t * p1.x + 3 * u * tt * p2.x + ttt * p3.x,
-    y: uuu * p0.y + 3 * uu * t * p1.y + 3 * u * tt * p2.y + ttt * p3.y,
-  };
-}
-
-function bezierAngle(t, p0, p1, p2, p3) {
-  const u = 1 - t;
-  const dx = 3 * u * u * (p1.x - p0.x) + 6 * u * t * (p2.x - p1.x) + 3 * t * t * (p3.x - p2.x);
-  const dy = 3 * u * u * (p1.y - p0.y) + 6 * u * t * (p2.y - p1.y) + 3 * t * t * (p3.y - p2.y);
-  return Math.atan2(dy, dx);
-}
-
-// Folíolo: contorno em duas béziers, gradiente longitudinal, brilho recortado
-// dentro da própria forma e nervura central com quatro pares de secundárias.
-function drawLeaflet(ctx, length, maxWidth, colors) {
-  ctx.save();
-  ctx.beginPath();
-  ctx.moveTo(0, 0);
-  ctx.bezierCurveTo(length * 0.25, -maxWidth * 0.8, length * 0.7, -maxWidth * 0.6, length, 0);
-  ctx.bezierCurveTo(length * 0.7, maxWidth * 0.6, length * 0.25, maxWidth * 0.8, 0, 0);
-
-  const fill = ctx.createLinearGradient(0, -maxWidth, length, maxWidth);
-  fill.addColorStop(0, colors.light);
-  fill.addColorStop(0.5, colors.base);
-  fill.addColorStop(1, colors.dark);
-  ctx.fillStyle = fill;
-  ctx.fill();
-
-  ctx.save();
-  ctx.clip();
-  const shine = ctx.createLinearGradient(0, -maxWidth * 0.8, length * 0.8, maxWidth * 0.2);
-  shine.addColorStop(0, 'rgba(255, 255, 255, 0.35)');
-  shine.addColorStop(0.5, 'rgba(255, 255, 255, 0.08)');
-  shine.addColorStop(1, 'transparent');
-  ctx.fillStyle = shine;
-  ctx.fill();
-  ctx.restore();
-
-  ctx.strokeStyle = colors.dark;
-  ctx.lineWidth = 1.6;
-  ctx.stroke();
-
-  ctx.beginPath();
-  ctx.moveTo(0, 0);
-  ctx.lineTo(length * 0.95, 0);
-  for (let index = 1; index <= 4; index++) {
-    const vx = length * (index / 4.8);
-    ctx.moveTo(vx, 0);
-    ctx.quadraticCurveTo(vx + length * 0.1, -maxWidth * 0.35, vx + length * 0.22, -maxWidth * 0.52);
-    ctx.moveTo(vx, 0);
-    ctx.quadraticCurveTo(vx + length * 0.1, maxWidth * 0.35, vx + length * 0.22, maxWidth * 0.52);
-  }
-  ctx.strokeStyle = colors.dark;
-  ctx.lineWidth = 1.1;
-  ctx.globalAlpha *= 0.65;
-  ctx.stroke();
-  ctx.restore();
-}
-
-// Folha trifoliada do feijoeiro (revisada com a Luciana): pecíolo longo saindo
-// do nó para o lado e um pouco para cima, curvando para baixo na ponta; ali
-// nascem os dois folíolos laterais, abertos quase em ângulo reto com a raque e
-// um pouco caídos; a raque continua e leva o folíolo terminal, maior, na
-// direção do pecíolo. `angle` é absoluto (0 = para a direita, y para baixo) e
-// `side` diz para que lado do caule a folha abre.
-function drawTrifoliate(ctx, x, y, angle, scale, colors, droop, side = 1) {
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.rotate(angle);
-  ctx.scale(scale, scale);
-  const petiole = 70;
-  const bend = (6 + droop * 14) * side;   // ponta do pecíolo cai (no referencial girado)
-  ctx.fillStyle = colors.dark;
-  ctx.beginPath(); ctx.ellipse(0, 0, 4.5, 3.2, 0, 0, Math.PI * 2); ctx.fill();   // pulvino
-  ctx.beginPath();
-  ctx.moveTo(0, 0);
-  ctx.quadraticCurveTo(petiole * 0.55, -bend * 0.4, petiole, bend);
-  ctx.strokeStyle = colors.dark; ctx.lineWidth = 4; ctx.lineCap = 'round'; ctx.stroke();
-  ctx.strokeStyle = colors.stem; ctx.lineWidth = 2.4; ctx.stroke();
-  ctx.save();
-  ctx.translate(petiole, bend);
-  // direção da raque na ponta do pecíolo (já inclinada para baixo)
-  const rachis = Math.atan2(bend * 1.4, petiole * 0.45);
-  ctx.rotate(rachis * 0.6);
-  // laterais: curtos peciólulos, quase perpendiculares, caídos para o lado de baixo
-  const down = side;   // no referencial girado, "para baixo" é +y quando side=1
-  ctx.save(); ctx.rotate(-1.15 + droop * 0.3 * down); drawLeaflet(ctx, 56, 30, colors); ctx.restore();
-  ctx.save(); ctx.rotate(1.15 + droop * 0.3 * down); drawLeaflet(ctx, 56, 30, colors); ctx.restore();
-  // raque + folíolo terminal
-  ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(18, 0);
-  ctx.strokeStyle = colors.stem; ctx.lineWidth = 2; ctx.stroke();
-  ctx.save(); ctx.translate(18, 0); ctx.rotate(droop * 0.2 * down); drawLeaflet(ctx, 72, 40, colors); ctx.restore();
-  ctx.restore();
-  ctx.restore();
-}
-
-// Folhas primárias: o par de folhas SIMPLES e opostas, em forma de coração, no
-// primeiro nó acima dos cotilédones — só o feijoeiro jovem/sadio as mantém.
-function drawPrimaryLeaves(ctx, x, y, scale, colors) {
-  for (const side of [-1, 1]) {
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.scale(scale, scale);
-    ctx.rotate(side > 0 ? -0.35 : Math.PI + 0.35);
-    ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(24, 0);
-    ctx.strokeStyle = colors.stem; ctx.lineWidth = 2.2; ctx.stroke();
-    ctx.translate(24, 0);
-    ctx.rotate(0.35 * side * -1 + 0.35);
-    drawLeaflet(ctx, 50, 34, colors);
-    ctx.restore();
-  }
-}
-
-// Cotilédones: as duas reservas do grão, no primeiro nó. Sem eles a planta lê
-// como muda genérica; com eles, como feijoeiro recém-emergido.
-function drawCotyledonPair(ctx, x, y, angle, scale, colors) {
-  ctx.save();
-  ctx.translate(x, y);
-  // eixo local x atravessa o caule: um cotilédone de cada lado (antes ficavam
-  // empilhados ao longo do caule e pareciam vagens na base)
-  ctx.rotate(angle + Math.PI / 2);
-  ctx.scale(scale, scale);
-  for (const side of [-1, 1]) {
-    ctx.save();
-    ctx.translate(side * 8, -4);
-    ctx.rotate(side * 0.35);
-    ctx.beginPath();
-    ctx.ellipse(side * 14, 0, 18, 11, side * 0.2, 0, Math.PI * 2);
-    const grad = ctx.createRadialGradient(side * 14, -3, 2, side * 14, 0, 18);
-    grad.addColorStop(0, '#a8d654');
-    grad.addColorStop(1, colors.cotyledon || '#709632');
-    ctx.fillStyle = grad;
-    ctx.fill();
-    ctx.strokeStyle = colors.dark;
-    ctx.lineWidth = 2;
-    ctx.stroke();
-    ctx.restore();
-  }
-  ctx.restore();
-}
-
-// Flor papilionada: estandarte grande e asas menores, em par no racemo.
-function drawFlowerCluster(ctx, x, y, angle, scale) {
-  ctx.save();
-  ctx.translate(x, y); ctx.rotate(angle); ctx.scale(scale, scale);
-  ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(16, -10);
-  ctx.strokeStyle = '#386b24'; ctx.lineWidth = 2.4; ctx.stroke();
-  ctx.translate(16, -10);
-  for (let flower = 0; flower < 2; flower++) {
-    ctx.save();
-    ctx.translate(flower * 10, flower * 5);
-    ctx.fillStyle = '#4c8235';
-    ctx.beginPath(); ctx.arc(-2, 0, 5, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#fbeaf2'; ctx.strokeStyle = '#db8fb7'; ctx.lineWidth = 1.4;
-    ctx.beginPath(); ctx.ellipse(5, -6, 10, 12, 0.2, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = '#f3cfe0';
-    ctx.beginPath(); ctx.ellipse(7, 3, 8, 5, -0.3, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-    ctx.restore();
-  }
-  ctx.restore();
-}
-
-// Vagem: pendente — pende do nó para BAIXO por um pedúnculo curto, longa e
-// estreita, levemente curva; `tilt` (radianos) só inclina para fora do caule.
-function drawPod(ctx, x, y, tilt, scale, length = 92, out = 0) {
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.scale(scale, scale);
-  // pedúnculo do racemo: sai do nó para fora do caule antes de a vagem pender
-  ctx.beginPath(); ctx.moveTo(0, 0); ctx.quadraticCurveTo(out * 0.6, -4, out, 10);
-  ctx.strokeStyle = '#2c5417'; ctx.lineWidth = 2.2; ctx.lineCap = 'round'; ctx.stroke();
-  ctx.translate(out, 10);
-  ctx.rotate(tilt);
-  const L = length;
-  ctx.beginPath();
-  ctx.moveTo(0, 0);
-  ctx.bezierCurveTo(9, L * 0.25, 10, L * 0.65, 3, L);
-  ctx.bezierCurveTo(1, L + 5, -2, L + 5, -3, L - 2);
-  ctx.bezierCurveTo(2, L * 0.65, 0, L * 0.25, -4, 0);
-  ctx.closePath();
-  const grad = ctx.createLinearGradient(-5, 0, 12, L);
-  grad.addColorStop(0, '#80c955'); grad.addColorStop(0.5, '#56a132'); grad.addColorStop(1, '#376b20');
-  ctx.fillStyle = grad; ctx.fill();
-  ctx.strokeStyle = '#234513'; ctx.lineWidth = 1.6; ctx.stroke();
-  // grãos marcando a vagem
-  ctx.fillStyle = 'rgba(160, 220, 110, .55)';
-  for (let k = 1; k <= 4; k++) {
-    const t = k / 5;
-    ctx.beginPath(); ctx.ellipse(3 + Math.sin(t * Math.PI) * 4, L * t, 2.6, 5, 0, 0, Math.PI * 2); ctx.fill();
-  }
-  ctx.restore();
-}
-
-// Caule cônico: casca escura, corpo e um realce claro deslocado à esquerda.
-function drawTaperedStem(ctx, p0, p1, p2, p3, config, growth) {
-  const steps = 32;
-  const passes = [
-    [config.colors.dark, 1, 0],
-    [config.colors.stem, 0.76, 0],
-    ['rgba(255, 255, 255, 0.38)', 0.22, -2],
-  ];
-  for (const [color, factor, shift] of passes) {
-    for (let index = 0; index < steps; index++) {
-      const t1 = (index / steps) * growth;
-      const t2 = ((index + 1) / steps) * growth;
-      const a = bezierPoint(t1, p0, p1, p2, p3);
-      const b = bezierPoint(t2, p0, p1, p2, p3);
-      ctx.beginPath();
-      ctx.moveTo(a.x + shift, a.y);
-      ctx.lineTo(b.x + shift, b.y);
-      ctx.strokeStyle = color;
-      ctx.lineWidth = lerp(config.stemBaseW * factor, config.stemTopW * factor, (t1 + t2) / 2);
-      ctx.lineCap = 'round';
-      ctx.stroke();
-    }
-  }
-}
-
-/**
- * Desenha o feijoeiro com o pé exatamente no colo informado.
- *
- * `growth` (0..1) revela o caule a partir do colo — é o crescimento da
- * cinemática, não um fade: os nós entram quando o caule chega neles.
- */
-function drawBeanPlant(ctx, {
-  collarX = 0,
-  collarY = 0,
-  scale = 1,
-  plantState = 1,
-  growth = 1,
-  alpha = 1,
-  time = 0,
-} = {}) {
-  const reveal = Math.max(0, Math.min(1, Number(growth) || 0));
-  if (reveal <= 0.001 || alpha <= 0.001) return false;
-  const config = beanPlantConfig(plantState);
-
-  ctx.save();
-  ctx.globalAlpha *= Math.max(0, Math.min(1, alpha));
-  ctx.translate(collarX, collarY);
-  ctx.scale(scale, scale);
-
-  const sway = Math.sin(time * 1.4) * 12;
-  const p0 = { x: 0, y: 0 };
-  const p1 = { x: -10, y: -config.height * 0.28 };
-  const p2 = { x: sway + 18, y: -config.height * 0.68 };
-  const p3 = { x: sway * 1.2, y: -config.height };
-
-  drawTaperedStem(ctx, p0, p1, p2, p3, config, reveal);
-
-  if (reveal > 0.06) {
-    const cotyledon = bezierPoint(0.05, p0, p1, p2, p3);
-    drawCotyledonPair(
-      ctx, cotyledon.x, cotyledon.y, bezierAngle(0.05, p0, p1, p2, p3),
-      config.size * 1.1, config.colors,
-    );
-  }
-
-  for (let index = 1; index <= config.nodes; index++) {
-    const t = index / (config.nodes + 0.8);
-    if (t > reveal) break;
-    const pos = bezierPoint(t, p0, p1, p2, p3);
-    const side = index % 2 === 0 ? 1 : -1;
-    ctx.fillStyle = config.colors.dark;
-    ctx.beginPath(); ctx.arc(pos.x, pos.y, 6 * config.size, 0, Math.PI * 2); ctx.fill();
-    // primeiro nó: folhas primárias (simples, opostas); depois, trifólios alternos
-    if (index === 1 && plantState > 0) {
-      drawPrimaryLeaves(ctx, pos.x, pos.y, config.size * 0.9, config.colors);
-      continue;
-    }
-    // pecíolo sai ~35° acima da horizontal, para o lado do nó (alterno)
-    const petioleAngle = side > 0 ? -0.6 : Math.PI + 0.6;
-    drawTrifoliate(ctx, pos.x, pos.y, petioleAngle, config.size * (0.85 + t * 0.3), config.colors, config.droop, side);
-    if (!config.flowers || index < 2) continue;
-    // racemo axilar: flores no lado oposto ao pecíolo, vagens pendentes abaixo
-    const flowerAngle = side > 0 ? Math.PI + 0.9 : -0.9;
-    if (plantState === 1 && index % 2 === 0) {
-      drawFlowerCluster(ctx, pos.x, pos.y, flowerAngle, config.size * 1.1);
-      drawPod(ctx, pos.x, pos.y + 4, side * 0.12, config.size, 92, -side * 30);
-    } else if (plantState === 2) {
-      drawFlowerCluster(ctx, pos.x, pos.y, flowerAngle, config.size * 1.15);
-      drawPod(ctx, pos.x, pos.y + 4, side * 0.1, config.size * 1.05, 92, -side * 30);
-      if (index > 2) drawPod(ctx, pos.x, pos.y + 6, side * 0.32, config.size * 0.95, 84, -side * 44);
-    }
-  }
-
-  // ápice: trifólio jovem ainda se abrindo, voltado para cima
-  if (reveal >= 0.999) {
-    drawTrifoliate(
-      ctx, p3.x, p3.y, -Math.PI / 2 + 0.35,
-      config.size * 0.75, config.colors, 0, 1,
-    );
-  }
-
-  ctx.restore();
-  return true;
-}
-Object.assign(__exports, { BEAN_PLANT_LABEL, BEAN_PLANT_CONFIG, plantStateFromScore, beanPlantConfig, beanPlantHeight, drawBeanPlant });
 },
 "src/render/root-architecture.js": (__exports, __require) => {
 // ARQUITETURA RADICULAR — crescida, não carimbada
@@ -60893,7 +60923,12 @@ function createPhysicsVfxDirector({ particles = physicsParticles } = {}) {
 
   // `seconds` e a duracao de UM pulso; `pulses` subidas encadeadas, cada uma
   // com outra paleta — a comemoracao dura ~pulses × seconds.
-  function rootWave(path, seconds = .9, { pulses = 3, view = null } = {}) {
+  // `stem`: funcao que devolve o caminho do caule (colo → ponta ja crescida)
+  // no instante da chamada, ou []. O 1º pulso para no colo (o caule ainda nao
+  // nasceu); os seguintes continuam pelo caule ate onde ele cresceu, e o
+  // fechamento do ultimo estoura na copa, no ceu — a energia da rizosfera
+  // subindo da raiz a parte aerea.
+  function rootWave(path, seconds = .9, { pulses = 3, view = null, stem = null } = {}) {
     const main = Array.isArray(path) ? path : path?.main;
     if (!main?.length) return;
     const branches = Array.isArray(path) ? [] : (path.branches || []);
@@ -60972,18 +61007,47 @@ function createPhysicsVfxDirector({ particles = physicsParticles } = {}) {
           particles.sparks(midPt.x, midPt.y, 6, pick(theme(pal)), { speed: [70, 160] });
         });
       }
-      // fechamento no colo: coroa de arcos e o fogo do colo (o maior no ultimo pulso)
+      // no colo: coroa de arcos; depois, se o caule ja nasceu, o pulso
+      // continua por ele (mesma velocidade) e o fogo de fechamento nasce na
+      // ponta que ja cresceu — na copa, no ultimo pulso
       schedule(travel, () => {
         for (let j = 0; j < 5; j++) {
           const ang = -Math.PI / 2 + (j - 2) * .5;
           particles.arcs({ x: top.x, y: top.y }, { x: top.x + Math.cos(ang) * rand(30, 50), y: top.y + Math.sin(ang) * rand(30, 50) }, 1, WHITE, { life: .2, width: 1.4, jitter: 8 });
         }
-        particles.fireworks(top.x, top.y - 8, theme(pal), { scale: last ? 1.15 : .8, shape: last ? 'chrys' : null, generations: last ? 3 : 2, seeds: last ? 3 : 1, palettes: ALL_THEMES });
-        if (last) {
-          schedule(.35, () => particles.fireworks(top.x - 40, top.y - 20, theme(pal), { scale: .7, shape: 'willow', generations: 2, seeds: 1, palettes: ALL_THEMES }));
-          schedule(.6, () => particles.fireworks(top.x + 44, top.y - 16, theme(pal), { scale: .7, shape: 'spiral', generations: 2, seeds: 1, palettes: ALL_THEMES }));
+        particles.spores(top.x, top.y, 10, pal.flow, { speed: 60, life: 2.6, drift: -70, stick: false, spread: 14, radius: [1, 1.9] });
+        const stemPts = typeof stem === 'function' ? stem() : null;
+        const climb = Array.isArray(stemPts) && stemPts.length >= 2 ? densify(stemPts, 8) : null;
+        if (!climb) {
+          particles.fireworks(top.x, top.y - 8, theme(pal), { scale: last ? 1.15 : .8, shape: last ? 'chrys' : null, generations: last ? 3 : 2, seeds: last ? 3 : 1, palettes: ALL_THEMES });
+          return;
         }
-        particles.spores(top.x, top.y, 14, pal.flow, { speed: 60, life: 2.6, drift: -70, stick: false, spread: 14, radius: [1, 1.9] });
+        let slen = 0;
+        for (let i = 1; i < climb.length; i++) slen += Math.hypot(climb[i].x - climb[i - 1].x, climb[i].y - climb[i - 1].y);
+        const sTravel = Math.max(.25, slen / v);
+        particles.flow(climb, 26, pal.flow, { speed: [v * .94, v * 1.06], radius: [1.4, 2.4], amp: 4, life: sTravel + .6 });
+        particles.flow(climb, 10, pal.flow2, { speed: [v * .88, v], radius: [1.2, 2], amp: 5, life: sTravel + .6 });
+        const n = climb.length;
+        for (let i = 0; i < n; i += 2) {
+          const u = i / Math.max(1, n - 1), pt = climb[i], side = (i / 2) % 2 ? 1 : -1;
+          schedule(u * sTravel, () => {
+            // arcos mais finos e curtos pelo caule
+            const ang = side > 0 ? rand(-.9, .5) : Math.PI - rand(-.9, .5), d = rand(18, 40);
+            particles.arcs({ x: pt.x + side * 5, y: pt.y }, { x: pt.x + side * 5 + Math.cos(ang) * d, y: pt.y + Math.sin(ang) * d }, 1, i % 6 ? pal.arc : WHITE, { life: .14, width: 1, jitter: 5 });
+            if (i % 4 === 2) particles.spores(pt.x, pt.y, 1, pick(theme(pal)), { speed: 25, life: 1.8, drift: -50, stick: false, spread: 8, radius: [.8, 1.4] });
+          });
+        }
+        // um fogo medio a meio caule e o fechamento na ponta
+        const midPt = climb[Math.floor(n * .5)], tipPt = climb[n - 1];
+        schedule(sTravel * .5, () => particles.fireworks(midPt.x, midPt.y, theme(pal), { scale: .7, generations: 2, seeds: 1, palettes: ALL_THEMES }));
+        schedule(sTravel, () => {
+          particles.fireworks(tipPt.x, tipPt.y - 10, theme(pal), { scale: last ? 1.2 : .85, shape: last ? 'chrys' : null, generations: last ? 3 : 2, seeds: last ? 3 : 1, palettes: ALL_THEMES });
+          if (last) {
+            schedule(.35, () => particles.fireworks(tipPt.x - 70, tipPt.y - 30, theme(pal), { scale: .75, shape: 'willow', generations: 2, seeds: 1, palettes: ALL_THEMES }));
+            schedule(.6, () => particles.fireworks(tipPt.x + 76, tipPt.y - 24, theme(pal), { scale: .75, shape: 'spiral', generations: 2, seeds: 1, palettes: ALL_THEMES }));
+            schedule(.9, () => particles.fireworks(tipPt.x, tipPt.y - 90, theme(pal), { scale: .9, shape: 'halo', generations: 2, seeds: 1, palettes: ALL_THEMES }));
+          }
+        });
       });
     };
 

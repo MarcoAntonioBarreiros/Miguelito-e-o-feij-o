@@ -296,6 +296,29 @@ function drawTaperedStem(ctx, p0, p1, p2, p3, config, growth) {
 }
 
 /**
+ * Caminho do caule em coordenadas de mundo, do colo até onde o caule já
+ * cresceu (`growth`), com a mesma Bézier e o mesmo balanço de `drawBeanPlant`
+ * — para efeitos que sobem pela planta (o pulso da comemoração) seguirem
+ * exatamente o caule desenhado. Devolve [] enquanto o caule não nasceu.
+ */
+export function beanPlantStemPath({ collarX = 0, collarY = 0, scale = 1, plantState = 1, growth = 1, time = 0, samples = 24 } = {}) {
+  const reveal = Math.max(0, Math.min(1, Number(growth) || 0));
+  if (reveal <= 0.02) return [];
+  const config = beanPlantConfig(plantState);
+  const sway = Math.sin(time * 1.4) * 12;
+  const p0 = { x: 0, y: 0 };
+  const p1 = { x: -10, y: -config.height * 0.28 };
+  const p2 = { x: sway + 18, y: -config.height * 0.68 };
+  const p3 = { x: sway * 1.2, y: -config.height };
+  const out = [];
+  for (let i = 0; i <= samples; i++) {
+    const q = bezierPoint((i / samples) * reveal, p0, p1, p2, p3);
+    out.push({ x: collarX + q.x * scale, y: collarY + q.y * scale });
+  }
+  return out;
+}
+
+/**
  * Desenha o feijoeiro com o pé exatamente no colo informado.
  *
  * `growth` (0..1) revela o caule a partir do colo — é o crescimento da
