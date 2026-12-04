@@ -6,7 +6,7 @@ import { getNitrogenAvailability } from './nitrogen-availability.js';
 import { sameRootSystem } from './azospirillum-nitrogen.js';
 import {
   BRANCH_WIDTH, ROOT_SWAY_MAX, RUNTIME_TARGET_STEP_SPACING, RUNTIME_MIN_STEPS, RUNTIME_MAX_STEPS,
-  topPoint, runtimeStepCount, layoutRuntimeLadder,
+  topPoint, runtimeStepCount, layoutRuntimeLadder, TOWER_WALL_CLEARANCE,
 } from './azospirillum-ladder-geometry.js';
 import { synchronizeWorldBounds } from './world-bounds.js';
 import { fxLanded } from '../game-audio.js';
@@ -354,8 +354,13 @@ export function generateAzospirillumRootLadders({
     const dynamicGeometry = dynamicOptional
       ? buildDynamicOptionalSteps(host, destination, id)
       : null;
+    // Torre: a escada para em `ladderCapacity` (abaixo do bloco), afastada da
+    // parede para a corrida do salto duplo; a capacidade veio da fisica.
+    const towerOptions = gateLive && request.tower && Number.isFinite(request.ladderCapacity)
+      ? { capacity: request.ladderCapacity, wallClearance: TOWER_WALL_CLEARANCE }
+      : null;
     const liveLayout = gateLive
-      ? layoutRuntimeLadder(host, destination, host.y - destination.y, null)
+      ? layoutRuntimeLadder(host, destination, host.y - destination.y, null, towerOptions || {})
       : null;
     const stepCount = dynamicGeometry?.steps.length ?? liveLayout?.steps.length ?? legacyStepCount;
     const start = dynamicGeometry?.start ?? liveLayout?.start ?? topPoint(host, host.x + host.w / 2);
@@ -428,6 +433,8 @@ export function generateAzospirillumRootLadders({
         capacityReach: liveLayout.capacityReach,
         anchoredToColony: false,
         reachedDestination: false,
+        tower: Boolean(towerOptions),
+        ladderCapacity: towerOptions?.capacity ?? null,
       });
     }
     ladder.steps = dynamicGeometry?.steps
@@ -1047,7 +1054,11 @@ export function createAzospirillumRootGrowth({ state, entities, inoculants }) {
       ladder.capacityEndY += shift;
       for (const step of ladder.steps) { step.y += shift; if (step.collider) step.collider.y = step.y; }
     }
-    if (ladder.destination) {
+    if (ladder.destination && ladder.tower) {
+      // torre: a capacidade e a da escada, nao o topo do bloco
+      ladder.capacityReach = ladder.ladderCapacity;
+      ladder.capacityEndY = ladder.startY - ladder.capacityReach;
+    } else if (ladder.destination) {
       ladder.capacityEndY = ladder.destination.y - 6;
       ladder.capacityReach = ladder.startY - ladder.capacityEndY;
     }
@@ -1062,7 +1073,8 @@ export function createAzospirillumRootGrowth({ state, entities, inoculants }) {
     // nenhum degrau nascido ainda, o pe passa a `colony.x` — mesma geometria
     // da prova da fase 3 (inclina ate o topo do bloco, sem encostar na parede).
     if (ladder.gateLive && colony && !ladder.anchoredToColony && ladder.progress === 0) {
-      const layout = layoutRuntimeLadder(ladder.host, ladder.destination, ladder.capacityReach, colony.x);
+      const layout = layoutRuntimeLadder(ladder.host, ladder.destination, ladder.host.y - ladder.destination.y, colony.x,
+        ladder.tower ? { capacity: ladder.ladderCapacity, wallClearance: TOWER_WALL_CLEARANCE } : {});
       ladder.startX = layout.start.x;
       ladder.startY = layout.start.y;
       ladder.capacityEndX = layout.end.x;
@@ -1173,6 +1185,12 @@ export function createAzospirillumRootGrowth({ state, entities, inoculants }) {
       state.player.hope += 3.2;
       entities?.burst?.(ladder.endX, ladder.endY, '#d7ba7d', 34, 140);
       narrate(state, 'azo.ladder-ready');
+    }
+    // Torre: a raiz chegou ao maximo; o que falta e o salto duplo (uma vez
+    // por campanha — e a licao do endgame).
+    if (ladder.tower && reachedTop && !ladder.towerAnnounced) {
+      ladder.towerAnnounced = true;
+      narrate(state, 'azo.tower-ready');
     }
     // chegou ao bloco-destino: compartilham o sistema radicular (uma vez)
     if (ladder.destination && !ladder.linkedDestination && reachedTop) {
@@ -1289,8 +1307,10 @@ export function createAzospirillumRootGrowth({ state, entities, inoculants }) {
   // do bloco), proporcional ao estoque de N ate MANDATORY_STOCK_FOR_TARGET —
   // o portao repete a licao da fase 3, qualquer que seja a altura dele.
   // Opcional: curva global (STOCK_FOR_FULL_REACH), limitada pela capacidade.
+  // Torre: curva global (STOCK_FOR_FULL_REACH): a escada so chega a
+  // capacidade (= alcance maximo) com N cheio — e o salto duplo faz o resto.
   function liveTargetReach(ladder) {
-    if (ladder.mandatoryChallenge || ladder.gateLive) {
+    if ((ladder.mandatoryChallenge || ladder.gateLive) && !ladder.tower) {
       const supply = clamp(nitrogenStock(ladder.host) / MANDATORY_STOCK_FOR_TARGET, 0, 1);
       return clamp(RUNTIME_MIN_REACH + supply * (ladder.capacityReach - RUNTIME_MIN_REACH), 0, ladder.capacityReach);
     }

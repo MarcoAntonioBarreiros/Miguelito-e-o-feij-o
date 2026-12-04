@@ -18,6 +18,11 @@
 //   dashTunnel      tunel baixo com vao: anda -> Dash/propulsor -> anda - 2 chunks
 //   phosphateTunnel tunel bloqueado por cristal (com ou sem vao) - 2 chunks
 //   bridge          vao largo da ponte de micorriza (ja existia na fase 10)
+// Etapa 4:
+//   tower           degrau de 380-460 px: escada de Azospirillum no alcance
+//                   maximo (N cheio) E salto duplo do ultimo degrau. Sempre 1
+//                   por fase (decisao de 4/dez/2026): e onde o salto duplo
+//                   ensinado na fase 3 e cobrado.
 
 import { createRandom } from './random.js';
 import { PHASE_VERTICAL_ENVELOPE } from './phase-vertical-plan.js';
@@ -31,12 +36,22 @@ export const DIRECTOR_ROOMS = Object.freeze({
   dashTunnel: Object.freeze({ chunks: 2, gateKind: null, ability: 'dash', max: 2, weight: 1.0 }),
   phosphateTunnel: Object.freeze({ chunks: 2, gateKind: null, ability: 'phosphateSolubilization', max: 2, weight: 1.1 }),
   bridge: Object.freeze({ chunks: 1, gateKind: 'mycorrhizaBridge', max: 1, weight: .7 }),
+  tower: Object.freeze({ chunks: 1, gateKind: 'azospirillumAscent', ability: 'doubleJump', max: 1, weight: .9, tower: true }),
 });
 
 // Alturas medias usadas so para o diretor decidir se ha espaco (a altura real
 // sai do gerador, que confere de novo).
 const ASCENT_AVG = 285;
 const ASCENT_MAX = 330;
+const TOWER_AVG = 430;
+const TOWER_MAX = 460;
+// Alturas MINIMAS que o gerador aceita (abaixo disso a sala vira chunk comum):
+// e com elas que a torre e escolhida, nao com as maximas.
+const ASCENT_MIN = 240;
+const TOWER_MIN = 380;
+// A altura estimada da entrada da sala erra por dezenas de px em relacao a
+// geometria real: a torre escolhe uma subida com esta folga a mais.
+const TOWER_HEADROOM_SLACK = 130;
 const DROP_MAX = 260;
 const LIGHT_MARGIN = 60;
 const FIRST_ROOM_CHUNK = 6;
@@ -141,17 +156,22 @@ export function createPhaseRecipe({
     for (let k = 0; k < room.chunks; k++) if (blocked(logic[at + k]) || reserved.has(at + k)) return false;
     // o chunk de depois tambem e autoral no portao da FBN e nos tuneis
     if (kind === 'ascent' && level - ASCENT_MAX < envelope.top + LIGHT_MARGIN) return false;
+    if (kind === 'tower' && level - TOWER_MAX < envelope.top + LIGHT_MARGIN) return false;
     if (kind === 'drop' && level + DROP_MAX > envelope.bottom - 40) return false;
     return true;
   };
 
   const place = (kind, at) => {
     const room = DIRECTOR_ROOMS[kind];
-    const entry = { kind, chunkIndex: at, chunks: room.chunks, gateKind: room.gateKind, id: `${kind}-${at}` };
+    // `level`: altura estimada da ENTRADA da sala (a torre e escolhida depois
+    // pela sala com mais pe-direito)
+    const entry = { kind, chunkIndex: at, chunks: room.chunks, gateKind: room.gateKind, id: `${kind}-${at}`, level };
+    if (room.tower) entry.tower = true;
     rooms.push(entry);
     used[kind] = (used[kind] || 0) + 1;
     last = kind;
     if (kind === 'ascent') level -= ASCENT_AVG;
+    if (kind === 'tower') level -= TOWER_AVG;
     if (kind === 'drop') level += 215;
     return entry;
   };
@@ -207,7 +227,9 @@ export function createPhaseRecipe({
         continue;
       }
     }
-    const options = available.filter(kind => fits(kind, cursor));
+    // a torre nao entra no sorteio: ela e escolhida DEPOIS, convertendo uma
+    // subida, para nao mexer no sorteio das outras salas
+    const options = available.filter(kind => !DIRECTOR_ROOMS[kind].tower && fits(kind, cursor));
     if (!options.length) { cursor++; continue; }
     const weights = options.map(kind => {
       let w = DIRECTOR_ROOMS[kind].weight;
@@ -259,6 +281,52 @@ export function createPhaseRecipe({
     swap.chunks = DIRECTOR_ROOMS[kind].chunks;
     swap.gateKind = null;
     swap.id = `${kind}-${swap.chunkIndex}`;
+  }
+
+  // TORRE (Etapa 4): sempre 1 por fase. Nao entra no sorteio — uma subida ja
+  // sorteada vira torre (mesmo portao, mesmo chunk), para o resto da receita
+  // nao mudar. Escolha: a subida com pe-direito para TOWER_MAX (nivel mais
+  // baixo na entrada), preferindo as fora de combo; sem nenhuma com
+  // pe-direito, a mais baixa que houver. A altura real quem decide e o
+  // gerador, que confere de novo e volta a chunk comum se nao couber.
+  if (available.includes('tower') && !rooms.some(r => r.kind === 'tower')) {
+    const ascents = rooms.filter(r => r.kind === 'ascent').sort((a, b) => b.level - a.level);
+    const ceiling = envelope.top + LIGHT_MARGIN + TOWER_HEADROOM_SLACK;
+    // a torre sobe TOWER_AVG - ASCENT_AVG a mais que a subida que substitui:
+    // as subidas DEPOIS dela precisam continuar com pe-direito
+    const extra = TOWER_AVG - ASCENT_AVG;
+    const roomy = ascents.filter(r => (
+      r.level - TOWER_MIN >= ceiling
+      && rooms.every(other => other.kind !== 'ascent' || other.chunkIndex <= r.chunkIndex
+        || other.level - extra - ASCENT_MIN >= ceiling)
+    ));
+    const swap = roomy.find(r => !r.comboId) || roomy[0] || ascents[0];
+    if (swap) {
+      used.ascent -= 1;
+      used.tower = (used.tower || 0) + 1;
+      swap.swappedFrom = swap.kind;
+      swap.kind = 'tower';
+      swap.tower = true;
+      swap.id = `tower-${swap.chunkIndex}`;
+      // Sem candidata com pe-direito para tudo (fallback `ascents[0]`): as
+      // subidas DEPOIS da torre que perderam o pe-direito saem da receita
+      // (viram ligacao), em vez de ficar na receita e serem puladas pelo
+      // gerador — a torre vale mais que uma subida comum.
+      for (const other of [...rooms]) {
+        if (other.kind !== 'ascent' || other.chunkIndex <= swap.chunkIndex) continue;
+        if (other.level - extra - ASCENT_MIN >= ceiling) continue;
+        rooms.splice(rooms.indexOf(other), 1);
+        used.ascent -= 1;
+        for (const combo of [...combos]) {
+          combo.rooms = combo.rooms.filter(id => id !== other.id);
+          // combo com uma sala so nao e combo
+          if (combo.rooms.length < 2) {
+            for (const r of rooms) if (r.comboId === combo.id) delete r.comboId;
+            combos.splice(combos.indexOf(combo), 1);
+          }
+        }
+      }
+    }
   }
 
   // FOCOS DE PATOGENO (Etapa 3): uma raiz ja infectada em blocos de ligacao,

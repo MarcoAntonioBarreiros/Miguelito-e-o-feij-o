@@ -11,6 +11,9 @@ export const ROOT_SWAY_MAX = 74;
 // Degrau nunca encosta na parede do bloco-destino: o jogador precisa de chao
 // livre antes do bloco para saltar por cima da borda dele.
 export const DESTINATION_WALL_CLEARANCE = 8;
+// Torre do diretor: degraus bem afastados da parede do bloco, para a corrida
+// do salto duplo que sai do ultimo degrau (tower-room valida com a fisica).
+export const TOWER_WALL_CLEARANCE = 130;
 
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -32,17 +35,26 @@ export function runtimeStepCount(reach) {
 // hospedeiro) e sobe ate `end` (topo do destino, ou um ponto reto acima).
 // Com `destination`, os degraus que invadiriam a parede do bloco sao
 // empurrados para a esquerda (DESTINATION_WALL_CLEARANCE).
-export function layoutRuntimeLadder(host, destination, reach, originX = null) {
+// `capacity` (torre do diretor): a escada para ABAIXO do topo do bloco, a essa
+// altura acima do hospedeiro, inclinada para o bloco sem encostar na parede —
+// do ultimo degrau ao bloco e salto duplo, nao escada. `wallClearance` afasta
+// os degraus da parede (a torre precisa de corrida antes do salto duplo).
+export function layoutRuntimeLadder(host, destination, reach, originX = null, { capacity = null, wallClearance = DESTINATION_WALL_CLEARANCE } = {}) {
   const start = topPoint(host, Number.isFinite(originX) ? originX : host.x + host.w / 2);
+  const maxCenterX = destination
+    ? destination.x - wallClearance - BRANCH_WIDTH / 2
+    : Infinity;
+  const towerCapacity = destination && Number.isFinite(capacity) && capacity < start.y - (destination.y - 6)
+    ? capacity
+    : null;
   const end = destination
-    ? topPoint(destination, start.x)
+    ? (towerCapacity
+      ? { x: Math.min(topPoint(destination, start.x).x, maxCenterX), y: start.y - towerCapacity }
+      : topPoint(destination, start.x))
     : { x: start.x, y: host.y - reach };
   const stepCount = runtimeStepCount(start.y - end.y);
   const swayDirection = Math.sign(end.x - start.x || 1);
   const sway = swayDirection * Math.min(ROOT_SWAY_MAX, 18 + Math.abs(end.x - start.x) * .2);
-  const maxCenterX = destination
-    ? destination.x - DESTINATION_WALL_CLEARANCE - BRANCH_WIDTH / 2
-    : Infinity;
   const steps = Array.from({ length: stepCount }, (_, index) => {
     const t = (index + 1) / (stepCount + 1);
     const centerX = Math.min(lerp(start.x, end.x, t) + Math.sin(t * Math.PI) * sway, maxCenterX);

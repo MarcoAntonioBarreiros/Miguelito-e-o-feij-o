@@ -1165,7 +1165,7 @@ html.tutorial-open .phase-lab-toggle, html.tutorial-open .phase-lab { display: n
   </div>
 
   <script>
-window.__BEANS_BUILD__ = {"commit":"f001ac9","subject":"Portões de subida do diretor com escada viva: a raiz lateral responde ao","builtAt":"2026-12-04 18:49"};
+window.__BEANS_BUILD__ = {"commit":"4abdf00","subject":"Abastecimento dos portões do diretor: reserva de nuvem + dica, sem fallb","builtAt":"2026-12-04 19:45"};
 (() => {
 'use strict';
 const __modules = {
@@ -2380,6 +2380,9 @@ function prepareLevel() {
         requiredReach: gate.rise,
         accessStyle: 'phase-ascent-gate',
         ascentGateId: gate.id,
+        // torre: a escada para em `ladderCapacity`; o resto e salto duplo
+        tower: Boolean(gate.tower),
+        ladderCapacity: gate.ladderCapacity ?? null,
       },
     ];
   }
@@ -4602,6 +4605,7 @@ Object.assign(__exports, { BEAN_PLANT_LABEL, BEAN_PLANT_CONFIG, plantStateFromSc
 const { createRandom } = __require("src/procgen/random.js");
 const { AZO_ASCENT_RISE_RANGE, createPhaseVerticalPlan, MYCORRHIZA_BRIDGE_GAP_RANGE, MYCORRHIZA_BRIDGE_MAX_DELTA, NITROGEN_GATE_LANDING_GAP_RANGE, NITROGEN_GATE_TARGET_WIDTH_RANGE, plannedRouteGates, ROUTE_GATE_KINDS, validatePhaseVerticalPlan, verticalBandAt } = __require("src/procgen/phase-vertical-plan.js");
 const { generateLogicGraph } = __require("src/procgen/logic.js");
+const { TOWER_RISE_RANGE, solveTowerLadderCapacity } = __require("src/procgen/tower-room.js");
 const { createPhaseRecipe, directorBand } = __require("src/procgen/phase-director.js");
 const { generatePrimitives } = __require("src/procgen/primitives.js");
 const { generateGeometry } = __require("src/procgen/geometry.js");
@@ -4749,6 +4753,11 @@ function buildAscentGatePlatform(previous, gate, rnd, index, band) {
   const [minimumRise, maximumRise] = gate.riseRange;
   const ceiling = (band ? band.floorLimit : 235) + ASCENT_GATE_CEILING_MARGIN;
   const available = previous.y - ceiling;
+  // Torre sem pe-direito vira subida comum (o portao continua; so a torre se
+  // perde), para nao gastar o chunk nem o sorteio.
+  if (gate.tower && available < minimumRise) {
+    return buildAscentGatePlatform(previous, { ...gate, tower: false, riseRange: AZO_ASCENT_RISE_RANGE }, rnd, index, band);
+  }
   // Sem altura para o degrau, não há portão: o chunk volta a ser um chunk
   // comum. Um portão que não sobe o bastante seria saltável — e aí a escada
   // vira decoração.
@@ -4760,7 +4769,7 @@ function buildAscentGatePlatform(previous, gate, rnd, index, band) {
   ));
   const gap = Math.round(lerp(ASCENT_GATE_GAP_RANGE[0], ASCENT_GATE_GAP_RANGE[1], rnd()));
   const width = Math.round(lerp(ASCENT_GATE_WIDTH_RANGE[0], ASCENT_GATE_WIDTH_RANGE[1], rnd()));
-  return {
+  const platform = {
     x: previous.x + previous.w + gap,
     y: previous.y - rise,
     w: width,
@@ -4773,6 +4782,19 @@ function buildAscentGatePlatform(previous, gate, rnd, index, band) {
     ascentGateMechanic: gate.mechanic,
     verticalZoneId: gate.zoneId,
   };
+  if (gate.tower) {
+    // Torre: a escada para abaixo do bloco e o resto e salto duplo. A
+    // capacidade sai da fisica (tower-room); sem capacidade valida nao ha
+    // torre, e o chunk volta a ser comum — nunca um degrau que ninguem sobe.
+    const host = { ...previous, w: Math.max(previous.w, ROUTE_GATE_HOST_MIN_WIDTH) };
+    const capacity = solveTowerLadderCapacity(host, platform);
+    if (capacity === null) {
+      return buildAscentGatePlatform(previous, { ...gate, tower: false, riseRange: AZO_ASCENT_RISE_RANGE }, rnd, index, band);
+    }
+    platform.ascentGateTower = true;
+    platform.ascentGateLadderCapacity = capacity;
+  }
+  return platform;
 }
 
 // A ponte de hifas atravessa o vão na horizontal, então o desnível tem de ser
@@ -5226,7 +5248,7 @@ function generateLevel(seedString, {
     for (const room of recipe?.rooms || []) {
       if (!room.gateKind) continue;
       const params = room.gateKind === 'azospirillumAscent'
-        ? { riseRange: AZO_ASCENT_RISE_RANGE }
+        ? (room.tower ? { riseRange: TOWER_RISE_RANGE, tower: true } : { riseRange: AZO_ASCENT_RISE_RANGE })
         : room.gateKind === 'mycorrhizaBridge'
           ? { gapRange: MYCORRHIZA_BRIDGE_GAP_RANGE, maximumVerticalDelta: MYCORRHIZA_BRIDGE_MAX_DELTA }
           : { landingGapRange: NITROGEN_GATE_LANDING_GAP_RANGE, targetWidthRange: NITROGEN_GATE_TARGET_WIDTH_RANGE };
@@ -5422,6 +5444,8 @@ function generateLevel(seedString, {
           mechanic: gateRequest.mechanic,
           rise: gatePlatform.ascentGateRise ?? 0,
           gap: Math.round(gatePlatform.x - (prevPlatform.x + prevPlatform.w)),
+          tower: Boolean(gatePlatform.ascentGateTower),
+          ladderCapacity: gatePlatform.ascentGateLadderCapacity ?? null,
           host: prevPlatform,
           destination: gatePlatform,
           hostLogicIndex: prevPlatform.logicIndex,
@@ -8204,498 +8228,156 @@ function validateCampaignManifest({
 }
 Object.assign(__exports, { ECOLOGY_ROAMING_TYPES, PATHOGEN_SYSTEMS, CAMPAIGN_UNLOCKS, TUTORIAL_MODES, PRESENTATION_POLICIES, SEGMENT_KINDS, DERIVED_TRIGGER_BEHAVIORS, MVP_EXCLUDED_PATHOGENS, RALSTONIA_DEFAULTS, NITROGEN_ROOT_DEFAULTS, AZOSPIRILLUM_ROOT_LADDER_DEFAULTS, AZOSPIRILLUM_NITROGEN_DEFAULTS, NITROGEN_AVAILABILITY_DEFAULTS, MYCORRHIZA_BRIDGE_DEFAULTS, OPPORTUNISTIC_FUNGUS_DEFAULTS, PSEUDOMONAS_IRON_CONTROL_DEFAULTS, MELOIDOGYNE_DEFAULTS, PHOSPHATE_SOLUBILIZATION_DEFAULTS, PRESENTATION_TRIGGER_CHAINS, FINAL_TEST_KEYS, tutorialPacing, campaignManifest, getActiveCampaignManifest, setPhaseManifestOverride, hasPhaseManifestOverride, clearPhaseManifestOverride, getPhaseManifest, getSegmentAt, getTutorialModeAt, getPresentationById, getPresentationForTrigger, getRoamingDebutsAt, getOrganismDebutPhase, getProceduralPoolAt, getPathogensAt, getPathogenStartChunk, getPersistentUnlocksBeforePhase, getAvailableUnlocksAt, getRequiredPracticeAbilityAt, getTetheredDebutsAt, globalPresentationOrder, validateFirstEncounterProximity, validateCampaignManifest });
 },
-"src/procgen/phase-director.js": (__exports, __require) => {
-// Diretor de salas (fase 10 em diante)
-// ====================================
+"src/procgen/tower-room.js": (__exports, __require) => {
+// Sala TORRE do diretor (fase 10+): subida que exige a raiz lateral do
+// Azospirillum NO ALCANCE MAXIMO (N cheio) E salto duplo do ultimo degrau.
 //
-// A fase deixa de ser "rota primeiro, desafios encaixados depois". O diretor
-// decide ANTES da geometria uma receita: em que chunk entra cada sala, e entre
-// elas trechos curtos de ligacao. O gerador constroi cada sala como geometria
-// autoral (como os portoes) e o resto do chunk segue o pipeline de sempre.
+// Decisao (Marco, 4/dez/2026): sempre 1 por fase. A fase 3 ensina o salto
+// duplo mas nao o cobra na prova; e aqui, no endgame, que ele e cobrado — e
+// junto com a sinergia Rhizobium + Azospirillum que leva a escada ao topo.
 //
-// Por que: no plano vertical antigo a altura vinha do COMPRIMENTO das zonas
-// (subidas e descidas lentas por 8-15 blocos), e a fase ficava repetitiva.
-// Aqui o desnivel fica concentrado dentro das salas (subida de escada, queda
-// forte) e as ligacoes sao curtas e quase planas, com relevo local.
-//
-// Salas da Etapa 1:
-//   ascent          degrau de 240-330 px aberto pela escada de Azospirillum
-//   drop            queda forte num passo so (170-260 px)
-//   nitrogenGate    trio da FBN (raiz que so o nodulo completa) - 2 chunks
-//   dashTunnel      tunel baixo com vao: anda -> Dash/propulsor -> anda - 2 chunks
-//   phosphateTunnel tunel bloqueado por cristal (com ou sem vao) - 2 chunks
-//   bridge          vao largo da ponte de micorriza (ja existia na fase 10)
-const { createRandom } = __require("src/procgen/random.js");
-const { PHASE_VERTICAL_ENVELOPE } = __require("src/procgen/phase-vertical-plan.js");
-const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+// Geometria: o bloco fica `rise` acima do hospedeiro (TOWER_RISE_RANGE, acima
+// do alcance maximo da escada, 340 px); a escada viva para em `capacity`
+// (<= 340) e do ultimo degrau um salto duplo pousa no bloco. Quem decide a
+// capacidade e a FISICA (validateChunk, a mesma da prova da fase 3):
+//   - salto duplo do ultimo degrau pousa no bloco em tres timings;
+//   - salto simples do ultimo degrau NAO pousa (senao o duplo nao e exigido);
+// validado nos dois extremos do hospedeiro (a escada nasce em colony.x).
+const { validateChunk } = __require("src/procgen/agents.js");
+const { layoutRuntimeLadder, stepRect, TOWER_WALL_CLEARANCE } = __require("src/procgen/azospirillum-ladder-geometry.js");
+const TOWER_RISE_RANGE = Object.freeze([380, 460]);
+// Alcance maximo da raiz lateral viva (azospirillum-root-growth RUNTIME_MAX_REACH).
+const TOWER_LADDER_MAX_CAPACITY = 340;
+const TOWER_LADDER_MIN_CAPACITY = 200;
+const CAPACITY_STEP = 8;
 
-const DIRECTOR_ROOMS = Object.freeze({
-  ascent: Object.freeze({ chunks: 1, gateKind: 'azospirillumAscent', max: 3, weight: 1.2 }),
-  drop: Object.freeze({ chunks: 1, gateKind: null, max: 3, weight: 1.0 }),
-  nitrogenGate: Object.freeze({ chunks: 2, gateKind: 'nitrogenRootGate', max: 2, weight: 1.0 }),
-  dashTunnel: Object.freeze({ chunks: 2, gateKind: null, ability: 'dash', max: 2, weight: 1.0 }),
-  phosphateTunnel: Object.freeze({ chunks: 2, gateKind: null, ability: 'phosphateSolubilization', max: 2, weight: 1.1 }),
-  bridge: Object.freeze({ chunks: 1, gateKind: 'mycorrhizaBridge', max: 1, weight: .7 }),
-});
+const SINGLE_JUMP = Object.freeze({ id: 'running-jump', requires: [] });
+const DOUBLE_JUMP = Object.freeze({ id: 'running-double-jump-late', requires: ['doubleJump'] });
+const AGENTS = Object.freeze(['normal', 'conservative', 'error-late']);
 
-// Alturas medias usadas so para o diretor decidir se ha espaco (a altura real
-// sai do gerador, que confere de novo).
-const ASCENT_AVG = 285;
-const ASCENT_MAX = 330;
-const DROP_MAX = 260;
-const LIGHT_MARGIN = 60;
-const FIRST_ROOM_CHUNK = 6;
-const CONNECTOR_RANGE = Object.freeze([2, 3]);
-// Relevo das ligacoes, relativo a saida da ultima sala (negativo sobe)
-const CONNECTOR_OFFSET = Object.freeze([-80, 50]);
+function topStep(host, destination, capacity, originX) {
+  const layout = layoutRuntimeLadder(host, destination, host.y - destination.y, originX, {
+    capacity, wallClearance: TOWER_WALL_CLEARANCE,
+  });
+  if (!layout.steps.length) return null;
+  return stepRect(layout.steps[layout.steps.length - 1]);
+}
 
-// COMBOS: salas encadeadas com 1 bloco de ligacao entre elas. O segundo
-// desafio depende do primeiro (subiu a torre, nodulou e ja sobe; caiu e ja
-// entra no tunel...). No maximo 2 por fase.
-const DIRECTOR_COMBOS = Object.freeze([
-  Object.freeze({ id: 'torre', rooms: Object.freeze(['ascent', 'ascent']) }),
-  Object.freeze({ id: 'nodula-e-sobe', rooms: Object.freeze(['nitrogenGate', 'ascent']) }),
-  Object.freeze({ id: 'cai-no-tunel', rooms: Object.freeze(['drop', 'dashTunnel']) }),
-  Object.freeze({ id: 'dissolve-e-cai', rooms: Object.freeze(['phosphateTunnel', 'drop']) }),
-  Object.freeze({ id: 'ponte-e-fosfato', rooms: Object.freeze(['bridge', 'phosphateTunnel']) }),
-]);
-const MAX_COMBOS = 2;
-const COMBO_CHANCE = .45;
+// A escada com esta capacidade funciona como torre a partir de `originX`?
+function towerLadderWorksFrom(host, destination, capacity, originX) {
+  const top = topStep(host, destination, capacity, originX);
+  if (!top) return false;
+  if (!AGENTS.every(agent => validateChunk(top, destination, DOUBLE_JUMP, agent))) return false;
+  // exige o duplo: o simples nao pode bastar
+  if (validateChunk(top, destination, SINGLE_JUMP, 'normal')) return false;
+  return true;
+}
 
-// DESVIO OPCIONAL com lugar reservado: o diretor guarda uma janela sem tunel
-// nem subida (o desvio passa POR CIMA da rota e o teto do tunel sobe ate a
-// superficie). Dentro dela so salas planas ou de descida.
-const DETOUR_WINDOW_CHUNKS = 17;
-
-const DETOUR_FIRST_CHUNK = 6;
-const DETOUR_MIN_OUTSIDE = 12;
-const DETOUR_ROOMS = new Set(['nitrogenGate', 'bridge', 'drop']);
-
-function blocked(chunk) {
-  return !chunk || chunk.isSkillIntro || chunk.allyId || chunk.isCheckpoint;
+function towerLadderWorks(host, destination, capacity) {
+  return [host.x + 18, host.x + host.w - 18]
+    .every(originX => towerLadderWorksFrom(host, destination, capacity, originX));
 }
 
 /**
- * Receita da fase: lista de salas por chunk e o relevo das ligacoes.
- * `logic` e o grafo logico ja gerado (o diretor evita checkpoints/estreias).
+ * Maior capacidade da escada (de TOWER_LADDER_MAX_CAPACITY para baixo) com que
+ * a torre funciona para este par hospedeiro/bloco; null se nenhuma serve.
+ * Maior = mais perto do alcance maximo = N cheio, que e a intencao da sala.
  */
-function createPhaseRecipe({
-  seedValue = '',
-  phase = 10,
-  logic = [],
-  gateKinds = [],
-  abilities = {},
-  lastChunk = null,
-  reservedChunks = [],
-  baseY = 500,
-  envelope = PHASE_VERTICAL_ENVELOPE,
-} = {}) {
-  const total = logic.length;
-  if (total < 12) return null;
-  const rnd = createRandom(`${seedValue}:diretor:p${phase}`);
-  rnd(); rnd();
-  const gates = new Set(gateKinds);
-  const available = Object.entries(DIRECTOR_ROOMS)
-    .filter(([, room]) => (room.gateKind ? gates.has(room.gateKind) : true))
-    .filter(([, room]) => !room.ability || abilities[room.ability] !== false)
-    .map(([kind]) => kind);
-  // encontros de travessia ja ocupam o chunk (e a saida deles o seguinte)
-  const reserved = new Set(reservedChunks.flatMap(at => [at, at + 1]));
-  const end = Math.min(total - 3, Number.isFinite(lastChunk) ? lastChunk : total - 3);
-
-  // janela do desvio: escolhida antes das salas
-  let detour = null;
-  // So ha desvio se, fora da janela, sobra trecho para as outras salas (os
-  // tuneis nao entram na janela). Fase curta fica sem desvio e com mais salas.
-  if ((end - FIRST_ROOM_CHUNK + 1) - (DETOUR_WINDOW_CHUNKS + 1) >= DETOUR_MIN_OUTSIDE) {
-    const choices = [];
-    // perto do comeco ou do fim da fase: o resto fica num trecho continuo
-    // para as salas (e os tuneis) em vez de picotado dos dois lados
-    const last = end - DETOUR_WINDOW_CHUNKS;
-    for (let at = DETOUR_FIRST_CHUNK; at <= last; at++) {
-      const nearEdge = at <= DETOUR_FIRST_CHUNK + 2 || at >= last - 2;
-      if (nearEdge && !blocked(logic[at]) && !reserved.has(at)) choices.push(at);
-    }
-    if (choices.length) {
-      const startChunk = choices[Math.floor(rnd() * choices.length)];
-      detour = { startChunk, windowEnd: startChunk + DETOUR_WINDOW_CHUNKS };
-    }
+function solveTowerLadderCapacity(host, destination) {
+  for (let capacity = TOWER_LADDER_MAX_CAPACITY; capacity >= TOWER_LADDER_MIN_CAPACITY; capacity -= CAPACITY_STEP) {
+    if (towerLadderWorks(host, destination, capacity)) return capacity;
   }
-  const inDetour = at => detour && at >= detour.startChunk && at <= detour.windowEnd;
-
-  const rooms = [];
-  const combos = [];
-  const used = {};
-  const offsets = new Array(total).fill(0);
-  let level = baseY;
-  let last = null;
-  let cursor = FIRST_ROOM_CHUNK;
-
-  const fits = (kind, at) => {
-    const room = DIRECTOR_ROOMS[kind];
-    if ((used[kind] || 0) >= room.max) return false;
-    if (kind === last) return false;
-    if (at + room.chunks - 1 > end) return false;
-    if (detour) {
-      // o bloco de partida do desvio e comum; dentro da janela, so sala plana
-      // (nem o seguinte: o portao usa o bloco anterior como hospedeiro)
-      if (at <= detour.startChunk + 1 && at + room.chunks - 1 >= detour.startChunk) return false;
-
-      for (let k = 0; k < room.chunks; k++) if (inDetour(at + k) && !DETOUR_ROOMS.has(kind)) return false;
-    }
-    for (let k = 0; k < room.chunks; k++) if (blocked(logic[at + k]) || reserved.has(at + k)) return false;
-    // o chunk de depois tambem e autoral no portao da FBN e nos tuneis
-    if (kind === 'ascent' && level - ASCENT_MAX < envelope.top + LIGHT_MARGIN) return false;
-    if (kind === 'drop' && level + DROP_MAX > envelope.bottom - 40) return false;
-    return true;
-  };
-
-  const place = (kind, at) => {
-    const room = DIRECTOR_ROOMS[kind];
-    const entry = { kind, chunkIndex: at, chunks: room.chunks, gateKind: room.gateKind, id: `${kind}-${at}` };
-    rooms.push(entry);
-    used[kind] = (used[kind] || 0) + 1;
-    last = kind;
-    if (kind === 'ascent') level -= ASCENT_AVG;
-    if (kind === 'drop') level += 215;
-    return entry;
-  };
-  const connectorAfter = (at, length) => {
-    const offset = Math.round(CONNECTOR_OFFSET[0] + rnd() * (CONNECTOR_OFFSET[1] - CONNECTOR_OFFSET[0]));
-    for (let k = 0; k < length; k++) if (at + k < total) offsets[at + k] = offset;
-  };
-
-  // Tenta um combo a partir de `at`: cada sala cabe, com 1 bloco entre elas.
-  const tryCombo = at => {
-    const options = DIRECTOR_COMBOS.filter(combo => {
-      if (combos.some(c => c.id === combo.id)) return false;
-      if (combo.rooms.every(kind => !available.includes(kind)) || !combo.rooms.every(kind => available.includes(kind))) return false;
-      const savedLevel = level, savedLast = last, savedUsed = { ...used };
-      let cursorAt = at, ok = true;
-      for (const [index, kind] of combo.rooms.entries()) {
-        // a torre repete a sala de proposito
-        if (index && kind === last) last = null;
-        if (!fits(kind, cursorAt)) { ok = false; break; }
-        used[kind] = (used[kind] || 0) + 1;
-        last = kind;
-        if (kind === 'ascent') level -= ASCENT_AVG;
-        if (kind === 'drop') level += 215;
-        cursorAt += DIRECTOR_ROOMS[kind].chunks + 1;
-      }
-      level = savedLevel; last = savedLast;
-      for (const key of Object.keys(used)) delete used[key];
-      Object.assign(used, savedUsed);
-      return ok;
-    });
-    if (!options.length) return 0;
-    const combo = options[Math.floor(rnd() * options.length)];
-    let cursorAt = at;
-    const placed = [];
-    for (const [index, kind] of combo.rooms.entries()) {
-      if (index && kind === last) last = null;
-      placed.push(place(kind, cursorAt).id);
-      cursorAt += DIRECTOR_ROOMS[kind].chunks;
-      if (index < combo.rooms.length - 1) { connectorAfter(cursorAt, 1); cursorAt += 1; }
-    }
-    for (const id of placed) rooms.find(r => r.id === id).comboId = combo.id;
-    combos.push({ id: combo.id, rooms: placed });
-    return cursorAt - at;
-  };
-
-  while (cursor <= end) {
-    if (combos.length < MAX_COMBOS && !inDetour(cursor) && rnd() < COMBO_CHANCE) {
-      const span = tryCombo(cursor);
-      if (span) {
-        const connector = CONNECTOR_RANGE[0] + Math.floor(rnd() * (CONNECTOR_RANGE[1] - CONNECTOR_RANGE[0] + 1));
-        connectorAfter(cursor + span, connector);
-        cursor += span + connector;
-        continue;
-      }
-    }
-    const options = available.filter(kind => fits(kind, cursor));
-    if (!options.length) { cursor++; continue; }
-    const weights = options.map(kind => {
-      let w = DIRECTOR_ROOMS[kind].weight;
-      if (!used[kind]) w *= /Tunnel$/.test(kind) ? 10 : 4; // cada sala aparece ao menos uma vez
-      if (kind === 'drop' && level < 260) w *= 3;      // alto demais: desce
-      if (kind === 'ascent' && level > 420) w *= 3;    // baixo demais: sobe
-      return w;
-    });
-    let pick = rnd() * weights.reduce((s, w) => s + w, 0);
-    let kind = options[0];
-    for (let k = 0; k < options.length; k++) { pick -= weights[k]; if (pick <= 0) { kind = options[k]; break; } }
-    const room = DIRECTOR_ROOMS[kind];
-    place(kind, cursor);
-    // ligacao curta: relevo proprio, sem rampa longa
-    const connector = CONNECTOR_RANGE[0] + Math.floor(rnd() * (CONNECTOR_RANGE[1] - CONNECTOR_RANGE[0] + 1));
-    connectorAfter(cursor + room.chunks, connector);
-    cursor += room.chunks + connector;
-  }
-
-  // Os dois tuneis sao o desafio central das fases 8-10: se o sorteio nao os
-  // trouxe (a janela do desvio ocupa boa parte da fase), troca uma sala plana
-  // fora da janela pelo tunel que faltou.
-  const startsAt = new Set(rooms.map(r => r.chunkIndex));
-  for (const kind of ['phosphateTunnel', 'dashTunnel']) {
-    if (!available.includes(kind) || rooms.some(r => r.kind === kind)) continue;
-    const other = kind === 'dashTunnel' ? 'phosphateTunnel' : 'dashTunnel';
-    // subida e queda nao entram: mudariam a altura que o resto da receita supos
-    const order = ['nitrogenGate', 'bridge', other];
-    const swap = rooms
-      .filter(r => !r.comboId && order.includes(r.kind))
-      // o outro tunel so cede se ele aparece duas vezes
-      .filter(r => r.kind !== other || (used[other] || 0) > 1)
-      .filter(r => !inDetour(r.chunkIndex) && !inDetour(r.chunkIndex + 1))
-      .filter(r => r.chunks === 2 || (
-        !inDetour(r.chunkIndex) && !inDetour(r.chunkIndex + 1) && r.chunkIndex + 1 <= end
-        && !blocked(logic[r.chunkIndex + 1]) && !reserved.has(r.chunkIndex + 1)
-        && !startsAt.has(r.chunkIndex + 1) && !startsAt.has(r.chunkIndex + 2)
-        && ((used[r.kind] || 0) > 1 || r.kind === 'nitrogenGate' || r.kind === 'bridge')))
-      .filter(r => {
-        const k = rooms.indexOf(r);
-        return rooms[k - 1]?.kind !== kind && rooms[k + 1]?.kind !== kind;
-      })
-      .sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind))[0];
-    if (!swap) continue;
-    used[swap.kind] -= 1;
-    used[kind] = (used[kind] || 0) + 1;
-    swap.swappedFrom = swap.kind;
-    swap.kind = kind;
-    swap.chunks = DIRECTOR_ROOMS[kind].chunks;
-    swap.gateKind = null;
-    swap.id = `${kind}-${swap.chunkIndex}`;
-  }
-
-  // FOCOS DE PATOGENO (Etapa 3): uma raiz ja infectada em blocos de ligacao,
-  // com o organismo de controle no bloco anterior. Nao muda a geometria: so
-  // marca as raizes. Ralstonia (infeccao vascular a conter) e Meloidogyne
-  // (massa de ovos que espera o jogador chegar perto para eclodir).
-  const covered = new Set();
-  for (const room of rooms) for (let k = 0; k < room.chunks; k++) covered.add(room.chunkIndex + k);
-  // portao (subida, ponte, FBN) usa o bloco anterior como hospedeiro
-  const gateStarts = new Set(rooms.filter(r => r.gateKind).map(r => r.chunkIndex));
-  const plainChunk = c => c >= FIRST_ROOM_CHUNK && c <= end && !covered.has(c) && !blocked(logic[c])
-    && !reserved.has(c) && (!detour || c !== detour.startChunk);
-  const focusSlots = [];
-  for (let c = FIRST_ROOM_CHUNK + 1; c <= end; c++) {
-    // c e a raiz; c-1 recebe os organismos; nenhum portao usa c como hospedeiro
-    if (plainChunk(c) && plainChunk(c - 1) && !gateStarts.has(c + 1)) focusSlots.push(c);
-  }
-  const pathogenFoci = [];
-  const focusKinds = rnd() < .5 ? ['ralstonia', 'meloidogyne'] : ['meloidogyne', 'ralstonia'];
-  const span = end - FIRST_ROOM_CHUNK;
-  for (const [index, kind] of focusKinds.entries()) {
-    if (abilities[`${kind}Focus`] === false) continue;
-    const ideal = FIRST_ROOM_CHUNK + span * (index ? .7 : .35);
-    const free = focusSlots.filter(c => pathogenFoci.every(f => Math.abs(f.chunkIndex - c) >= 4));
-    if (!free.length) continue;
-    const chunkIndex = free.reduce((best, c) => (Math.abs(c - ideal) < Math.abs(best - ideal) ? c : best));
-    pathogenFoci.push({ kind, chunkIndex, id: `${kind}-foco-${chunkIndex}` });
-  }
-
-  const byChunk = new Map();
-  for (const room of rooms) byChunk.set(room.chunkIndex, room);
-  return {
-    phase,
-    rooms,
-    byChunk,
-    offsets,
-    envelope,
-    baseY,
-    combos,
-    detour,
-    pathogenFoci,
-    signature: rooms.map(room => (room.comboId ? `[${room.kind}]` : room.kind)).join('>'),
-  };
+  return null;
 }
-
-/** Faixa que o chunk comum mira: a saida da ultima sala + o relevo da ligacao. */
-function directorBand(recipe, index, level) {
-  const target = Math.round(clamp(level + (recipe.offsets[index] || 0), recipe.envelope.top + 40, recipe.envelope.bottom - 40));
-  return {
-    zoneId: `diretor:${index}`,
-    role: 'connector',
-    verticalIntent: 'hold',
-    target,
-    floorLimit: recipe.envelope.top,
-    ceilingLimit: recipe.envelope.bottom,
-    top: target - 50,
-    bottom: target + 50,
-  };
-}
-Object.assign(__exports, { DIRECTOR_ROOMS, DIRECTOR_COMBOS, createPhaseRecipe, directorBand });
+Object.assign(__exports, { TOWER_RISE_RANGE, TOWER_LADDER_MAX_CAPACITY, TOWER_LADDER_MIN_CAPACITY, towerLadderWorksFrom, towerLadderWorks, solveTowerLadderCapacity });
 },
-"src/procgen/primitives.js": (__exports, __require) => {
+"src/procgen/agents.js": (__exports, __require) => {
 const { createSimulator } = __require("src/procgen/simulator.js");
 const FPS = 60;
 const DT = 1 / FPS;
 
-function generatePrimitives() {
+function validateChunk(fromPlatform, toPlatform, primitive, agentType = 'normal') {
   const sim = createSimulator();
-  const primitives = [];
+  const validationEnd = Math.max(toPlatform.x + toPlatform.w + 600, 6000);
 
-  function simulateMovement(id, setupInput, jumpSequence, requires = []) {
-    sim.reset();
-    sim.state.level.platforms = [
-      { x: -5000, y: 500, w: 10000, h: 100 }, // Floor
-    ];
-    sim.state.player.x = 0;
-    sim.state.player.y = 452; // Floor y - player height (500 - 48 = 452)
-    sim.state.player.canDoubleJump = requires.includes('doubleJump');
-    sim.state.player.canDash = requires.includes('dash');
+  // copias: a simulacao de validacao nao pode carimbar estado de jogo
+  // (rootBaseY da saude da raiz etc.) nas plataformas reais da geracao
+  sim.state.level.platforms = [{ ...fromPlatform }, { ...toPlatform }];
+  sim.state.level.hazards = [];
+  sim.state.level.endX = validationEnd;
+  sim.state.level.cameraMaxX = Math.max(0, validationEnd - 1280);
+  sim.state.player.x = fromPlatform.x + fromPlatform.w - 52;
+  sim.state.player.y = fromPlatform.y - 48;
+  sim.state.player.onGround = true;
+  sim.state.player.canDoubleJump = primitive.requires.includes('doubleJump');
+  sim.state.player.airJumpAvailable = primitive.requires.includes('doubleJump');
+  sim.state.player.canDash = primitive.requires.includes('dash');
 
-    // Setup (e.g. running to gain speed)
-    let setupFrames = setupInput(sim);
-    let startX = sim.state.player.x;
-    let startY = sim.state.player.y;
-    let startVelX = sim.state.player.vx;
+  let jumpTiming = 0;
+  if (agentType === 'conservative') jumpTiming = -5;
+  else if (agentType === 'error-early') jumpTiming = -9;
+  else if (agentType === 'error-late') jumpTiming = 4;
 
-    // Execute sequence
-    let frames = 0;
-    let seqIndex = 0;
-    let maxDx = 0;
-    let maxDy = 0;
+  const isDash = primitive.id.includes('dash');
+  const isDouble = primitive.id.includes('double');
+  const isControlledDrop = primitive.id === 'controlled-drop';
+  let frames = 0;
+  let phase = 'approach';
+  let hasDoubleJumped = false;
+  let hasDashed = false;
+  let airFrames = 0;
+  let releaseFrames = 0;
 
-    // Track if we leave the ground
-    let leftGround = false;
+  while (frames < 360) {
+    let keys = {};
 
-    while (frames < 300) { // Max 5 seconds
-      const inputs = seqIndex < jumpSequence.length ? jumpSequence[seqIndex] : jumpSequence[jumpSequence.length - 1];
-      sim.setInputs(inputs);
-      sim.step(DT);
-      frames++;
-      seqIndex++;
+    if (phase === 'approach') {
+      keys = { ArrowRight: true };
+      const jumpLine = fromPlatform.x + fromPlatform.w - 36 + jumpTiming * 3;
+      if (sim.state.player.x >= jumpLine) {
+        phase = isControlledDrop ? 'airborne' : 'jump';
+      }
+    } else if (phase === 'jump') {
+      keys = { ArrowRight: true, Space: true };
+      releaseFrames = 0;
+      phase = 'airborne';
+    } else {
+      keys = isControlledDrop && !sim.state.player.onGround
+        ? { ArrowLeft: true }
+        : { ArrowRight: true };
+      airFrames++;
+      releaseFrames++;
 
-      const dx = sim.state.player.x - startX;
-      const dy = sim.state.player.y - startY;
-
-      if (!sim.state.player.onGround) {
-        leftGround = true;
-        if (Math.abs(dx) > Math.abs(maxDx)) maxDx = dx;
-        if (dy < maxDy) maxDy = dy; // dy is negative upwards
-      } else if (leftGround) {
-        // Landed
-        maxDx = dx;
-        break;
+      if (isDouble && !hasDoubleJumped && releaseFrames > 6 && sim.state.player.vy >= -105) {
+        keys = { ArrowRight: true, Space: true };
+        hasDoubleJumped = true;
+        releaseFrames = 0;
+      }
+      if (isDash && !hasDashed && airFrames > 9 && sim.state.player.vy >= -90) {
+        keys = { ArrowRight: true, ShiftLeft: true };
+        hasDashed = true;
       }
     }
 
-    primitives.push({
-      id,
-      requires,
-      startVelocity: { x: startVelX, y: 0 },
-      displacement: { x: maxDx, y: maxDy },
-      duration: frames * DT,
-      landingVelocity: { x: sim.state.player.vx, y: sim.state.player.vy },
-      recommendedLandingWidth: 64, // Default safety margin
-      timingToleranceMs: 100, // Est.
-      classification: id.includes('long') || id.includes('dash') ? 'comfortable' : 'comfortable' // Default
-    });
+    sim.setInputs(keys);
+    sim.step(DT);
+    frames++;
+
+    const p = sim.state.player;
+    if (
+      p.onGround
+      && p.x + p.w > toPlatform.x + 4
+      && p.x < toPlatform.x + toPlatform.w - 4
+      && Math.abs(p.y - (toPlatform.y - 48)) < 12
+    ) return true;
+
+    if (p.x > toPlatform.x + toPlatform.w + 180) return false;
+    if (p.y > Math.max(fromPlatform.y, toPlatform.y) + 220) return false;
   }
 
-  const none = {};
-  const right = { ArrowRight: true };
-  const jump = { ArrowRight: true, Space: true };
-  const rightDash = { ArrowRight: true, ShiftLeft: true };
-
-  const shortJumpSeq = Array(5).fill(jump).concat(Array(60).fill(right));
-  const longJumpSeq = Array(20).fill(jump).concat(Array(60).fill(right));
-
-  // Salto parado curto
-  simulateMovement('standing-jump-short',
-    () => { return 0; },
-    shortJumpSeq
-  );
-
-  // Salto parado longo
-  simulateMovement('standing-jump-long',
-    () => { return 0; },
-    longJumpSeq
-  );
-
-  // Salto correndo curto
-  simulateMovement('running-jump-short',
-    (s) => {
-      s.setInputs(right);
-      for(let i=0; i<60; i++) s.step(DT);
-      return 60;
-    },
-    shortJumpSeq
-  );
-
-  // Salto correndo longo
-  simulateMovement('running-jump-long',
-    (s) => {
-      s.setInputs(right);
-      for(let i=0; i<60; i++) s.step(DT);
-      return 60;
-    },
-    longJumpSeq
-  );
-
-  // Salto duplo precoce
-  const doubleJumpEarlySeq = Array(15).fill(jump)
-    .concat(Array(5).fill(right)) // let go of jump
-    .concat(Array(15).fill(jump)) // jump again
-    .concat(Array(60).fill(right));
-
-  simulateMovement('running-double-jump-early',
-    (s) => { s.setInputs(right); for(let i=0; i<60; i++) s.step(DT); return 60; },
-    doubleJumpEarlySeq,
-    ['doubleJump']
-  );
-
-  // Salto duplo tardio
-  const doubleJumpLateSeq = Array(15).fill(jump)
-    .concat(Array(25).fill(right)) // let go of jump, wait longer
-    .concat(Array(15).fill(jump)) // jump again
-    .concat(Array(60).fill(right));
-
-  simulateMovement('running-double-jump-late',
-    (s) => { s.setInputs(right); for(let i=0; i<60; i++) s.step(DT); return 60; },
-    doubleJumpLateSeq,
-    ['doubleJump']
-  );
-
-  // Dash no solo
-  simulateMovement('ground-dash',
-    (s) => { s.setInputs(right); for(let i=0; i<10; i++) s.step(DT); return 10; },
-    [rightDash].concat(Array(60).fill(right)),
-    ['dash']
-  );
-
-  // Air dash tardio
-  const airDashSeq = Array(20).fill(jump)
-    .concat(Array(20).fill(right))
-    .concat([rightDash])
-    .concat(Array(60).fill(right));
-
-  simulateMovement('air-dash',
-    (s) => { s.setInputs(right); for(let i=0; i<60; i++) s.step(DT); return 60; },
-    airDashSeq,
-    ['dash']
-  );
-
-  // Combo integrado (fase final): salto -> salto duplo -> air-dash. Encadeia as
-  // duas mecanicas ja desbloqueadas para vencer vaos altos E largos, que nenhuma
-  // primitiva isolada alcanca. O agente de validacao (agents.js) usa 'double' e
-  // 'dash' no id para acionar as duas habilidades.
-  const doubleJumpDashSeq = Array(15).fill(jump)
-    .concat(Array(10).fill(right)) // solta o salto
-    .concat(Array(15).fill(jump))  // salto duplo
-    .concat(Array(8).fill(right))  // sobe um pouco
-    .concat([rightDash])           // air-dash no apice
-    .concat(Array(60).fill(right));
-
-  simulateMovement('running-double-jump-dash',
-    (s) => { s.setInputs(right); for(let i=0; i<60; i++) s.step(DT); return 60; },
-    doubleJumpDashSeq,
-    ['doubleJump', 'dash']
-  );
-
-  return primitives;
+  return false;
 }
-Object.assign(__exports, { generatePrimitives });
+Object.assign(__exports, { validateChunk });
 },
 "src/procgen/simulator.js": (__exports, __require) => {
 const { createPhysicsSystem } = __require("src/physics.js");
@@ -16655,6 +16337,8 @@ const NARRATION = Object.freeze({
     text: 'Rhizobium + Azospirillum: o N leva a raiz lateral ao bloco' },
   'azo.ladder-needs-n': { kind: 'hint', scope: 'campaign',
     text: 'Raiz lateral parou: falta N — nodule esta raiz com Rhizobium' },
+  'azo.tower-ready': { kind: 'hint', scope: 'campaign',
+    text: 'Raiz lateral no máximo: salto duplo do último degrau' },
 
   // 4.3 Bacillus, micorriza, Pseudomonas e fósforo ---------------------------
   'bacillus.checkpoint': { kind: 'science', cardId: 'organism-bacillus',
@@ -26719,7 +26403,7 @@ const { getPrimaryTraversalPlatforms } = __require("src/procgen/traversal-route.
 const { narrate } = __require("src/procgen/narrator.js");
 const { getNitrogenAvailability } = __require("src/procgen/nitrogen-availability.js");
 const { sameRootSystem } = __require("src/procgen/azospirillum-nitrogen.js");
-const { BRANCH_WIDTH, ROOT_SWAY_MAX, RUNTIME_TARGET_STEP_SPACING, RUNTIME_MIN_STEPS, RUNTIME_MAX_STEPS, topPoint, runtimeStepCount, layoutRuntimeLadder } = __require("src/procgen/azospirillum-ladder-geometry.js");
+const { BRANCH_WIDTH, ROOT_SWAY_MAX, RUNTIME_TARGET_STEP_SPACING, RUNTIME_MIN_STEPS, RUNTIME_MAX_STEPS, topPoint, runtimeStepCount, layoutRuntimeLadder, TOWER_WALL_CLEARANCE } = __require("src/procgen/azospirillum-ladder-geometry.js");
 const { synchronizeWorldBounds } = __require("src/procgen/world-bounds.js");
 const { fxLanded } = __require("src/game-audio.js");
 const { renderAzospirillumRootGrowth } = __require("src/render/systems/azospirillum-root-growth-canvas.js");
@@ -27065,8 +26749,13 @@ function generateAzospirillumRootLadders({
     const dynamicGeometry = dynamicOptional
       ? buildDynamicOptionalSteps(host, destination, id)
       : null;
+    // Torre: a escada para em `ladderCapacity` (abaixo do bloco), afastada da
+    // parede para a corrida do salto duplo; a capacidade veio da fisica.
+    const towerOptions = gateLive && request.tower && Number.isFinite(request.ladderCapacity)
+      ? { capacity: request.ladderCapacity, wallClearance: TOWER_WALL_CLEARANCE }
+      : null;
     const liveLayout = gateLive
-      ? layoutRuntimeLadder(host, destination, host.y - destination.y, null)
+      ? layoutRuntimeLadder(host, destination, host.y - destination.y, null, towerOptions || {})
       : null;
     const stepCount = dynamicGeometry?.steps.length ?? liveLayout?.steps.length ?? legacyStepCount;
     const start = dynamicGeometry?.start ?? liveLayout?.start ?? topPoint(host, host.x + host.w / 2);
@@ -27139,6 +26828,8 @@ function generateAzospirillumRootLadders({
         capacityReach: liveLayout.capacityReach,
         anchoredToColony: false,
         reachedDestination: false,
+        tower: Boolean(towerOptions),
+        ladderCapacity: towerOptions?.capacity ?? null,
       });
     }
     ladder.steps = dynamicGeometry?.steps
@@ -27758,7 +27449,11 @@ function createAzospirillumRootGrowth({ state, entities, inoculants }) {
       ladder.capacityEndY += shift;
       for (const step of ladder.steps) { step.y += shift; if (step.collider) step.collider.y = step.y; }
     }
-    if (ladder.destination) {
+    if (ladder.destination && ladder.tower) {
+      // torre: a capacidade e a da escada, nao o topo do bloco
+      ladder.capacityReach = ladder.ladderCapacity;
+      ladder.capacityEndY = ladder.startY - ladder.capacityReach;
+    } else if (ladder.destination) {
       ladder.capacityEndY = ladder.destination.y - 6;
       ladder.capacityReach = ladder.startY - ladder.capacityEndY;
     }
@@ -27773,7 +27468,8 @@ function createAzospirillumRootGrowth({ state, entities, inoculants }) {
     // nenhum degrau nascido ainda, o pe passa a `colony.x` — mesma geometria
     // da prova da fase 3 (inclina ate o topo do bloco, sem encostar na parede).
     if (ladder.gateLive && colony && !ladder.anchoredToColony && ladder.progress === 0) {
-      const layout = layoutRuntimeLadder(ladder.host, ladder.destination, ladder.capacityReach, colony.x);
+      const layout = layoutRuntimeLadder(ladder.host, ladder.destination, ladder.host.y - ladder.destination.y, colony.x,
+        ladder.tower ? { capacity: ladder.ladderCapacity, wallClearance: TOWER_WALL_CLEARANCE } : {});
       ladder.startX = layout.start.x;
       ladder.startY = layout.start.y;
       ladder.capacityEndX = layout.end.x;
@@ -27884,6 +27580,12 @@ function createAzospirillumRootGrowth({ state, entities, inoculants }) {
       state.player.hope += 3.2;
       entities?.burst?.(ladder.endX, ladder.endY, '#d7ba7d', 34, 140);
       narrate(state, 'azo.ladder-ready');
+    }
+    // Torre: a raiz chegou ao maximo; o que falta e o salto duplo (uma vez
+    // por campanha — e a licao do endgame).
+    if (ladder.tower && reachedTop && !ladder.towerAnnounced) {
+      ladder.towerAnnounced = true;
+      narrate(state, 'azo.tower-ready');
     }
     // chegou ao bloco-destino: compartilham o sistema radicular (uma vez)
     if (ladder.destination && !ladder.linkedDestination && reachedTop) {
@@ -28000,8 +27702,10 @@ function createAzospirillumRootGrowth({ state, entities, inoculants }) {
   // do bloco), proporcional ao estoque de N ate MANDATORY_STOCK_FOR_TARGET —
   // o portao repete a licao da fase 3, qualquer que seja a altura dele.
   // Opcional: curva global (STOCK_FOR_FULL_REACH), limitada pela capacidade.
+  // Torre: curva global (STOCK_FOR_FULL_REACH): a escada so chega a
+  // capacidade (= alcance maximo) com N cheio — e o salto duplo faz o resto.
   function liveTargetReach(ladder) {
-    if (ladder.mandatoryChallenge || ladder.gateLive) {
+    if ((ladder.mandatoryChallenge || ladder.gateLive) && !ladder.tower) {
       const supply = clamp(nitrogenStock(ladder.host) / MANDATORY_STOCK_FOR_TARGET, 0, 1);
       return clamp(RUNTIME_MIN_REACH + supply * (ladder.capacityReach - RUNTIME_MIN_REACH), 0, ladder.capacityReach);
     }
@@ -28419,6 +28123,9 @@ const ROOT_SWAY_MAX = 74;
 // Degrau nunca encosta na parede do bloco-destino: o jogador precisa de chao
 // livre antes do bloco para saltar por cima da borda dele.
 const DESTINATION_WALL_CLEARANCE = 8;
+// Torre do diretor: degraus bem afastados da parede do bloco, para a corrida
+// do salto duplo que sai do ultimo degrau (tower-room valida com a fisica).
+const TOWER_WALL_CLEARANCE = 130;
 
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -28440,17 +28147,26 @@ function runtimeStepCount(reach) {
 // hospedeiro) e sobe ate `end` (topo do destino, ou um ponto reto acima).
 // Com `destination`, os degraus que invadiriam a parede do bloco sao
 // empurrados para a esquerda (DESTINATION_WALL_CLEARANCE).
-function layoutRuntimeLadder(host, destination, reach, originX = null) {
+// `capacity` (torre do diretor): a escada para ABAIXO do topo do bloco, a essa
+// altura acima do hospedeiro, inclinada para o bloco sem encostar na parede —
+// do ultimo degrau ao bloco e salto duplo, nao escada. `wallClearance` afasta
+// os degraus da parede (a torre precisa de corrida antes do salto duplo).
+function layoutRuntimeLadder(host, destination, reach, originX = null, { capacity = null, wallClearance = DESTINATION_WALL_CLEARANCE } = {}) {
   const start = topPoint(host, Number.isFinite(originX) ? originX : host.x + host.w / 2);
+  const maxCenterX = destination
+    ? destination.x - wallClearance - BRANCH_WIDTH / 2
+    : Infinity;
+  const towerCapacity = destination && Number.isFinite(capacity) && capacity < start.y - (destination.y - 6)
+    ? capacity
+    : null;
   const end = destination
-    ? topPoint(destination, start.x)
+    ? (towerCapacity
+      ? { x: Math.min(topPoint(destination, start.x).x, maxCenterX), y: start.y - towerCapacity }
+      : topPoint(destination, start.x))
     : { x: start.x, y: host.y - reach };
   const stepCount = runtimeStepCount(start.y - end.y);
   const swayDirection = Math.sign(end.x - start.x || 1);
   const sway = swayDirection * Math.min(ROOT_SWAY_MAX, 18 + Math.abs(end.x - start.x) * .2);
-  const maxCenterX = destination
-    ? destination.x - DESTINATION_WALL_CLEARANCE - BRANCH_WIDTH / 2
-    : Infinity;
   const steps = Array.from({ length: stepCount }, (_, index) => {
     const t = (index + 1) / (stepCount + 1);
     const centerX = Math.min(lerp(start.x, end.x, t) + Math.sin(t * Math.PI) * sway, maxCenterX);
@@ -28471,7 +28187,7 @@ function stepRect(step) {
     oneWay: true,
   };
 }
-Object.assign(__exports, { RUNTIME_TARGET_STEP_SPACING, RUNTIME_MIN_STEPS, RUNTIME_MAX_STEPS, BRANCH_WIDTH, ROOT_SWAY_MAX, DESTINATION_WALL_CLEARANCE, topPoint, runtimeStepCount, layoutRuntimeLadder, stepRect });
+Object.assign(__exports, { RUNTIME_TARGET_STEP_SPACING, RUNTIME_MIN_STEPS, RUNTIME_MAX_STEPS, BRANCH_WIDTH, ROOT_SWAY_MAX, DESTINATION_WALL_CLEARANCE, TOWER_WALL_CLEARANCE, topPoint, runtimeStepCount, layoutRuntimeLadder, stepRect });
 },
 "src/render/systems/azospirillum-root-growth-canvas.js": (__exports, __require) => {
 // Desenho Canvas 2D do sistema; a logica fica em src/procgen. Recebe `view`
@@ -34049,6 +33765,567 @@ function drawPhosphateLaunchRing(ctx, shot) {
 }
 Object.assign(__exports, { drawPhosphateOrb, drawPhosphateTrail, drawPhosphateLaunchRing });
 },
+"src/procgen/phase-director.js": (__exports, __require) => {
+// Diretor de salas (fase 10 em diante)
+// ====================================
+//
+// A fase deixa de ser "rota primeiro, desafios encaixados depois". O diretor
+// decide ANTES da geometria uma receita: em que chunk entra cada sala, e entre
+// elas trechos curtos de ligacao. O gerador constroi cada sala como geometria
+// autoral (como os portoes) e o resto do chunk segue o pipeline de sempre.
+//
+// Por que: no plano vertical antigo a altura vinha do COMPRIMENTO das zonas
+// (subidas e descidas lentas por 8-15 blocos), e a fase ficava repetitiva.
+// Aqui o desnivel fica concentrado dentro das salas (subida de escada, queda
+// forte) e as ligacoes sao curtas e quase planas, com relevo local.
+//
+// Salas da Etapa 1:
+//   ascent          degrau de 240-330 px aberto pela escada de Azospirillum
+//   drop            queda forte num passo so (170-260 px)
+//   nitrogenGate    trio da FBN (raiz que so o nodulo completa) - 2 chunks
+//   dashTunnel      tunel baixo com vao: anda -> Dash/propulsor -> anda - 2 chunks
+//   phosphateTunnel tunel bloqueado por cristal (com ou sem vao) - 2 chunks
+//   bridge          vao largo da ponte de micorriza (ja existia na fase 10)
+// Etapa 4:
+//   tower           degrau de 380-460 px: escada de Azospirillum no alcance
+//                   maximo (N cheio) E salto duplo do ultimo degrau. Sempre 1
+//                   por fase (decisao de 4/dez/2026): e onde o salto duplo
+//                   ensinado na fase 3 e cobrado.
+const { createRandom } = __require("src/procgen/random.js");
+const { PHASE_VERTICAL_ENVELOPE } = __require("src/procgen/phase-vertical-plan.js");
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+const DIRECTOR_ROOMS = Object.freeze({
+  ascent: Object.freeze({ chunks: 1, gateKind: 'azospirillumAscent', max: 3, weight: 1.2 }),
+  drop: Object.freeze({ chunks: 1, gateKind: null, max: 3, weight: 1.0 }),
+  nitrogenGate: Object.freeze({ chunks: 2, gateKind: 'nitrogenRootGate', max: 2, weight: 1.0 }),
+  dashTunnel: Object.freeze({ chunks: 2, gateKind: null, ability: 'dash', max: 2, weight: 1.0 }),
+  phosphateTunnel: Object.freeze({ chunks: 2, gateKind: null, ability: 'phosphateSolubilization', max: 2, weight: 1.1 }),
+  bridge: Object.freeze({ chunks: 1, gateKind: 'mycorrhizaBridge', max: 1, weight: .7 }),
+  tower: Object.freeze({ chunks: 1, gateKind: 'azospirillumAscent', ability: 'doubleJump', max: 1, weight: .9, tower: true }),
+});
+
+// Alturas medias usadas so para o diretor decidir se ha espaco (a altura real
+// sai do gerador, que confere de novo).
+const ASCENT_AVG = 285;
+const ASCENT_MAX = 330;
+const TOWER_AVG = 430;
+const TOWER_MAX = 460;
+// Alturas MINIMAS que o gerador aceita (abaixo disso a sala vira chunk comum):
+// e com elas que a torre e escolhida, nao com as maximas.
+const ASCENT_MIN = 240;
+const TOWER_MIN = 380;
+// A altura estimada da entrada da sala erra por dezenas de px em relacao a
+// geometria real: a torre escolhe uma subida com esta folga a mais.
+const TOWER_HEADROOM_SLACK = 130;
+const DROP_MAX = 260;
+const LIGHT_MARGIN = 60;
+const FIRST_ROOM_CHUNK = 6;
+const CONNECTOR_RANGE = Object.freeze([2, 3]);
+// Relevo das ligacoes, relativo a saida da ultima sala (negativo sobe)
+const CONNECTOR_OFFSET = Object.freeze([-80, 50]);
+
+// COMBOS: salas encadeadas com 1 bloco de ligacao entre elas. O segundo
+// desafio depende do primeiro (subiu a torre, nodulou e ja sobe; caiu e ja
+// entra no tunel...). No maximo 2 por fase.
+const DIRECTOR_COMBOS = Object.freeze([
+  Object.freeze({ id: 'torre', rooms: Object.freeze(['ascent', 'ascent']) }),
+  Object.freeze({ id: 'nodula-e-sobe', rooms: Object.freeze(['nitrogenGate', 'ascent']) }),
+  Object.freeze({ id: 'cai-no-tunel', rooms: Object.freeze(['drop', 'dashTunnel']) }),
+  Object.freeze({ id: 'dissolve-e-cai', rooms: Object.freeze(['phosphateTunnel', 'drop']) }),
+  Object.freeze({ id: 'ponte-e-fosfato', rooms: Object.freeze(['bridge', 'phosphateTunnel']) }),
+]);
+const MAX_COMBOS = 2;
+const COMBO_CHANCE = .45;
+
+// DESVIO OPCIONAL com lugar reservado: o diretor guarda uma janela sem tunel
+// nem subida (o desvio passa POR CIMA da rota e o teto do tunel sobe ate a
+// superficie). Dentro dela so salas planas ou de descida.
+const DETOUR_WINDOW_CHUNKS = 17;
+
+const DETOUR_FIRST_CHUNK = 6;
+const DETOUR_MIN_OUTSIDE = 12;
+const DETOUR_ROOMS = new Set(['nitrogenGate', 'bridge', 'drop']);
+
+function blocked(chunk) {
+  return !chunk || chunk.isSkillIntro || chunk.allyId || chunk.isCheckpoint;
+}
+
+/**
+ * Receita da fase: lista de salas por chunk e o relevo das ligacoes.
+ * `logic` e o grafo logico ja gerado (o diretor evita checkpoints/estreias).
+ */
+function createPhaseRecipe({
+  seedValue = '',
+  phase = 10,
+  logic = [],
+  gateKinds = [],
+  abilities = {},
+  lastChunk = null,
+  reservedChunks = [],
+  baseY = 500,
+  envelope = PHASE_VERTICAL_ENVELOPE,
+} = {}) {
+  const total = logic.length;
+  if (total < 12) return null;
+  const rnd = createRandom(`${seedValue}:diretor:p${phase}`);
+  rnd(); rnd();
+  const gates = new Set(gateKinds);
+  const available = Object.entries(DIRECTOR_ROOMS)
+    .filter(([, room]) => (room.gateKind ? gates.has(room.gateKind) : true))
+    .filter(([, room]) => !room.ability || abilities[room.ability] !== false)
+    .map(([kind]) => kind);
+  // encontros de travessia ja ocupam o chunk (e a saida deles o seguinte)
+  const reserved = new Set(reservedChunks.flatMap(at => [at, at + 1]));
+  const end = Math.min(total - 3, Number.isFinite(lastChunk) ? lastChunk : total - 3);
+
+  // janela do desvio: escolhida antes das salas
+  let detour = null;
+  // So ha desvio se, fora da janela, sobra trecho para as outras salas (os
+  // tuneis nao entram na janela). Fase curta fica sem desvio e com mais salas.
+  if ((end - FIRST_ROOM_CHUNK + 1) - (DETOUR_WINDOW_CHUNKS + 1) >= DETOUR_MIN_OUTSIDE) {
+    const choices = [];
+    // perto do comeco ou do fim da fase: o resto fica num trecho continuo
+    // para as salas (e os tuneis) em vez de picotado dos dois lados
+    const last = end - DETOUR_WINDOW_CHUNKS;
+    for (let at = DETOUR_FIRST_CHUNK; at <= last; at++) {
+      const nearEdge = at <= DETOUR_FIRST_CHUNK + 2 || at >= last - 2;
+      if (nearEdge && !blocked(logic[at]) && !reserved.has(at)) choices.push(at);
+    }
+    if (choices.length) {
+      const startChunk = choices[Math.floor(rnd() * choices.length)];
+      detour = { startChunk, windowEnd: startChunk + DETOUR_WINDOW_CHUNKS };
+    }
+  }
+  const inDetour = at => detour && at >= detour.startChunk && at <= detour.windowEnd;
+
+  const rooms = [];
+  const combos = [];
+  const used = {};
+  const offsets = new Array(total).fill(0);
+  let level = baseY;
+  let last = null;
+  let cursor = FIRST_ROOM_CHUNK;
+
+  const fits = (kind, at) => {
+    const room = DIRECTOR_ROOMS[kind];
+    if ((used[kind] || 0) >= room.max) return false;
+    if (kind === last) return false;
+    if (at + room.chunks - 1 > end) return false;
+    if (detour) {
+      // o bloco de partida do desvio e comum; dentro da janela, so sala plana
+      // (nem o seguinte: o portao usa o bloco anterior como hospedeiro)
+      if (at <= detour.startChunk + 1 && at + room.chunks - 1 >= detour.startChunk) return false;
+
+      for (let k = 0; k < room.chunks; k++) if (inDetour(at + k) && !DETOUR_ROOMS.has(kind)) return false;
+    }
+    for (let k = 0; k < room.chunks; k++) if (blocked(logic[at + k]) || reserved.has(at + k)) return false;
+    // o chunk de depois tambem e autoral no portao da FBN e nos tuneis
+    if (kind === 'ascent' && level - ASCENT_MAX < envelope.top + LIGHT_MARGIN) return false;
+    if (kind === 'tower' && level - TOWER_MAX < envelope.top + LIGHT_MARGIN) return false;
+    if (kind === 'drop' && level + DROP_MAX > envelope.bottom - 40) return false;
+    return true;
+  };
+
+  const place = (kind, at) => {
+    const room = DIRECTOR_ROOMS[kind];
+    // `level`: altura estimada da ENTRADA da sala (a torre e escolhida depois
+    // pela sala com mais pe-direito)
+    const entry = { kind, chunkIndex: at, chunks: room.chunks, gateKind: room.gateKind, id: `${kind}-${at}`, level };
+    if (room.tower) entry.tower = true;
+    rooms.push(entry);
+    used[kind] = (used[kind] || 0) + 1;
+    last = kind;
+    if (kind === 'ascent') level -= ASCENT_AVG;
+    if (kind === 'tower') level -= TOWER_AVG;
+    if (kind === 'drop') level += 215;
+    return entry;
+  };
+  const connectorAfter = (at, length) => {
+    const offset = Math.round(CONNECTOR_OFFSET[0] + rnd() * (CONNECTOR_OFFSET[1] - CONNECTOR_OFFSET[0]));
+    for (let k = 0; k < length; k++) if (at + k < total) offsets[at + k] = offset;
+  };
+
+  // Tenta um combo a partir de `at`: cada sala cabe, com 1 bloco entre elas.
+  const tryCombo = at => {
+    const options = DIRECTOR_COMBOS.filter(combo => {
+      if (combos.some(c => c.id === combo.id)) return false;
+      if (combo.rooms.every(kind => !available.includes(kind)) || !combo.rooms.every(kind => available.includes(kind))) return false;
+      const savedLevel = level, savedLast = last, savedUsed = { ...used };
+      let cursorAt = at, ok = true;
+      for (const [index, kind] of combo.rooms.entries()) {
+        // a torre repete a sala de proposito
+        if (index && kind === last) last = null;
+        if (!fits(kind, cursorAt)) { ok = false; break; }
+        used[kind] = (used[kind] || 0) + 1;
+        last = kind;
+        if (kind === 'ascent') level -= ASCENT_AVG;
+        if (kind === 'drop') level += 215;
+        cursorAt += DIRECTOR_ROOMS[kind].chunks + 1;
+      }
+      level = savedLevel; last = savedLast;
+      for (const key of Object.keys(used)) delete used[key];
+      Object.assign(used, savedUsed);
+      return ok;
+    });
+    if (!options.length) return 0;
+    const combo = options[Math.floor(rnd() * options.length)];
+    let cursorAt = at;
+    const placed = [];
+    for (const [index, kind] of combo.rooms.entries()) {
+      if (index && kind === last) last = null;
+      placed.push(place(kind, cursorAt).id);
+      cursorAt += DIRECTOR_ROOMS[kind].chunks;
+      if (index < combo.rooms.length - 1) { connectorAfter(cursorAt, 1); cursorAt += 1; }
+    }
+    for (const id of placed) rooms.find(r => r.id === id).comboId = combo.id;
+    combos.push({ id: combo.id, rooms: placed });
+    return cursorAt - at;
+  };
+
+  while (cursor <= end) {
+    if (combos.length < MAX_COMBOS && !inDetour(cursor) && rnd() < COMBO_CHANCE) {
+      const span = tryCombo(cursor);
+      if (span) {
+        const connector = CONNECTOR_RANGE[0] + Math.floor(rnd() * (CONNECTOR_RANGE[1] - CONNECTOR_RANGE[0] + 1));
+        connectorAfter(cursor + span, connector);
+        cursor += span + connector;
+        continue;
+      }
+    }
+    // a torre nao entra no sorteio: ela e escolhida DEPOIS, convertendo uma
+    // subida, para nao mexer no sorteio das outras salas
+    const options = available.filter(kind => !DIRECTOR_ROOMS[kind].tower && fits(kind, cursor));
+    if (!options.length) { cursor++; continue; }
+    const weights = options.map(kind => {
+      let w = DIRECTOR_ROOMS[kind].weight;
+      if (!used[kind]) w *= /Tunnel$/.test(kind) ? 10 : 4; // cada sala aparece ao menos uma vez
+      if (kind === 'drop' && level < 260) w *= 3;      // alto demais: desce
+      if (kind === 'ascent' && level > 420) w *= 3;    // baixo demais: sobe
+      return w;
+    });
+    let pick = rnd() * weights.reduce((s, w) => s + w, 0);
+    let kind = options[0];
+    for (let k = 0; k < options.length; k++) { pick -= weights[k]; if (pick <= 0) { kind = options[k]; break; } }
+    const room = DIRECTOR_ROOMS[kind];
+    place(kind, cursor);
+    // ligacao curta: relevo proprio, sem rampa longa
+    const connector = CONNECTOR_RANGE[0] + Math.floor(rnd() * (CONNECTOR_RANGE[1] - CONNECTOR_RANGE[0] + 1));
+    connectorAfter(cursor + room.chunks, connector);
+    cursor += room.chunks + connector;
+  }
+
+  // Os dois tuneis sao o desafio central das fases 8-10: se o sorteio nao os
+  // trouxe (a janela do desvio ocupa boa parte da fase), troca uma sala plana
+  // fora da janela pelo tunel que faltou.
+  const startsAt = new Set(rooms.map(r => r.chunkIndex));
+  for (const kind of ['phosphateTunnel', 'dashTunnel']) {
+    if (!available.includes(kind) || rooms.some(r => r.kind === kind)) continue;
+    const other = kind === 'dashTunnel' ? 'phosphateTunnel' : 'dashTunnel';
+    // subida e queda nao entram: mudariam a altura que o resto da receita supos
+    const order = ['nitrogenGate', 'bridge', other];
+    const swap = rooms
+      .filter(r => !r.comboId && order.includes(r.kind))
+      // o outro tunel so cede se ele aparece duas vezes
+      .filter(r => r.kind !== other || (used[other] || 0) > 1)
+      .filter(r => !inDetour(r.chunkIndex) && !inDetour(r.chunkIndex + 1))
+      .filter(r => r.chunks === 2 || (
+        !inDetour(r.chunkIndex) && !inDetour(r.chunkIndex + 1) && r.chunkIndex + 1 <= end
+        && !blocked(logic[r.chunkIndex + 1]) && !reserved.has(r.chunkIndex + 1)
+        && !startsAt.has(r.chunkIndex + 1) && !startsAt.has(r.chunkIndex + 2)
+        && ((used[r.kind] || 0) > 1 || r.kind === 'nitrogenGate' || r.kind === 'bridge')))
+      .filter(r => {
+        const k = rooms.indexOf(r);
+        return rooms[k - 1]?.kind !== kind && rooms[k + 1]?.kind !== kind;
+      })
+      .sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind))[0];
+    if (!swap) continue;
+    used[swap.kind] -= 1;
+    used[kind] = (used[kind] || 0) + 1;
+    swap.swappedFrom = swap.kind;
+    swap.kind = kind;
+    swap.chunks = DIRECTOR_ROOMS[kind].chunks;
+    swap.gateKind = null;
+    swap.id = `${kind}-${swap.chunkIndex}`;
+  }
+
+  // TORRE (Etapa 4): sempre 1 por fase. Nao entra no sorteio — uma subida ja
+  // sorteada vira torre (mesmo portao, mesmo chunk), para o resto da receita
+  // nao mudar. Escolha: a subida com pe-direito para TOWER_MAX (nivel mais
+  // baixo na entrada), preferindo as fora de combo; sem nenhuma com
+  // pe-direito, a mais baixa que houver. A altura real quem decide e o
+  // gerador, que confere de novo e volta a chunk comum se nao couber.
+  if (available.includes('tower') && !rooms.some(r => r.kind === 'tower')) {
+    const ascents = rooms.filter(r => r.kind === 'ascent').sort((a, b) => b.level - a.level);
+    const ceiling = envelope.top + LIGHT_MARGIN + TOWER_HEADROOM_SLACK;
+    // a torre sobe TOWER_AVG - ASCENT_AVG a mais que a subida que substitui:
+    // as subidas DEPOIS dela precisam continuar com pe-direito
+    const extra = TOWER_AVG - ASCENT_AVG;
+    const roomy = ascents.filter(r => (
+      r.level - TOWER_MIN >= ceiling
+      && rooms.every(other => other.kind !== 'ascent' || other.chunkIndex <= r.chunkIndex
+        || other.level - extra - ASCENT_MIN >= ceiling)
+    ));
+    const swap = roomy.find(r => !r.comboId) || roomy[0] || ascents[0];
+    if (swap) {
+      used.ascent -= 1;
+      used.tower = (used.tower || 0) + 1;
+      swap.swappedFrom = swap.kind;
+      swap.kind = 'tower';
+      swap.tower = true;
+      swap.id = `tower-${swap.chunkIndex}`;
+      // Sem candidata com pe-direito para tudo (fallback `ascents[0]`): as
+      // subidas DEPOIS da torre que perderam o pe-direito saem da receita
+      // (viram ligacao), em vez de ficar na receita e serem puladas pelo
+      // gerador — a torre vale mais que uma subida comum.
+      for (const other of [...rooms]) {
+        if (other.kind !== 'ascent' || other.chunkIndex <= swap.chunkIndex) continue;
+        if (other.level - extra - ASCENT_MIN >= ceiling) continue;
+        rooms.splice(rooms.indexOf(other), 1);
+        used.ascent -= 1;
+        for (const combo of [...combos]) {
+          combo.rooms = combo.rooms.filter(id => id !== other.id);
+          // combo com uma sala so nao e combo
+          if (combo.rooms.length < 2) {
+            for (const r of rooms) if (r.comboId === combo.id) delete r.comboId;
+            combos.splice(combos.indexOf(combo), 1);
+          }
+        }
+      }
+    }
+  }
+
+  // FOCOS DE PATOGENO (Etapa 3): uma raiz ja infectada em blocos de ligacao,
+  // com o organismo de controle no bloco anterior. Nao muda a geometria: so
+  // marca as raizes. Ralstonia (infeccao vascular a conter) e Meloidogyne
+  // (massa de ovos que espera o jogador chegar perto para eclodir).
+  const covered = new Set();
+  for (const room of rooms) for (let k = 0; k < room.chunks; k++) covered.add(room.chunkIndex + k);
+  // portao (subida, ponte, FBN) usa o bloco anterior como hospedeiro
+  const gateStarts = new Set(rooms.filter(r => r.gateKind).map(r => r.chunkIndex));
+  const plainChunk = c => c >= FIRST_ROOM_CHUNK && c <= end && !covered.has(c) && !blocked(logic[c])
+    && !reserved.has(c) && (!detour || c !== detour.startChunk);
+  const focusSlots = [];
+  for (let c = FIRST_ROOM_CHUNK + 1; c <= end; c++) {
+    // c e a raiz; c-1 recebe os organismos; nenhum portao usa c como hospedeiro
+    if (plainChunk(c) && plainChunk(c - 1) && !gateStarts.has(c + 1)) focusSlots.push(c);
+  }
+  const pathogenFoci = [];
+  const focusKinds = rnd() < .5 ? ['ralstonia', 'meloidogyne'] : ['meloidogyne', 'ralstonia'];
+  const span = end - FIRST_ROOM_CHUNK;
+  for (const [index, kind] of focusKinds.entries()) {
+    if (abilities[`${kind}Focus`] === false) continue;
+    const ideal = FIRST_ROOM_CHUNK + span * (index ? .7 : .35);
+    const free = focusSlots.filter(c => pathogenFoci.every(f => Math.abs(f.chunkIndex - c) >= 4));
+    if (!free.length) continue;
+    const chunkIndex = free.reduce((best, c) => (Math.abs(c - ideal) < Math.abs(best - ideal) ? c : best));
+    pathogenFoci.push({ kind, chunkIndex, id: `${kind}-foco-${chunkIndex}` });
+  }
+
+  const byChunk = new Map();
+  for (const room of rooms) byChunk.set(room.chunkIndex, room);
+  return {
+    phase,
+    rooms,
+    byChunk,
+    offsets,
+    envelope,
+    baseY,
+    combos,
+    detour,
+    pathogenFoci,
+    signature: rooms.map(room => (room.comboId ? `[${room.kind}]` : room.kind)).join('>'),
+  };
+}
+
+/** Faixa que o chunk comum mira: a saida da ultima sala + o relevo da ligacao. */
+function directorBand(recipe, index, level) {
+  const target = Math.round(clamp(level + (recipe.offsets[index] || 0), recipe.envelope.top + 40, recipe.envelope.bottom - 40));
+  return {
+    zoneId: `diretor:${index}`,
+    role: 'connector',
+    verticalIntent: 'hold',
+    target,
+    floorLimit: recipe.envelope.top,
+    ceilingLimit: recipe.envelope.bottom,
+    top: target - 50,
+    bottom: target + 50,
+  };
+}
+Object.assign(__exports, { DIRECTOR_ROOMS, DIRECTOR_COMBOS, createPhaseRecipe, directorBand });
+},
+"src/procgen/primitives.js": (__exports, __require) => {
+const { createSimulator } = __require("src/procgen/simulator.js");
+const FPS = 60;
+const DT = 1 / FPS;
+
+function generatePrimitives() {
+  const sim = createSimulator();
+  const primitives = [];
+
+  function simulateMovement(id, setupInput, jumpSequence, requires = []) {
+    sim.reset();
+    sim.state.level.platforms = [
+      { x: -5000, y: 500, w: 10000, h: 100 }, // Floor
+    ];
+    sim.state.player.x = 0;
+    sim.state.player.y = 452; // Floor y - player height (500 - 48 = 452)
+    sim.state.player.canDoubleJump = requires.includes('doubleJump');
+    sim.state.player.canDash = requires.includes('dash');
+
+    // Setup (e.g. running to gain speed)
+    let setupFrames = setupInput(sim);
+    let startX = sim.state.player.x;
+    let startY = sim.state.player.y;
+    let startVelX = sim.state.player.vx;
+
+    // Execute sequence
+    let frames = 0;
+    let seqIndex = 0;
+    let maxDx = 0;
+    let maxDy = 0;
+
+    // Track if we leave the ground
+    let leftGround = false;
+
+    while (frames < 300) { // Max 5 seconds
+      const inputs = seqIndex < jumpSequence.length ? jumpSequence[seqIndex] : jumpSequence[jumpSequence.length - 1];
+      sim.setInputs(inputs);
+      sim.step(DT);
+      frames++;
+      seqIndex++;
+
+      const dx = sim.state.player.x - startX;
+      const dy = sim.state.player.y - startY;
+
+      if (!sim.state.player.onGround) {
+        leftGround = true;
+        if (Math.abs(dx) > Math.abs(maxDx)) maxDx = dx;
+        if (dy < maxDy) maxDy = dy; // dy is negative upwards
+      } else if (leftGround) {
+        // Landed
+        maxDx = dx;
+        break;
+      }
+    }
+
+    primitives.push({
+      id,
+      requires,
+      startVelocity: { x: startVelX, y: 0 },
+      displacement: { x: maxDx, y: maxDy },
+      duration: frames * DT,
+      landingVelocity: { x: sim.state.player.vx, y: sim.state.player.vy },
+      recommendedLandingWidth: 64, // Default safety margin
+      timingToleranceMs: 100, // Est.
+      classification: id.includes('long') || id.includes('dash') ? 'comfortable' : 'comfortable' // Default
+    });
+  }
+
+  const none = {};
+  const right = { ArrowRight: true };
+  const jump = { ArrowRight: true, Space: true };
+  const rightDash = { ArrowRight: true, ShiftLeft: true };
+
+  const shortJumpSeq = Array(5).fill(jump).concat(Array(60).fill(right));
+  const longJumpSeq = Array(20).fill(jump).concat(Array(60).fill(right));
+
+  // Salto parado curto
+  simulateMovement('standing-jump-short',
+    () => { return 0; },
+    shortJumpSeq
+  );
+
+  // Salto parado longo
+  simulateMovement('standing-jump-long',
+    () => { return 0; },
+    longJumpSeq
+  );
+
+  // Salto correndo curto
+  simulateMovement('running-jump-short',
+    (s) => {
+      s.setInputs(right);
+      for(let i=0; i<60; i++) s.step(DT);
+      return 60;
+    },
+    shortJumpSeq
+  );
+
+  // Salto correndo longo
+  simulateMovement('running-jump-long',
+    (s) => {
+      s.setInputs(right);
+      for(let i=0; i<60; i++) s.step(DT);
+      return 60;
+    },
+    longJumpSeq
+  );
+
+  // Salto duplo precoce
+  const doubleJumpEarlySeq = Array(15).fill(jump)
+    .concat(Array(5).fill(right)) // let go of jump
+    .concat(Array(15).fill(jump)) // jump again
+    .concat(Array(60).fill(right));
+
+  simulateMovement('running-double-jump-early',
+    (s) => { s.setInputs(right); for(let i=0; i<60; i++) s.step(DT); return 60; },
+    doubleJumpEarlySeq,
+    ['doubleJump']
+  );
+
+  // Salto duplo tardio
+  const doubleJumpLateSeq = Array(15).fill(jump)
+    .concat(Array(25).fill(right)) // let go of jump, wait longer
+    .concat(Array(15).fill(jump)) // jump again
+    .concat(Array(60).fill(right));
+
+  simulateMovement('running-double-jump-late',
+    (s) => { s.setInputs(right); for(let i=0; i<60; i++) s.step(DT); return 60; },
+    doubleJumpLateSeq,
+    ['doubleJump']
+  );
+
+  // Dash no solo
+  simulateMovement('ground-dash',
+    (s) => { s.setInputs(right); for(let i=0; i<10; i++) s.step(DT); return 10; },
+    [rightDash].concat(Array(60).fill(right)),
+    ['dash']
+  );
+
+  // Air dash tardio
+  const airDashSeq = Array(20).fill(jump)
+    .concat(Array(20).fill(right))
+    .concat([rightDash])
+    .concat(Array(60).fill(right));
+
+  simulateMovement('air-dash',
+    (s) => { s.setInputs(right); for(let i=0; i<60; i++) s.step(DT); return 60; },
+    airDashSeq,
+    ['dash']
+  );
+
+  // Combo integrado (fase final): salto -> salto duplo -> air-dash. Encadeia as
+  // duas mecanicas ja desbloqueadas para vencer vaos altos E largos, que nenhuma
+  // primitiva isolada alcanca. O agente de validacao (agents.js) usa 'double' e
+  // 'dash' no id para acionar as duas habilidades.
+  const doubleJumpDashSeq = Array(15).fill(jump)
+    .concat(Array(10).fill(right)) // solta o salto
+    .concat(Array(15).fill(jump))  // salto duplo
+    .concat(Array(8).fill(right))  // sobe um pouco
+    .concat([rightDash])           // air-dash no apice
+    .concat(Array(60).fill(right));
+
+  simulateMovement('running-double-jump-dash',
+    (s) => { s.setInputs(right); for(let i=0; i<60; i++) s.step(DT); return 60; },
+    doubleJumpDashSeq,
+    ['doubleJump', 'dash']
+  );
+
+  return primitives;
+}
+Object.assign(__exports, { generatePrimitives });
+},
 "src/procgen/geometry.js": (__exports, __require) => {
 function generateGeometry(logicChunk, prevPlatform, primitive, rnd, verticalBand = null) {
   // Use primitive displacement to calculate target platform position
@@ -34153,94 +34430,6 @@ function generateGeometry(logicChunk, prevPlatform, primitive, rnd, verticalBand
   return newPlat;
 }
 Object.assign(__exports, { generateGeometry });
-},
-"src/procgen/agents.js": (__exports, __require) => {
-const { createSimulator } = __require("src/procgen/simulator.js");
-const FPS = 60;
-const DT = 1 / FPS;
-
-function validateChunk(fromPlatform, toPlatform, primitive, agentType = 'normal') {
-  const sim = createSimulator();
-  const validationEnd = Math.max(toPlatform.x + toPlatform.w + 600, 6000);
-
-  // copias: a simulacao de validacao nao pode carimbar estado de jogo
-  // (rootBaseY da saude da raiz etc.) nas plataformas reais da geracao
-  sim.state.level.platforms = [{ ...fromPlatform }, { ...toPlatform }];
-  sim.state.level.hazards = [];
-  sim.state.level.endX = validationEnd;
-  sim.state.level.cameraMaxX = Math.max(0, validationEnd - 1280);
-  sim.state.player.x = fromPlatform.x + fromPlatform.w - 52;
-  sim.state.player.y = fromPlatform.y - 48;
-  sim.state.player.onGround = true;
-  sim.state.player.canDoubleJump = primitive.requires.includes('doubleJump');
-  sim.state.player.airJumpAvailable = primitive.requires.includes('doubleJump');
-  sim.state.player.canDash = primitive.requires.includes('dash');
-
-  let jumpTiming = 0;
-  if (agentType === 'conservative') jumpTiming = -5;
-  else if (agentType === 'error-early') jumpTiming = -9;
-  else if (agentType === 'error-late') jumpTiming = 4;
-
-  const isDash = primitive.id.includes('dash');
-  const isDouble = primitive.id.includes('double');
-  const isControlledDrop = primitive.id === 'controlled-drop';
-  let frames = 0;
-  let phase = 'approach';
-  let hasDoubleJumped = false;
-  let hasDashed = false;
-  let airFrames = 0;
-  let releaseFrames = 0;
-
-  while (frames < 360) {
-    let keys = {};
-
-    if (phase === 'approach') {
-      keys = { ArrowRight: true };
-      const jumpLine = fromPlatform.x + fromPlatform.w - 36 + jumpTiming * 3;
-      if (sim.state.player.x >= jumpLine) {
-        phase = isControlledDrop ? 'airborne' : 'jump';
-      }
-    } else if (phase === 'jump') {
-      keys = { ArrowRight: true, Space: true };
-      releaseFrames = 0;
-      phase = 'airborne';
-    } else {
-      keys = isControlledDrop && !sim.state.player.onGround
-        ? { ArrowLeft: true }
-        : { ArrowRight: true };
-      airFrames++;
-      releaseFrames++;
-
-      if (isDouble && !hasDoubleJumped && releaseFrames > 6 && sim.state.player.vy >= -105) {
-        keys = { ArrowRight: true, Space: true };
-        hasDoubleJumped = true;
-        releaseFrames = 0;
-      }
-      if (isDash && !hasDashed && airFrames > 9 && sim.state.player.vy >= -90) {
-        keys = { ArrowRight: true, ShiftLeft: true };
-        hasDashed = true;
-      }
-    }
-
-    sim.setInputs(keys);
-    sim.step(DT);
-    frames++;
-
-    const p = sim.state.player;
-    if (
-      p.onGround
-      && p.x + p.w > toPlatform.x + 4
-      && p.x < toPlatform.x + toPlatform.w - 4
-      && Math.abs(p.y - (toPlatform.y - 48)) < 12
-    ) return true;
-
-    if (p.x > toPlatform.x + toPlatform.w + 180) return false;
-    if (p.y > Math.max(fromPlatform.y, toPlatform.y) + 220) return false;
-  }
-
-  return false;
-}
-Object.assign(__exports, { validateChunk });
 },
 "src/procgen/mycorrhiza-bridge-feasibility.js": (__exports, __require) => {
 // VALIDADOR COMPARTILHADO DA PONTE MICORRÍZICA

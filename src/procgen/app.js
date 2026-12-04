@@ -1245,6 +1245,9 @@ function prepareLevel() {
         requiredReach: gate.rise,
         accessStyle: 'phase-ascent-gate',
         ascentGateId: gate.id,
+        // torre: a escada para em `ladderCapacity`; o resto e salto duplo
+        tower: Boolean(gate.tower),
+        ladderCapacity: gate.ladderCapacity ?? null,
       },
     ];
   }

@@ -12,6 +12,7 @@ import {
   verticalBandAt,
 } from './phase-vertical-plan.js';
 import { generateLogicGraph } from './logic.js';
+import { TOWER_RISE_RANGE, solveTowerLadderCapacity } from './tower-room.js';
 import { createPhaseRecipe, directorBand } from './phase-director.js';
 import { generatePrimitives } from './primitives.js';
 import { generateGeometry } from './geometry.js';
@@ -160,6 +161,11 @@ function buildAscentGatePlatform(previous, gate, rnd, index, band) {
   const [minimumRise, maximumRise] = gate.riseRange;
   const ceiling = (band ? band.floorLimit : 235) + ASCENT_GATE_CEILING_MARGIN;
   const available = previous.y - ceiling;
+  // Torre sem pe-direito vira subida comum (o portao continua; so a torre se
+  // perde), para nao gastar o chunk nem o sorteio.
+  if (gate.tower && available < minimumRise) {
+    return buildAscentGatePlatform(previous, { ...gate, tower: false, riseRange: AZO_ASCENT_RISE_RANGE }, rnd, index, band);
+  }
   // Sem altura para o degrau, não há portão: o chunk volta a ser um chunk
   // comum. Um portão que não sobe o bastante seria saltável — e aí a escada
   // vira decoração.
@@ -171,7 +177,7 @@ function buildAscentGatePlatform(previous, gate, rnd, index, band) {
   ));
   const gap = Math.round(lerp(ASCENT_GATE_GAP_RANGE[0], ASCENT_GATE_GAP_RANGE[1], rnd()));
   const width = Math.round(lerp(ASCENT_GATE_WIDTH_RANGE[0], ASCENT_GATE_WIDTH_RANGE[1], rnd()));
-  return {
+  const platform = {
     x: previous.x + previous.w + gap,
     y: previous.y - rise,
     w: width,
@@ -184,6 +190,19 @@ function buildAscentGatePlatform(previous, gate, rnd, index, band) {
     ascentGateMechanic: gate.mechanic,
     verticalZoneId: gate.zoneId,
   };
+  if (gate.tower) {
+    // Torre: a escada para abaixo do bloco e o resto e salto duplo. A
+    // capacidade sai da fisica (tower-room); sem capacidade valida nao ha
+    // torre, e o chunk volta a ser comum — nunca um degrau que ninguem sobe.
+    const host = { ...previous, w: Math.max(previous.w, ROUTE_GATE_HOST_MIN_WIDTH) };
+    const capacity = solveTowerLadderCapacity(host, platform);
+    if (capacity === null) {
+      return buildAscentGatePlatform(previous, { ...gate, tower: false, riseRange: AZO_ASCENT_RISE_RANGE }, rnd, index, band);
+    }
+    platform.ascentGateTower = true;
+    platform.ascentGateLadderCapacity = capacity;
+  }
+  return platform;
 }
 
 // A ponte de hifas atravessa o vão na horizontal, então o desnível tem de ser
@@ -637,7 +656,7 @@ export function generateLevel(seedString, {
     for (const room of recipe?.rooms || []) {
       if (!room.gateKind) continue;
       const params = room.gateKind === 'azospirillumAscent'
-        ? { riseRange: AZO_ASCENT_RISE_RANGE }
+        ? (room.tower ? { riseRange: TOWER_RISE_RANGE, tower: true } : { riseRange: AZO_ASCENT_RISE_RANGE })
         : room.gateKind === 'mycorrhizaBridge'
           ? { gapRange: MYCORRHIZA_BRIDGE_GAP_RANGE, maximumVerticalDelta: MYCORRHIZA_BRIDGE_MAX_DELTA }
           : { landingGapRange: NITROGEN_GATE_LANDING_GAP_RANGE, targetWidthRange: NITROGEN_GATE_TARGET_WIDTH_RANGE };
@@ -833,6 +852,8 @@ export function generateLevel(seedString, {
           mechanic: gateRequest.mechanic,
           rise: gatePlatform.ascentGateRise ?? 0,
           gap: Math.round(gatePlatform.x - (prevPlatform.x + prevPlatform.w)),
+          tower: Boolean(gatePlatform.ascentGateTower),
+          ladderCapacity: gatePlatform.ascentGateLadderCapacity ?? null,
           host: prevPlatform,
           destination: gatePlatform,
           hostLogicIndex: prevPlatform.logicIndex,

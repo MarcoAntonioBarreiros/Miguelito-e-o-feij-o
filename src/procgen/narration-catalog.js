@@ -116,6 +116,8 @@ export const NARRATION = Object.freeze({
     text: 'Rhizobium + Azospirillum: o N leva a raiz lateral ao bloco' },
   'azo.ladder-needs-n': { kind: 'hint', scope: 'campaign',
     text: 'Raiz lateral parou: falta N — nodule esta raiz com Rhizobium' },
+  'azo.tower-ready': { kind: 'hint', scope: 'campaign',
+    text: 'Raiz lateral no máximo: salto duplo do último degrau' },
 
   // 4.3 Bacillus, micorriza, Pseudomonas e fósforo ---------------------------
   'bacillus.checkpoint': { kind: 'science', cardId: 'organism-bacillus',

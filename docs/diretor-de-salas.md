@@ -78,6 +78,30 @@ Decisão de 4/dez/2026: **reserva + dica, sem fallback** (`route-gate-supply.js`
 Medição (`seeds 1–60`): 0 % de portões sem nuvem antes, 0 % com a nuvem a mais
 de 6 chunks; ~2,6 nuvens reservadas por fase sobre ~19 do saco.
 
+## Torre (Etapa 4)
+
+Sempre **1 por fase** (decisão de 4/dez/2026): a sala onde o salto duplo
+ensinado na fase 3 é cobrado, junto com a sinergia Rhizobium + Azospirillum.
+
+- Degrau de 380–460 px acima do hospedeiro (`tower-room.js`,
+  `TOWER_RISE_RANGE`). A escada viva para em `ladderCapacity` (≤ 340 px, o
+  alcance máximo), afastada 130 px da parede do bloco; do último degrau um
+  **salto duplo** pousa no bloco. A capacidade sai da física (`validateChunk`):
+  salto duplo passa nos três timings, salto simples falha, nos dois extremos
+  do hospedeiro. Sem capacidade válida ou sem pé-direito, vira subida comum.
+- A escada da torre segue a curva global de N (`STOCK_FOR_FULL_REACH` 8 ≈ um
+  nódulo com 4 rizóbios na mesma raiz, ou dois com 2) — só com N cheio chega
+  ao alcance máximo; dica `azo.tower-ready` quando chega.
+- No diretor a torre **não entra no sorteio**: uma subida já sorteada vira
+  torre (a de maior pé-direito, preferindo fora de combo), para o resto da
+  receita não mudar. Se nenhuma subida tem pé-direito para a torre e para as
+  subidas seguintes, a mais baixa vira torre e as subidas posteriores que
+  perderiam o pé-direito saem da receita (viram ligação).
+
+Medição (`seeds 1–60`): 60/60 fases com torre construída; rise 380–459;
+capacidade 332–340; nenhuma sala pulada pelo gerador; plataformas antes do
+chunk da torre idênticas às de antes da regra (24 seeds).
+
 ## Fases 11, 12...
 
 Ao concluir a fase 10, um painel oferece "Próxima fase". O botão gera a
