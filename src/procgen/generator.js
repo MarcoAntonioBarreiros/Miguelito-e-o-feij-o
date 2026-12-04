@@ -1048,13 +1048,33 @@ export function generateLevel(seedString, {
   const exudatePlatforms = traversalEncounters.length
     ? getPrimaryTraversalPlatforms({ platforms })
     : platforms;
+  // Exsudato e secrecao de RAIZ (4/12/2026): o sorteio continua por plataforma
+  // (mesmo consumo de RNG, mesma contagem), mas um exsudato sorteado sobre
+  // SOLO vai para a raiz mais proxima a <= 2 chunks de rota; sem raiz perto,
+  // e suprimido. Antes ~30 % dos exsudatos boiavam sobre torroes de solo.
+  const rootHostFor = (index) => {
+    let best = null;
+    for (let j = Math.max(0, index - 5); j < Math.min(exudatePlatforms.length, index + 6); j++) {
+      const candidate = exudatePlatforms[j];
+      if (candidate.type !== 'root' || candidate.recovery || candidate.w < 75) continue;
+      const distance = Math.abs(candidate.logicIndex - exudatePlatforms[index].logicIndex);
+      if (distance > 2) continue;
+      const score = distance * 1000 + Math.abs(candidate.x - exudatePlatforms[index].x);
+      if (!best || score < best.score) best = { candidate, score };
+    }
+    return best?.candidate || null;
+  };
   for (let i = 2; i < exudatePlatforms.length; i++) {
-    const plat = exudatePlatforms[i];
-    if (plat.recovery || plat.w < 75 || rnd() >= .35) continue;
+    const sorted = exudatePlatforms[i];
+    if (sorted.recovery || sorted.w < 75 || rnd() >= .35) continue;
+    const xFraction = rnd();
+    const yFraction = rnd();
+    const plat = sorted.type === 'root' ? sorted : rootHostFor(i);
+    if (!plat) continue;
     const exudate = {
       logicIndex: plat.logicIndex,
-      x: plat.x + 30 + rnd() * Math.max(1, plat.w - 60),
-      y: plat.y - 25 - rnd() * 15,
+      x: plat.x + 30 + xFraction * Math.max(1, plat.w - 60),
+      y: plat.y - 25 - yFraction * 15,
       taken: false,
     };
     if (traversalEncounters.length) {
