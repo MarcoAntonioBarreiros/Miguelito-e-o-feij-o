@@ -213,13 +213,49 @@ function drawProtozoan(ctx, random, x, y) {
   ctx.ellipse(0, 0, rx, ry, 0, 0, TAU);
   ctx.fill();
   ctx.stroke();
-  ctx.fillStyle = 'rgba(140,220,207,.22)';
-  for (let i = 0; i < 4; i++) {
-    const angle = i * 1.7 + random();
+  // Detalhe interno (4/12/2026): vacuolos alimentares agrupados no eixo com a
+  // "dieta" sorteada por individuo (vermelho-congo, ambar, oliva), macronucleo
+  // em salsicha e vacuolo contratil em estrela — os mesmos do plancton 2,5D,
+  // em tons baixos (e fundo).
+  const dietRoll = random();
+  const diet = dietRoll < 0.42 ? [214, 84, 72] : dietRoll < 0.74 ? [212, 142, 60] : [150, 168, 62];
+  const vacuoles = 3 + Math.floor(random() * 3);
+  for (let i = 0; i < vacuoles; i++) {
+    const vx = (-0.6 + 1.2 * (i + 0.5) / vacuoles + (random() - 0.5) * 0.22) * rx;
+    const vy = (random() - 0.5) * 0.7 * ry;
+    const vr = 1.4 + random() * 2.0;
+    ctx.fillStyle = `rgba(${diet[0]},${diet[1]},${diet[2]},.26)`;
     ctx.beginPath();
-    ctx.arc(Math.cos(angle) * rx * 0.46, Math.sin(angle) * ry * 0.48, 1.6 + random() * 2.2, 0, TAU);
+    ctx.arc(vx, vy, vr, 0, TAU);
+    ctx.fill();
+    ctx.fillStyle = `rgba(${diet[0]},${diet[1]},${diet[2]},.16)`;
+    ctx.beginPath();
+    ctx.arc(vx, vy, vr * 1.6, 0, TAU);
     ctx.fill();
   }
+  // macronucleo: salsicha rosada ao longo do eixo
+  ctx.strokeStyle = 'rgba(205,120,150,.20)';
+  ctx.lineWidth = Math.max(2.2, ry * 0.42);
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(-rx * 0.26, -ry * 0.1);
+  ctx.lineTo(rx * 0.22, ry * 0.12);
+  ctx.stroke();
+  // vacuolo contratil em estrela (canais radiais), no polo posterior
+  const cvx = -rx * 0.56, cvy = ry * 0.3, cvr = 1.3 + random() * 1.4;
+  ctx.strokeStyle = 'rgba(200,240,255,.26)';
+  ctx.lineWidth = 0.7;
+  for (let i = 0; i < 6; i++) {
+    const a = i / 6 * TAU + random() * 0.3;
+    ctx.beginPath();
+    ctx.moveTo(cvx + Math.cos(a) * cvr, cvy + Math.sin(a) * cvr);
+    ctx.lineTo(cvx + Math.cos(a) * (cvr + 3 + random() * 2), cvy + Math.sin(a) * (cvr + 3 + random() * 2));
+    ctx.stroke();
+  }
+  ctx.fillStyle = 'rgba(200,240,255,.30)';
+  ctx.beginPath();
+  ctx.arc(cvx, cvy, cvr, 0, TAU);
+  ctx.fill();
   ctx.strokeStyle = 'rgba(125,207,199,.20)';
   ctx.lineWidth = 0.8;
   for (let i = 0; i < 10; i++) {
