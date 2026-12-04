@@ -38,11 +38,16 @@ function hash01(x, y) {
 }
 
 // Superfície de onde o item brota: o topo da própria raiz quando o item a
-// conhece; senão, a plataforma logo abaixo dele.
+// conhece; senão, a RAIZ logo abaixo dele. Só raiz: exsudato é secreção da
+// raiz, não do solo — sobre plataforma de solo (salas de túnel, saídas) o
+// item aparece como antes, sem brotar (4/12/2026: 27 % dos exsudatos de uma
+// amostra brotavam do solo).
+const isRoot = platform => platform?.type === 'root';
 export function budSurfaceY(item, level) {
-  if (item.platform && Number.isFinite(item.platform.y)) return item.platform.y;
+  if (item.platform && Number.isFinite(item.platform.y)) return isRoot(item.platform) ? item.platform.y : null;
   let best = null;
   for (const platform of level?.platforms || []) {
+    if (!isRoot(platform)) continue;
     if (!Number.isFinite(platform.x) || !Number.isFinite(platform.y)) continue;
     if (item.x < platform.x - 4 || item.x > platform.x + platform.w + 4) continue;
     const drop = platform.y - item.y;

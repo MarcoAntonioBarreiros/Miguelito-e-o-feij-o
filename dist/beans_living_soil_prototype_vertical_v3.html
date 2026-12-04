@@ -1158,7 +1158,7 @@ html.tutorial-open .phase-lab-toggle, html.tutorial-open .phase-lab { display: n
   </div>
 
   <script>
-window.__BEANS_BUILD__ = {"commit":"c721272","subject":"Comemoração: os pulsos 2 e 3 continuam da raiz pelo caule do feijoeiro a","builtAt":"2026-12-04 12:16"};
+window.__BEANS_BUILD__ = {"commit":"e5421bb","subject":"Fase 9: foco contido fora de alcance congela; disseminação orgânica só d","builtAt":"2026-12-04 12:23"};
 (() => {
 'use strict';
 const __modules = {
@@ -10706,11 +10706,16 @@ function hash01(x, y) {
 }
 
 // Superfície de onde o item brota: o topo da própria raiz quando o item a
-// conhece; senão, a plataforma logo abaixo dele.
+// conhece; senão, a RAIZ logo abaixo dele. Só raiz: exsudato é secreção da
+// raiz, não do solo — sobre plataforma de solo (salas de túnel, saídas) o
+// item aparece como antes, sem brotar (4/12/2026: 27 % dos exsudatos de uma
+// amostra brotavam do solo).
+const isRoot = platform => platform?.type === 'root';
 function budSurfaceY(item, level) {
-  if (item.platform && Number.isFinite(item.platform.y)) return item.platform.y;
+  if (item.platform && Number.isFinite(item.platform.y)) return isRoot(item.platform) ? item.platform.y : null;
   let best = null;
   for (const platform of level?.platforms || []) {
+    if (!isRoot(platform)) continue;
     if (!Number.isFinite(platform.x) || !Number.isFinite(platform.y)) continue;
     if (item.x < platform.x - 4 || item.x > platform.x + platform.w + 4) continue;
     const drop = platform.y - item.y;
