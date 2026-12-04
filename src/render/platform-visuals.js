@@ -437,7 +437,7 @@ export function createPlatformVisuals({ state }) {
       const ladder = (state.level.azospirillumRootLadders || [])
         .find(entry => entry.ascentGateId === gate.id || entry.host === host) || null;
       const developed = gate.kind === 'azospirillumAscent'
-        ? Boolean(ladder?.developed)
+        ? Boolean(ladder?.runtime ? ladder.reachedDestination : ladder?.developed)
         : gate.kind === 'phosphateWall'
           ? Boolean(gate.deposit?.broken)
           : false;

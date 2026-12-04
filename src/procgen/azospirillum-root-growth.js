@@ -158,6 +158,27 @@ function buildSteps(slot, config, ladderId) {
   });
 }
 
+// Degraus de uma escada VIVA a partir da geometria pura (layoutRuntimeLadder):
+// usados pela escada de runtime e pelos portoes de subida do diretor.
+function runtimeStepsFrom(layout, ladderId) {
+  return layout.steps.map(step => ({
+    id: `${ladderId}-step-${step.index + 1}`,
+    index: step.index,
+    centerX: step.centerX,
+    y: step.y,
+    rise: step.rise,
+    startWidth: 14,
+    startHeight: 4,
+    targetWidth: BRANCH_WIDTH,
+    targetHeight: 12,
+    currentWidth: 14,
+    currentHeight: 4,
+    progress: 0,
+    mature: false,
+    collider: null,
+  }));
+}
+
 function cubicBezierPoint(start, controlA, controlB, end, t) {
   const inverse = 1 - t;
   const inverse2 = inverse * inverse;
@@ -300,6 +321,12 @@ export function generateAzospirillumRootLadders({
       host.y - destination.y,
     );
     const dynamicOptional = request.accessStyle === 'dynamic-optional-detour';
+    // Portao de subida do diretor: escada VIVA (regra fixa 1 — a raiz lateral
+    // do Azospirillum sempre responde ao estoque de N). A geometria nasce aqui,
+    // pronta para a auditoria de integridade do portao (um portao = uma escada
+    // valida), com a mesma funcao da escada de runtime; o pe e reancorado em
+    // `colony.x` quando a primeira colonia amadurece (updateRuntimeLadder).
+    const gateLive = request.accessStyle === 'phase-ascent-gate';
     // Degraus continuam usando a mesma geometria/collider do sistema existente.
     // Em acessos muito altos, aumentamos apenas a contagem para manter o
     // espaçamento praticável; nenhuma plataforma da rota é deslocada.
@@ -327,9 +354,12 @@ export function generateAzospirillumRootLadders({
     const dynamicGeometry = dynamicOptional
       ? buildDynamicOptionalSteps(host, destination, id)
       : null;
-    const stepCount = dynamicGeometry?.steps.length ?? legacyStepCount;
-    const start = dynamicGeometry?.start ?? topPoint(host, host.x + host.w / 2);
-    const end = dynamicGeometry?.end ?? topPoint(destination, start.x);
+    const liveLayout = gateLive
+      ? layoutRuntimeLadder(host, destination, host.y - destination.y, null)
+      : null;
+    const stepCount = dynamicGeometry?.steps.length ?? liveLayout?.steps.length ?? legacyStepCount;
+    const start = dynamicGeometry?.start ?? liveLayout?.start ?? topPoint(host, host.x + host.w / 2);
+    const end = dynamicGeometry?.end ?? liveLayout?.end ?? topPoint(destination, start.x);
     const ladder = {
       id,
       blockType: AZOSPIRILLUM_ROOT_LADDER_BLOCK_TYPE,
@@ -384,7 +414,24 @@ export function generateAzospirillumRootLadders({
       endY: end.y,
       steps: [],
     };
+    if (gateLive) {
+      // Topo VIVO comeca no pe (alcance 0) e sobe com o N; o topo da
+      // capacidade e o bloco do portao. `runtime` roteia para a escada viva.
+      Object.assign(ladder, {
+        runtime: true,
+        gateLive: true,
+        reach: 0,
+        endX: start.x,
+        endY: start.y,
+        capacityEndX: end.x,
+        capacityEndY: end.y,
+        capacityReach: liveLayout.capacityReach,
+        anchoredToColony: false,
+        reachedDestination: false,
+      });
+    }
     ladder.steps = dynamicGeometry?.steps
+      || (liveLayout ? runtimeStepsFrom(liveLayout, id) : null)
       || buildSteps(slot, { ...authoredConfig, stepCount }, id);
     if (dynamicOptional) {
       for (const step of ladder.steps) {
@@ -1010,6 +1057,21 @@ export function createAzospirillumRootGrowth({ state, entities, inoculants }) {
     const audio = entities?.audio;
     const loopKey = `azospirillum-growth:${ladder.id}`;
 
+    // Portao do diretor: a raiz lateral sai do ponto de inoculacao. A geometria
+    // da geracao (pe no centro) so serviu a auditoria; na primeira colonia, com
+    // nenhum degrau nascido ainda, o pe passa a `colony.x` — mesma geometria
+    // da prova da fase 3 (inclina ate o topo do bloco, sem encostar na parede).
+    if (ladder.gateLive && colony && !ladder.anchoredToColony && ladder.progress === 0) {
+      const layout = layoutRuntimeLadder(ladder.host, ladder.destination, ladder.capacityReach, colony.x);
+      ladder.startX = layout.start.x;
+      ladder.startY = layout.start.y;
+      ladder.capacityEndX = layout.end.x;
+      ladder.capacityEndY = layout.end.y;
+      ladder.capacityReach = layout.capacityReach;
+      ladder.steps = runtimeStepsFrom(layout, ladder.id);
+      ladder.anchoredToColony = true;
+    }
+
     // alvo vivo: sem colonia funcional o estoque associativo dela nao conta e
     // a escada para de crescer (e pode retrair); com colonia, segue o estoque
     const target = colony ? liveTargetReach(ladder) : Math.min(ladder.reach, liveTargetReach(ladder));
@@ -1091,6 +1153,9 @@ export function createAzospirillumRootGrowth({ state, entities, inoculants }) {
     const topMature = steps.filter(step => step.mature).reduce((top, step) => Math.max(top, step.rise), 0);
     ladder.matureReach = topMature;
     const reachedTop = developedNow && ladder.reach >= ladder.capacityReach - 1;
+    // Portao: "aberto" e chegar ao bloco, nao `developed` (que e verdadeiro
+    // tambem com a escada curta e madura). Vivo: volta a false se o N cair.
+    ladder.reachedDestination = Boolean(ladder.destination) && reachedTop;
     if (ladder.mandatoryChallenge && state.level.azospirillumChallenge && !state.level.azospirillumChallenge.developed) {
       // a prova fica pronta quando a raiz lateral chega ao bloco. E pode voltar
       // a nao estar pronta se o N cair — o marco (challenge.developed) e o da
@@ -1121,12 +1186,17 @@ export function createAzospirillumRootGrowth({ state, entities, inoculants }) {
       state.level.azospirillumSynergyNarrated = true;
       narrate(state, 'azo.ladder-synergy');
     }
-    // Escada obrigatoria parada abaixo do bloco, sem nodulo na raiz: falta N.
-    if (ladder.mandatoryChallenge && !state.level.azospirillumStallHinted) {
+    // Escada obrigatoria (uma vez por fase) ou portao do diretor (uma vez por
+    // portao) parada abaixo do bloco, sem nodulo na raiz: falta N.
+    const wantsStallHint = ladder.mandatoryChallenge
+      ? !state.level.azospirillumStallHinted
+      : ladder.gateLive && !ladder.stallHinted;
+    if (wantsStallHint) {
       const stalled = colony && developedNow && !reachedTop;
       ladder.stallSeconds = stalled ? (ladder.stallSeconds || 0) + dt : 0;
       if (ladder.stallSeconds >= MANDATORY_STALL_HINT_SECONDS) {
-        state.level.azospirillumStallHinted = true;
+        if (ladder.mandatoryChallenge) state.level.azospirillumStallHinted = true;
+        ladder.stallHinted = true;
         narrate(state, 'azo.ladder-needs-n');
       }
     }
@@ -1163,22 +1233,7 @@ export function createAzospirillumRootGrowth({ state, entities, inoculants }) {
     if (end.y >= start.y - 40) return null;
 
     const id = `azo-ladder-runtime-${++runtimeLadderId}`;
-    const steps = layout.steps.map(step => ({
-      id: `${id}-step-${step.index + 1}`,
-      index: step.index,
-      centerX: step.centerX,
-      y: step.y,
-      rise: step.rise,
-      startWidth: 14,
-      startHeight: 4,
-      targetWidth: BRANCH_WIDTH,
-      targetHeight: 12,
-      currentWidth: 14,
-      currentHeight: 4,
-      progress: 0,
-      mature: false,
-      collider: null,
-    }));
+    const steps = runtimeStepsFrom(layout, id);
 
     const capacityReach = layout.capacityReach;
     return {
@@ -1230,11 +1285,12 @@ export function createAzospirillumRootGrowth({ state, entities, inoculants }) {
   }
 
   // Alcance-alvo VIVO de uma escada de runtime, recalculado a cada quadro.
-  // Obrigatoria: do minimo ate a capacidade (topo do bloco), proporcional ao
-  // estoque de N ate MANDATORY_STOCK_FOR_TARGET. Opcional: curva global
-  // (STOCK_FOR_FULL_REACH), limitada pela capacidade da geometria.
+  // Obrigatoria (fase 3) e portao do diretor: do minimo ate a capacidade (topo
+  // do bloco), proporcional ao estoque de N ate MANDATORY_STOCK_FOR_TARGET —
+  // o portao repete a licao da fase 3, qualquer que seja a altura dele.
+  // Opcional: curva global (STOCK_FOR_FULL_REACH), limitada pela capacidade.
   function liveTargetReach(ladder) {
-    if (ladder.mandatoryChallenge) {
+    if (ladder.mandatoryChallenge || ladder.gateLive) {
       const supply = clamp(nitrogenStock(ladder.host) / MANDATORY_STOCK_FOR_TARGET, 0, 1);
       return clamp(RUNTIME_MIN_REACH + supply * (ladder.capacityReach - RUNTIME_MIN_REACH), 0, ladder.capacityReach);
     }

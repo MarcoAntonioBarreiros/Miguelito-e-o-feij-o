@@ -493,6 +493,11 @@ function phaseSilhouetteDebug(level) {
     if (gate.kind === 'azospirillumAscent') {
       const ladder = ladderOf(gate);
       if (!ladder) return 'SEM ESCADA';
+      if (ladder.reachedDestination) return 'escada no bloco';
+      if (ladder.runtime) {
+        return `raiz lateral ${Math.round(ladder.reach || 0)}/${Math.round(ladder.capacityReach || 0)}px`
+          + (ladder.colony ? '' : ' (sem colonia)');
+      }
       if (ladder.developed) return 'escada madura';
       return ladder.progress > 0
         ? `escada ${Math.round(ladder.progress * 100)}%${ladder.paused ? ' pausada' : ''}`

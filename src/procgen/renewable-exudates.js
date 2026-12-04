@@ -252,7 +252,9 @@ export function createRenewableExudates({ state, seedValue = null, phase = null,
     }
     for (const ladder of level().azospirillumRootLadders || []) {
       if (ladder.accessStyle !== 'phase-ascent-gate') continue;
-      if (ladder.developed) continue;
+      // Escada viva: `developed` tambem vale para a escada curta e madura;
+      // o portao so esta aberto quando a raiz lateral chegou ao bloco.
+      if (ladder.reachedDestination) continue;
       if (ladder.host) candidates.push(ladder.host);
     }
     if (!candidates.length) return null;
