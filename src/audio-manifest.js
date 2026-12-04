@@ -206,12 +206,12 @@ const CORE_TRACKS = Object.freeze({
     defaultGain: 1,
     preload: 'metadata',
   }),
-  // Tema da minhoca gigante ("The Weight of Silence", de Marco, inteira): a
+  // Tema da minhoca gigante ("The Weight of the Pulse", de Marco, inteira): a
   // partir da aparicao vira a musica da fase e repete do inicio ate a fase
   // acabar (giant-worm-event). Tem prioridade sobre a calmaria.
   musicGiantWorm: Object.freeze({
     id: 'musicGiantWorm',
-    src: `${MUSIC}music_giant_worm_the_weight_of_silence_loop.ogg`,
+    src: `${MUSIC}music_giant_worm_the_weight_of_the_pulse_loop.ogg`,
     kind: 'music',
     loop: true,
     defaultGain: .9,

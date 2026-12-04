@@ -23,7 +23,7 @@ percebe e fica maravilhada.
 | --- | --- | --- |
 | presságio | 11 s | o fundo esvazia (2D: camada de biologia esmaece; 2,5D: plâncton some); sub-grave `minhoca_3` toca inteiro, crescendo |
 | tremor | 4 s | micro-tremor de câmera, grãos caindo da base dos torrões (partículas do nível), Miguelito parado vira para onde ela vem (a câmera acompanha pelo look-ahead), vibração no celular; `grãos_3` uma vez |
-| passagem | comprimento ÷ velocidade (~2–3 min) | ela atravessa o fundo; `minhoca_2` e `grãos_2` em loop, inteiros; a música da fase vira "The Weight of Silence" (inteira, em loop) e **fica até a fase acabar** |
+| passagem | comprimento ÷ velocidade (~2–3 min) | ela atravessa o fundo; `minhoca_3` e `grãos_2` em loop, inteiros; a música da fase vira "The Weight of the Pulse" (inteira, em loop) e **fica até a fase acabar** |
 | rastro | 30 s | coprólitos pastel no solo do fundo, esmaecendo; o fundo volta |
 
 Áudio no manifesto: `musicGiantWorm`, `giantWormRumble`, `giantWormSoilBurst`

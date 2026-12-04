@@ -13,9 +13,9 @@
 //              tremor     micro-tremor de camera, graos caindo dos torroes,
 //                         Miguelito parado vira para o lado de onde ela vem,
 //                         vibracao no celular, `graos_3` uma vez;
-//              passagem   ela atravessa o fundo; `minhoca_2` + `graos_2` em
+//              passagem   ela atravessa o fundo; `minhoca_3` + `graos_2` em
 //                         loop (inteiros), a musica vira o tema dela ("The
-//                         Weight of Silence", inteira, em loop ate o fim da
+//                         Weight of the Pulse", inteira, em loop ate o fim da
 //                         fase);
 //              rastro     coprolitos pastel no solo do fundo, esmaecendo.
 //
