@@ -184,7 +184,17 @@ export function createPhysicsVfxDirector({ particles = physicsParticles } = {}) 
   // lados. A festa acontece ao longo da raiz, onde a camera esta; no colo so o
   // fechamento. `path` = { main: [{x,y}...] da ponta ao colo, branches:
   // [[{x,y}...], ...] cada um da insercao para fora }.
-  function rootWave(path, seconds = .9) {
+  // Paletas, uma por pulso: cada subida tem a sua cor dominante e as rajadas
+  // misturam todas (multicor, como fogos).
+  const WAVE_PALETTES = [
+    { flow: '#d9ff8a', flow2: '#ffe08a', arc: '#e8ffb0', bursts: ['#d9ff8a', '#ffe08a', '#7fd2ff', '#ff9ad5'] },
+    { flow: '#7fd2ff', flow2: '#d6afff', arc: '#dff4ff', bursts: ['#7fd2ff', '#d6afff', '#ffe08a', '#ff9ad5', '#d9ff8a'] },
+    { flow: '#ffd36f', flow2: '#ff9ad5', arc: '#fff1c8', bursts: ['#ffe08a', '#ff9ad5', '#d9ff8a', '#7fd2ff', '#d6afff', '#ffffff'] },
+  ];
+
+  // `seconds` e a duracao de UM pulso; `pulses` subidas encadeadas, cada uma
+  // mais forte e com outra paleta — a comemoracao dura ~pulses × seconds.
+  function rootWave(path, seconds = .9, { pulses = 3 } = {}) {
     const main = Array.isArray(path) ? path : path?.main;
     if (!main?.length) return;
     const branches = Array.isArray(path) ? [] : (path.branches || []);
@@ -193,61 +203,66 @@ export function createPhysicsVfxDirector({ particles = physicsParticles } = {}) 
     let len = 0;
     for (let i = 1; i < dense.length; i++) len += Math.hypot(dense[i].x - dense[i - 1].x, dense[i].y - dense[i - 1].y);
     const travel = Math.max(.8, seconds * .88);
-    const v = len / travel;
     const top = main[main.length - 1];
-    const GREEN = '#d9ff8a', GOLD = '#ffe08a', WHITE = '#f4ffe0';
+    const pick = arr => arr[(Math.random() * arr.length) | 0];
 
-    // o pulso: corrente de luz subindo pelo eixo
-    particles.flow(dense, 40, GREEN, { speed: [v * .94, v * 1.06], radius: [1.6, 2.8], amp: 6, life: travel + .6 });
-    particles.flow(dense, 14, GOLD, { speed: [v * .88, v], radius: [1.3, 2.2], amp: 8, life: travel + .6 });
-
-    // por onde a frente passa: arcos e rajadas, alternando os lados
-    for (let i = 0; i < total; i += 2) {
-      const u = i / Math.max(1, total - 1);
-      const pt = dense[i];
-      const side = (i / 2) % 2 ? 1 : -1;
-      schedule(u * travel, () => {
-        particles.flow(dense, 2, GREEN, { u0: u, speed: [v * .9, v * 1.1], radius: [1.2, 2], amp: 7, life: travel + .6 });
-        // arco: da superficie da raiz para um ponto do solo ao redor
-        const from = { x: pt.x + side * 10, y: pt.y };
-        const ang = side > 0 ? rand(-.9, .5) : Math.PI - rand(-.9, .5);
-        const d = rand(28, 62);
-        particles.arcs(from, { x: from.x + Math.cos(ang) * d, y: from.y + Math.sin(ang) * d }, 1, i % 6 ? GREEN : WHITE, { life: .16, width: 1.3, jitter: 7 });
-        if (i % 4 === 0) {
-          const d2 = rand(22, 48), ang2 = ang + rand(-.9, .9);
-          particles.arcs(from, { x: from.x + Math.cos(ang2) * d2, y: from.y + Math.sin(ang2) * d2 }, 1, GREEN, { life: .12, width: 1, jitter: 5 });
-        }
-        // rajada que se replica, a cada ~30 px
-        if (i % 6 === 0) {
-          particles.sparks(pt.x + side * 14, pt.y - 4, 9, i % 12 ? GREEN : GOLD, { speed: [100, 230], radius: [1.3, 2.3] });
-        }
-        if (i % 4 === 2) particles.spores(pt.x, pt.y, 2, GREEN, { speed: 30, life: 2, drift: -60, stick: false, spread: 10, radius: [.9, 1.6] });
-      });
-    }
-    // ramos: energizam para dentro do eixo pouco antes de a frente passar
-    for (const branch of branches) {
-      if (!branch?.length) continue;
-      const at = nearestT(main, branch[0]);
-      const inward = densify(branch.slice().reverse(), 8);
-      let blen = 0;
-      for (let i = 1; i < inward.length; i++) blen += Math.hypot(inward[i].x - inward[i - 1].x, inward[i].y - inward[i - 1].y);
-      const dur = .35;
-      const tipPt = inward[0], midPt = inward[Math.floor(inward.length / 2)];
-      schedule(Math.max(0, at * travel - dur), () => {
-        particles.flow(inward, 10, GREEN, { speed: [blen / dur * .9, blen / dur * 1.1], radius: [1.1, 2], amp: 4, life: dur + .5 });
-        particles.arcs(tipPt, { x: tipPt.x + rand(-30, 30), y: tipPt.y + rand(-30, 30) }, 1, GREEN, { life: .14, width: 1, jitter: 5 });
-        particles.sparks(midPt.x, midPt.y, 6, GOLD, { speed: [70, 160], radius: [1.1, 1.9] });
-      });
-    }
-    // colo: fechamento — coroa de arcos e uma rajada, sem jato
-    schedule(travel, () => {
-      for (let k = 0; k < 5; k++) {
-        const ang = -Math.PI / 2 + (k - 2) * .5;
-        particles.arcs({ x: top.x, y: top.y }, { x: top.x + Math.cos(ang) * rand(30, 50), y: top.y + Math.sin(ang) * rand(30, 50) }, 1, WHITE, { life: .2, width: 1.4, jitter: 8 });
+    const pulse = (k, pal) => {
+      const v = len / travel;
+      const gain = 1 + k * .35;   // cada pulso mais forte
+      const WHITE = '#f4ffe0';
+      particles.flow(dense, Math.round(40 * gain), pal.flow, { speed: [v * .94, v * 1.06], radius: [1.6, 2.8], amp: 6, life: travel + .6 });
+      particles.flow(dense, Math.round(14 * gain), pal.flow2, { speed: [v * .88, v], radius: [1.3, 2.2], amp: 8, life: travel + .6 });
+      for (let i = 0; i < total; i += 2) {
+        const u = i / Math.max(1, total - 1);
+        const pt = dense[i];
+        const side = ((i / 2) + k) % 2 ? 1 : -1;
+        schedule(u * travel, () => {
+          particles.flow(dense, 2, pal.flow, { u0: u, speed: [v * .9, v * 1.1], radius: [1.2, 2], amp: 7, life: travel + .6 });
+          const from = { x: pt.x + side * 10, y: pt.y };
+          const ang = side > 0 ? rand(-.9, .5) : Math.PI - rand(-.9, .5);
+          const d = rand(28, 62) * (1 + k * .15);
+          particles.arcs(from, { x: from.x + Math.cos(ang) * d, y: from.y + Math.sin(ang) * d }, 1, i % 6 ? pal.arc : WHITE, { life: .16, width: 1.3, jitter: 7 });
+          if (i % 4 === 0) {
+            const d2 = rand(22, 48), ang2 = ang + rand(-.9, .9);
+            particles.arcs(from, { x: from.x + Math.cos(ang2) * d2, y: from.y + Math.sin(ang2) * d2 }, 1, pick(pal.bursts), { life: .12, width: 1, jitter: 5 });
+          }
+          if (i % 6 === 0) {
+            particles.sparks(pt.x + side * 14, pt.y - 4, Math.round(9 * gain), pick(pal.bursts), { speed: [100, 230], radius: [1.3, 2.3] });
+            if (k > 0) particles.sparks(pt.x - side * 14, pt.y - 10, 6, pick(pal.bursts), { speed: [80, 200], radius: [1.1, 2] });
+          }
+          if (i % 4 === 2) particles.spores(pt.x, pt.y, 2, pick(pal.bursts), { speed: 30, life: 2, drift: -60, stick: false, spread: 10, radius: [.9, 1.6] });
+        });
       }
-      particles.sparks(top.x, top.y - 6, 16, GOLD, { speed: [120, 260], radius: [1.4, 2.6] });
-      particles.spores(top.x, top.y, 14, GREEN, { speed: 60, life: 2.6, drift: -70, stick: false, spread: 14, radius: [1, 1.9] });
-    });
+      for (const branch of branches) {
+        if (!branch?.length) continue;
+        const at = nearestT(main, branch[0]);
+        const inward = densify(branch.slice().reverse(), 8);
+        let blen = 0;
+        for (let i = 1; i < inward.length; i++) blen += Math.hypot(inward[i].x - inward[i - 1].x, inward[i].y - inward[i - 1].y);
+        const dur = .35;
+        const tipPt = inward[0], midPt = inward[Math.floor(inward.length / 2)];
+        schedule(Math.max(0, at * travel - dur), () => {
+          particles.flow(inward, 10, pal.flow2, { speed: [blen / dur * .9, blen / dur * 1.1], radius: [1.1, 2], amp: 4, life: dur + .5 });
+          particles.arcs(tipPt, { x: tipPt.x + rand(-30, 30), y: tipPt.y + rand(-30, 30) }, 1, pal.arc, { life: .14, width: 1, jitter: 5 });
+          particles.sparks(midPt.x, midPt.y, 6, pick(pal.bursts), { speed: [70, 160], radius: [1.1, 1.9] });
+        });
+      }
+      schedule(travel, () => {
+        for (let j = 0; j < 5; j++) {
+          const ang = -Math.PI / 2 + (j - 2) * .5;
+          particles.arcs({ x: top.x, y: top.y }, { x: top.x + Math.cos(ang) * rand(30, 50), y: top.y + Math.sin(ang) * rand(30, 50) }, 1, WHITE, { life: .2, width: 1.4, jitter: 8 });
+        }
+        particles.sparks(top.x, top.y - 6, Math.round(16 * gain), pick(pal.bursts), { speed: [120, 260], radius: [1.4, 2.6] });
+        particles.sparks(top.x, top.y - 6, 10, pick(pal.bursts), { speed: [120, 260], radius: [1.2, 2.2] });
+        particles.spores(top.x, top.y, 14, pal.flow, { speed: 60, life: 2.6, drift: -70, stick: false, spread: 14, radius: [1, 1.9] });
+      });
+    };
+
+    for (let k = 0; k < pulses; k++) {
+      const pal = WAVE_PALETTES[k % WAVE_PALETTES.length];
+      // o pulso seguinte parte quando o anterior chega ao colo
+      schedule(k * (travel + .15), () => pulse(k, pal));
+    }
   }
 
   const rand = (a, b) => a + Math.random() * (b - a);
