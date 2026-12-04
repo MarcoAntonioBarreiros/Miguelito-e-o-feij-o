@@ -346,17 +346,22 @@ test('a raiz lateral nasce onde a colonia esta (colony.x), nao no centro do hosp
   }
 });
 
-test('raiz OPCIONAL sem bloco ao alcance: sobe reta e curta do ponto de inoculacao', () => {
-  const { state, host, growth } = makeOptionalRootState(40);
-  const colony = state.level.__colony;
-  colony.x = host.x + host.w - 30;
-  developLadder(growth, state);
-  const ladder = state.level.azospirillumRootLadders[0];
-  assert.equal(ladder.destination, null);
-  assert.equal(Math.round(ladder.startX), host.x + host.w - 30);
-  assert.equal(Math.round(ladder.capacityEndX), Math.round(ladder.startX), 'reta');
-  assert.ok(ladder.capacityReach <= 170 + 1, `curta (${Math.round(ladder.capacityReach)}px)`);
-  assert.ok(ladder.steps.length >= 2 && ladder.steps.length <= 3);
+test('raiz OPCIONAL sem bloco ao alcance: sobe reta do ponto de inoculacao, e a altura e a do estoque de N', () => {
+  const alturaCom = (nitrogen) => {
+    const { state, host, growth } = makeOptionalRootState(nitrogen);
+    state.level.__colony.x = host.x + host.w - 30;
+    developLadder(growth, state);
+    const ladder = state.level.azospirillumRootLadders[0];
+    assert.equal(ladder.destination, null);
+    assert.equal(Math.round(ladder.startX), host.x + host.w - 30);
+    assert.equal(Math.round(ladder.capacityEndX), Math.round(ladder.startX), 'reta');
+    return ladder.reach;
+  };
+  const pobre = alturaCom(0);
+  const rica = alturaCom(40);
+  assert.ok(pobre <= 96 + 1, `sem N: minimo (${Math.round(pobre)}px)`);
+  // capacidade = (host.y - 6) - (host.y - 340) = 334
+  assert.ok(rica >= 334 - 1, `com N farto: maximo (${Math.round(rica)}px) — a escada responde ao N com ou sem bloco`);
 });
 
 test('pousar num bloco nao relacionado limpa o estado transitorio (morte/respawn)', () => {

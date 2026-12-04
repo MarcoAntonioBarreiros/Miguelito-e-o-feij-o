@@ -27,10 +27,6 @@ export function runtimeStepCount(reach) {
   return clamp(raw, RUNTIME_MIN_STEPS, RUNTIME_MAX_STEPS);
 }
 
-// Sem bloco ao alcance a raiz lateral sobe reta do ponto de inoculacao e
-// curta (3 degraus): ainda serve de degrau, nunca mais nasce "no meio do nada".
-export const STRAIGHT_LADDER_REACH = 170;
-
 // Pontos (pe, topo da capacidade) e degraus de uma escada que sai do ponto de
 // inoculacao (`originX`, a posicao da colonia; sem ele, o centro do
 // hospedeiro) e sobe ate `end` (topo do destino, ou um ponto reto acima).

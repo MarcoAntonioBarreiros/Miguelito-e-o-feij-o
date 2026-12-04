@@ -6,7 +6,7 @@ import { getNitrogenAvailability } from './nitrogen-availability.js';
 import { sameRootSystem } from './azospirillum-nitrogen.js';
 import {
   BRANCH_WIDTH, ROOT_SWAY_MAX, RUNTIME_TARGET_STEP_SPACING, RUNTIME_MIN_STEPS, RUNTIME_MAX_STEPS,
-  topPoint, runtimeStepCount, layoutRuntimeLadder, STRAIGHT_LADDER_REACH,
+  topPoint, runtimeStepCount, layoutRuntimeLadder,
 } from './azospirillum-ladder-geometry.js';
 import { synchronizeWorldBounds } from './world-bounds.js';
 import { fxLanded } from '../game-audio.js';
@@ -1289,9 +1289,9 @@ export function createAzospirillumRootGrowth({ state, entities, inoculants }) {
 
       // Sai do ponto de inoculacao (colony.x). Havendo bloco alcancavel com
       // estoque cheio, a escada inclina para ele e so o ALCANCA quando o N
-      // bastar; sem bloco, sobe reta e curta (STRAIGHT_LADDER_REACH).
-      const destination = destinationFor(host, RUNTIME_MAX_REACH, colony.x);
-      const ladder = createRuntimeLadder(host, destination, destination ? RUNTIME_MAX_REACH : STRAIGHT_LADDER_REACH, colony.x);
+      // bastar; sem bloco, sobe reta — e a altura continua sendo a do estoque
+      // de N (96-340 px), com ou sem bloco. A escada responde ao N sempre.
+      const ladder = createRuntimeLadder(host, destinationFor(host, RUNTIME_MAX_REACH, colony.x), RUNTIME_MAX_REACH, colony.x);
       if (ladder) {
         ladder.reach = liveTargetReach(ladder);
         state.level.azospirillumRootLadders.push(ladder);

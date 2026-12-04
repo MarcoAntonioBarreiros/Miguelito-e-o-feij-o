@@ -1165,7 +1165,7 @@ html.tutorial-open .phase-lab-toggle, html.tutorial-open .phase-lab { display: n
   </div>
 
   <script>
-window.__BEANS_BUILD__ = {"commit":"cf46162","subject":"Exsudato renovavel espalhado pela fase: uma vaga por faixa de x e reserv","builtAt":"2026-12-04 16:16"};
+window.__BEANS_BUILD__ = {"commit":"00452b2","subject":"Raiz lateral do Azospirillum nasce em colony.x; sem bloco ao alcance, re","builtAt":"2026-12-04 16:20"};
 (() => {
 'use strict';
 const __modules = {
@@ -26703,7 +26703,7 @@ const { getPrimaryTraversalPlatforms } = __require("src/procgen/traversal-route.
 const { narrate } = __require("src/procgen/narrator.js");
 const { getNitrogenAvailability } = __require("src/procgen/nitrogen-availability.js");
 const { sameRootSystem } = __require("src/procgen/azospirillum-nitrogen.js");
-const { BRANCH_WIDTH, ROOT_SWAY_MAX, RUNTIME_TARGET_STEP_SPACING, RUNTIME_MIN_STEPS, RUNTIME_MAX_STEPS, topPoint, runtimeStepCount, layoutRuntimeLadder, STRAIGHT_LADDER_REACH } = __require("src/procgen/azospirillum-ladder-geometry.js");
+const { BRANCH_WIDTH, ROOT_SWAY_MAX, RUNTIME_TARGET_STEP_SPACING, RUNTIME_MIN_STEPS, RUNTIME_MAX_STEPS, topPoint, runtimeStepCount, layoutRuntimeLadder } = __require("src/procgen/azospirillum-ladder-geometry.js");
 const { synchronizeWorldBounds } = __require("src/procgen/world-bounds.js");
 const { fxLanded } = __require("src/game-audio.js");
 const { renderAzospirillumRootGrowth } = __require("src/render/systems/azospirillum-root-growth-canvas.js");
@@ -27984,9 +27984,9 @@ function createAzospirillumRootGrowth({ state, entities, inoculants }) {
 
       // Sai do ponto de inoculacao (colony.x). Havendo bloco alcancavel com
       // estoque cheio, a escada inclina para ele e so o ALCANCA quando o N
-      // bastar; sem bloco, sobe reta e curta (STRAIGHT_LADDER_REACH).
-      const destination = destinationFor(host, RUNTIME_MAX_REACH, colony.x);
-      const ladder = createRuntimeLadder(host, destination, destination ? RUNTIME_MAX_REACH : STRAIGHT_LADDER_REACH, colony.x);
+      // bastar; sem bloco, sobe reta — e a altura continua sendo a do estoque
+      // de N (96-340 px), com ou sem bloco. A escada responde ao N sempre.
+      const ladder = createRuntimeLadder(host, destinationFor(host, RUNTIME_MAX_REACH, colony.x), RUNTIME_MAX_REACH, colony.x);
       if (ladder) {
         ladder.reach = liveTargetReach(ladder);
         state.level.azospirillumRootLadders.push(ladder);
@@ -28363,10 +28363,6 @@ function runtimeStepCount(reach) {
   return clamp(raw, RUNTIME_MIN_STEPS, RUNTIME_MAX_STEPS);
 }
 
-// Sem bloco ao alcance a raiz lateral sobe reta do ponto de inoculacao e
-// curta (3 degraus): ainda serve de degrau, nunca mais nasce "no meio do nada".
-const STRAIGHT_LADDER_REACH = 170;
-
 // Pontos (pe, topo da capacidade) e degraus de uma escada que sai do ponto de
 // inoculacao (`originX`, a posicao da colonia; sem ele, o centro do
 // hospedeiro) e sobe ate `end` (topo do destino, ou um ponto reto acima).
@@ -28403,7 +28399,7 @@ function stepRect(step) {
     oneWay: true,
   };
 }
-Object.assign(__exports, { RUNTIME_TARGET_STEP_SPACING, RUNTIME_MIN_STEPS, RUNTIME_MAX_STEPS, BRANCH_WIDTH, ROOT_SWAY_MAX, DESTINATION_WALL_CLEARANCE, topPoint, runtimeStepCount, STRAIGHT_LADDER_REACH, layoutRuntimeLadder, stepRect });
+Object.assign(__exports, { RUNTIME_TARGET_STEP_SPACING, RUNTIME_MIN_STEPS, RUNTIME_MAX_STEPS, BRANCH_WIDTH, ROOT_SWAY_MAX, DESTINATION_WALL_CLEARANCE, topPoint, runtimeStepCount, layoutRuntimeLadder, stepRect });
 },
 "src/render/systems/azospirillum-root-growth-canvas.js": (__exports, __require) => {
 // Desenho Canvas 2D do sistema; a logica fica em src/procgen. Recebe `view`
