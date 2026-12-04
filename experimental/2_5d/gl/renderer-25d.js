@@ -20,6 +20,7 @@ import { writeSpritePlanePositions } from './sprite-plane.js';
 import { authoredNormalSheets, generateSpriteNormalMap, generateSpriteNormalMapAsync, loadAuthoredNormal, sheetKey } from './sprite-normals.js';
 import { LIGHTING_GLSL, MAX_LIGHTS, createSharedUniforms } from './shading.js';
 import { createGrowthLayer, hashString } from './growth.js';
+import { createGiantWorm, planGiantWorm } from './giant-worm.js';
 import { createParticleField } from './particles.js';
 import { createPlankton } from './plankton.js';
 import { SHAFT_PROFILE_GLSL, shaftSourceY, visibleShafts } from './shaft-profile.js';
@@ -1022,6 +1023,12 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
   let growthSeed = null;
   let shaftXs = [];
   let camAnchor = null;
+  // a minhoca gigante do fundo (giant-worm.js): rara, enorme, na ultima camada
+  const worm = createGiantWorm({ shared });
+  worm.mesh.renderOrder = 4;   // atras das raizes distantes (5)
+  scene.add(worm.mesh);
+  let wormPlan = null;
+  const wormForceAt = (() => { try { const q = new URLSearchParams(globalThis.location?.search || ''); return q.has('minhoca') ? Math.max(1, Number(q.get('minhoca')) || 8) : null; } catch { return null; } })();
   const textOverlay = true;
 
   function rebuildTargets() {
@@ -1199,6 +1206,8 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
     growth.length = 0;
     const seed = hashString(String(level?.seed ?? level?.phaseTitle ?? 'rizosfera'));
     growthSeed = seed;
+    worm.stop();
+    wormPlan = planGiantWorm({ seed, phase: Number(state.campaign?.phase) || 0, forceAt: wormForceAt, storage: globalThis.localStorage || null });
     const endX = Number(level?.endX) || 5000;
     const ys = (level?.platforms || []).map(p => p.y).filter(Number.isFinite);
     const topY = ys.length ? Math.min(...ys) : 200;
@@ -1672,6 +1681,23 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
     let segs = 0;
     if (!camAnchor) camAnchor = { x: cx, y: cy };
     const camDX = cx - camAnchor.x, camDY = cy - camAnchor.y;
+    // minhoca gigante: entra por um lado do quadro, na altura da camera, e
+    // atravessa devagar; coordenadas na camada (paralaxe `follow`) tais que a
+    // posicao exibida seja a desejada
+    worm.setPixelSize(visH / GH);
+    worm.setCamDelta(camDX, camDY);
+    if (wormPlan && !worm.active && time >= wormPlan.at && time < wormPlan.at + 40) {
+      const r = ((growthSeed >>> 3) % 1000) / 1000;
+      const dir = r < .62 ? 1 : -1;
+      const length = 3200 + r * 1200, width = 150 + ((growthSeed >>> 9) % 45);
+      const wx = cx - dir * (visW * .75);
+      const wy = -cy + (r - .5) * visH * .35;
+      worm.start({ x0: wx - camDX * worm.follow, y0: wy + camDY * worm.follow, dir, length, width, speed: 42 + r * 14, seed: growthSeed, time });
+      wormPlan.commit?.();
+      wormPlan = null;
+    }
+    worm.update(dtReal, time);
+    stats.worm = worm.active ? 1 : 0;
     for (const g of growth) {
       // 1 px de tela no plano z da camada
       g.setPixelSize(visH / GH);
@@ -1809,7 +1835,9 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
     // intermediarias noutro; cada um desfocado em disco com raio proporcional
     // a distancia ao plano do jogo. Na superficie (dia) fica tudo nitido.
     {
-      const farObjs = [meshes.bg, ...growth.filter(g => g.z <= -300).map(g => g.mesh)];
+      // a minhoca so existe no plano desfocado (sem DOF — superficie — nao aparece)
+      worm.mesh.visible = worm.active && settings.growth && dofOn;
+      const farObjs = [meshes.bg, ...(worm.mesh.visible ? [worm.mesh] : []), ...growth.filter(g => g.z <= -300).map(g => g.mesh)];
       const midObjs = growth.filter(g => g.z > -300).map(g => g.mesh);
       const wasVisible = new Map();
       if (dofOn) {

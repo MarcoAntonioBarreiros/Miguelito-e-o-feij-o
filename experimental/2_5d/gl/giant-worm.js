@@ -1,0 +1,225 @@
+// A minhoca gigante do fundo (4/12/2026, ideia do Marco): muito raramente,
+// uma minhoca enorme — escala de baleia — atravessa a ULTIMA camada do
+// cenario, desfocada, para dar escala e misterio ao mundo microscopico. Nunca
+// cabe no quadro inteira. Minhoca e rizosfera tem tudo a ver: e o engenheiro
+// do ecossistema.
+//
+// Tecnica: a mesma das raizes distantes (growth/root-ribbon) — uma fita
+// desenhada no plano do jogo com paralaxe falsa (`follow`), mais escura e
+// dessaturada que as raizes de tras, que entra no passe do plano de fundo e
+// sai borrada de graca. Sem nevoa para brigar.
+//
+// Corpo: fita dinamica de ~100 aneis reescrita por quadro (barato). A cabeca
+// percorre um caminho lento e levemente sinuoso; o corpo segue o rastro da
+// cabeca (cada anel esta onde a cabeca estava ha s/v segundos). Peristalse:
+// ondas de compressao correm para TRAS enquanto o corpo avanca — e o que faz
+// ler "minhoca", nao "tubo"; onde o corpo comprime, engrossa. Prostomio
+// afilado na frente, cauda mais romba, clitelo (sela mais clara e um pouco
+// mais grossa) a ~30 % da cabeca; aneis (estrias) e vaso dorsal no shader.
+import * as THREE from '../vendor/three.bundle.min.js';
+import { LIGHTING_GLSL } from './shading.js';
+import { createRibbonBuffers, appendRibbonNode, geometryFromRibbon } from './root-ribbon.js';
+
+const RINGS = 104;      // aneis da fita (nos)
+const TAU = Math.PI * 2;
+
+const VERT = /* glsl */`
+attribute vec2 aPoint;
+attribute vec3 aPrevious;
+attribute vec2 aNormal;
+attribute vec4 aInfo; // width, u (0 cabeca..1 cauda), kind, arco
+attribute float aSide;
+uniform float uPx;
+uniform vec2 uCamDelta;
+uniform float uFollow;
+varying vec2 vWorld;
+varying float vAcross;
+varying float vAlong;
+varying float vU;
+varying vec2 vDir;
+varying float vWidth;
+void main() {
+  vec2 nrm = normalize(aNormal);
+  float w = max(aInfo.x, 1.5 * uPx);
+  vec2 p = aPoint + nrm * aSide * w * .5 + uCamDelta * uFollow;
+  vWorld = p; vAcross = aSide; vAlong = aInfo.w; vU = aInfo.y; vWidth = aInfo.x;
+  vDir = vec2(nrm.y, -nrm.x);
+  gl_Position = projectionMatrix * viewMatrix * vec4(p, 0.0, 1.0);
+}`;
+
+const FRAG = /* glsl */`
+${LIGHTING_GLSL}
+uniform vec3 uBodyColor;
+uniform vec3 uClitellumColor;
+uniform float uDim;
+uniform float uDesat;
+uniform float uLightGain;
+uniform float uOpacity;
+uniform float uClitellum; // posicao u do clitelo
+varying vec2 vWorld;
+varying float vAcross;
+varying float vAlong;
+varying float vU;
+varying vec2 vDir;
+varying float vWidth;
+void main() {
+  float a = clamp(abs(vAcross), 0.0, 1.0);
+  float cover = smoothstep(1.0, .84, a);
+  if (cover <= .002) discard;
+  vec3 side = vec3(-vDir.y, vDir.x, 0.0);
+  vec3 N = normalize(side * vAcross + vec3(0.0, 0.0, sqrt(max(0.0, 1.0 - vAcross * vAcross))));
+  // aneis: um sulco a cada ~0.42 largura, mais marcado no dorso
+  float spacing = max(6.0, vWidth * .42);
+  float ring = fract(vAlong / spacing);
+  float groove = smoothstep(.0, .10, ring) * smoothstep(.22, .12, ring);
+  // clitelo: sela lisa (sem sulcos), mais clara
+  float clit = smoothstep(.055, .02, abs(vU - uClitellum));
+  vec3 albedo = mix(uBodyColor, uClitellumColor, clit);
+  albedo *= 1.0 - .22 * groove * (1.0 - clit);
+  // vaso dorsal: linha escura fina pelo meio
+  albedo *= 1.0 - .18 * smoothstep(.09, .02, a);
+  // ventre um pouco mais claro que o dorso
+  albedo *= 1.0 + .08 * vAcross;
+  vec3 rim;
+  vec3 light = accumulateLight(vec3(vWorld, 0.0), N, .4, .18, rim) * uLightGain;
+  // ambiente mais alto que o das raizes de tras: longe das luzes ela e um
+  // vulto marrom-escuro contra o fundo, nao um buraco preto
+  vec3 col = albedo * (uAmbient * 2.8 + light) + rim * albedo * .6 * uLightGain;
+  col *= uDim;
+  float gray = dot(col, vec3(.2126, .7152, .0722));
+  col = mix(col, vec3(gray), uDesat);
+  gl_FragColor = vec4(col, cover * uOpacity);
+}`;
+
+export function createGiantWorm({ shared, follow = .5, dim = .26, desat = .6, lightGain = .42 } = {}) {
+  const data = createRibbonBuffers(RINGS + 10);
+  const { geometry, attrs } = geometryFromRibbon(data, true);
+  const material = new THREE.ShaderMaterial({
+    uniforms: { ...shared,
+      uPx: { value: 1 }, uCamDelta: { value: new THREE.Vector2() }, uFollow: { value: follow },
+      uDim: { value: dim }, uDesat: { value: desat }, uLightGain: { value: lightGain }, uOpacity: { value: 1 },
+      uClitellum: { value: .3 },
+      uBodyColor: { value: new THREE.Color('#b7786a').convertSRGBToLinear() },
+      uClitellumColor: { value: new THREE.Color('#dba893').convertSRGBToLinear() },
+    },
+    vertexShader: VERT, fragmentShader: FRAG,
+    transparent: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide,
+  });
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.frustumCulled = false;
+  mesh.visible = false;
+
+  const worm = {
+    mesh, follow, active: false,
+    // parametros da passagem corrente
+    run: null,
+    start(opts) { startRun(opts); },
+    stop() { worm.active = false; worm.run = null; mesh.visible = false; },
+    update, setPixelSize(px) { material.uniforms.uPx.value = px; },
+    setCamDelta(dx, dy) { material.uniforms.uCamDelta.value.set(dx, dy); },
+    dispose() { geometry.dispose(); material.dispose(); },
+  };
+
+  // Uma passagem: a cabeca parte de (x0, y0) e anda `dir` em x a `speed`,
+  // serpenteando devagar em y; o corpo mede `length` e tem `width` maxima.
+  function startRun({ x0, y0, dir = 1, speed = 48, length = 3400, width = 220, seed = 1, time = 0 }) {
+    const rnd = mulberry(seed);
+    worm.run = {
+      x0, y0, dir, speed, length, width, t0: time,
+      meander: [60 + rnd() * 70, 18 + rnd() * 16, rnd() * TAU, 25 + rnd() * 40, 35 + rnd() * 30, rnd() * TAU],
+      periWaves: 2.2 + rnd() * 1.2, periSpeed: .55 + rnd() * .3, periAmp: .055 + rnd() * .03,
+      clitellum: .27 + rnd() * .06,
+      // duracao total: o corpo inteiro precisa passar
+      duration: (length + 2400) / speed,
+    };
+    material.uniforms.uClitellum.value = worm.run.clitellum;
+    worm.active = true;
+    mesh.visible = true;
+    update(0, time);
+  }
+
+  // posicao da cabeca no instante t (desde t0)
+  function headAt(run, t) {
+    const [a1, p1, f1, a2, p2, f2] = run.meander;
+    const x = run.x0 + run.dir * run.speed * t;
+    const y = run.y0 + a1 * Math.sin(TAU * t / p1 + f1) + a2 * Math.sin(TAU * t / p2 + f2);
+    return [x, y];
+  }
+
+  // perfil de largura ao longo do corpo (u = 0 cabeca, 1 cauda)
+  function profile(u, clit) {
+    // pontas em calota (arredondadas), nao em cone: prostomio curto na frente,
+    // cauda um pouco mais longa e romba
+    const cap = (k, span, pow) => { const q = Math.min(1, k / span); return Math.pow(Math.sqrt(Math.max(0, 1 - (1 - q) * (1 - q))), pow); };
+    const head = cap(u, .055, 1.0);
+    const tail = cap(1 - u, .11, .8);
+    const belly = 1 - .2 * Math.pow(Math.max(0, (u - .3) / .7), 1.5);   // afina devagar para tras
+    const saddle = 1 + .12 * Math.exp(-Math.pow((u - clit) / .03, 2));  // clitelo engrossa
+    return head * tail * belly * saddle;
+  }
+
+  function update(dt, time) {
+    const run = worm.run;
+    if (!run) return;
+    const t = time - run.t0;
+    if (t < 0) return;
+    if (t > run.duration) { worm.stop(); return; }
+    // reescreve a fita
+    data.vertices = 0; data.segments = 0; data.nodes.length = 0; data.dirtyVertex = 0;
+    const strand = {};
+    for (let i = 0; i <= RINGS; i++) {
+      // espacamento cosseno: aneis densos nas pontas, para as calotas saírem
+      // redondas (com espacamento uniforme a cabeca saia cortada reta)
+      const u = (1 - Math.cos(Math.PI * i / RINGS)) / 2;
+      // peristalse: o arco do anel i oscila; a onda corre para tras (fase
+      // cresce com u e com o tempo)
+      const phase = TAU * (u * run.periWaves) + TAU * run.periSpeed * t;
+      const s = u * run.length + run.periAmp * run.length / run.periWaves * Math.sin(phase);
+      const compress = -Math.cos(phase); // >0 onde o corpo esta comprimido
+      const [x, y] = headAt(run, t - s / run.speed);
+      const w = run.width * profile(u, run.clitellum) * (1 + .16 * run.periAmp / .07 * compress);
+      appendRibbonNode(data, strand, { x, y: -y, width: w, born: -1000, kind: 0, along: s });
+      // o campo `info.y` guarda u para o shader (o ribbon escreve `born` ai)
+      const v = data.vertices - 2;
+      data.info[v * 4 + 1] = u; data.info[(v + 1) * 4 + 1] = u;
+    }
+    for (const key of ['aPoint', 'aPrevious', 'aNormal', 'aInfo', 'aSide']) attrs[key].needsUpdate = true;
+    geometry.index.needsUpdate = true;
+    geometry.setDrawRange(0, data.segments * 6);
+  }
+
+  return worm;
+}
+
+// Decide se e quando a minhoca passa nesta fase. Deterministico pela semente
+// da fase, com memoria entre fases (localStorage) para a garantia: quem chegou
+// a `guaranteeByPhase` sem nunca ver, ve. `chance` alta enquanto se testa;
+// depois baixa para ser rara de verdade.
+export function planGiantWorm({ seed = 1, phase = 1, chance = .7, minGap = 0, guaranteeByPhase = 7, forceAt = null, storage = null } = {}) {
+  if (Number.isFinite(forceAt)) return { at: forceAt, forced: true };
+  let memo = { lastPhase: -99, count: 0 };
+  try { const raw = storage?.getItem('mig25d.giantWorm'); if (raw) memo = { ...memo, ...JSON.parse(raw) }; } catch { /* sem storage */ }
+  const rnd = mulberry((seed ^ 0x9e3779b9) >>> 0);
+  const roll = rnd();
+  const gapOk = phase - memo.lastPhase > minGap;
+  const guaranteed = memo.count === 0 && phase >= guaranteeByPhase;
+  if (!(guaranteed || (gapOk && roll < chance))) return null;
+  // nao nos primeiros 25-60 s: a fase precisa estar em andamento
+  const at = 25 + rnd() * 35;
+  return {
+    at, forced: false,
+    commit() {
+      try { storage?.setItem('mig25d.giantWorm', JSON.stringify({ lastPhase: phase, count: memo.count + 1 })); } catch { /* sem storage */ }
+    },
+  };
+}
+
+function mulberry(a) {
+  a = (a >>> 0) || 1;
+  return () => {
+    a = (a + 0x6D2B79F5) | 0;
+    let x = Math.imul(a ^ (a >>> 15), 1 | a);
+    x ^= x + Math.imul(x ^ (x >>> 7), 61 | x);
+    return ((x ^ (x >>> 14)) >>> 0) / 4294967296;
+  };
+}
