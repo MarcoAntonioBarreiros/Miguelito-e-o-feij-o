@@ -58,6 +58,7 @@ uniform float uOpacity;
 uniform float uClitellum; // posicao u do clitelo
 uniform float uSSS;       // forca da translucidez
 uniform float uWet;       // forca do brilho umido (especular assado + Fresnel)
+uniform float uWetCore;   // fio de agua no centro do brilho (0 = sem)
 varying vec2 vWorld;
 varying float vAcross;
 varying float vAlong;
@@ -96,11 +97,20 @@ void main() {
   vec3 Lk = normalize(vec3(-.25, .55, .8));
   vec3 Hk = normalize(Lk + vec3(0.0, 0.0, 1.0));
   float keyDiff = clamp(dot(N, Lk) * .5 + .5, 0.0, 1.0);
-  float keySpec = pow(max(dot(N, Hk), 0.0), 34.0) * (1.0 - .85 * groove) * (1.0 + .5 * clit);
+  float ndh = max(dot(N, Hk), 0.0);
+  float keySpec = pow(ndh, 34.0) * (1.0 - .85 * groove) * (1.0 + .5 * clit);
+  // fio de agua: lobulo estreito e intenso no centro do brilho largo, que os
+  // sulcos cortam — sai tracejado, um traco por segmento
+  // normalizado pelo maximo que a secao da fita alcanca (a normal gira so no
+  // plano lateral): sem isso o centro do brilho nunca chega a 1 e o fio some
+  float ndhMax = sqrt(Hk.z * Hk.z + pow(dot(Hk.xy, side.xy), 2.0));
+  float keyCore = pow(clamp(ndh / ndhMax, 0.0, 1.0), 160.0) * (1.0 - groove) * (1.0 + .5 * clit);
   float fresnel = pow(1.0 - clamp(N.z, 0.0, 1.0), 3.0);
   col += albedo * uAmbient * 2.2 * keyDiff;
   col += (vec3(.95, .9, .85) * keySpec * .16 + uFogColor * fresnel * .5) * uWet;
   col *= uDim;
+  // o fio de agua nao escurece com a camada: e reflexo, nao carne
+  col += vec3(1.0, .98, .95) * keyCore * .2 * uWet * uWetCore;
   // subsurface falso: a luz atravessa a carne e sai rosada, mais nos flancos
   // (corpo fino) e no clitelo (glandular); os aneis modulam (crista clara,
   // sulco escuro) — e o que deixa aneis e sela legiveis mesmo borrados
@@ -113,14 +123,14 @@ void main() {
   gl_FragColor = vec4(col, cover * uOpacity);
 }`;
 
-export function createGiantWorm({ shared, follow = .5, dim = .42, desat = .5, lightGain = .5, sss = .075, wet = 1 } = {}) {
+export function createGiantWorm({ shared, follow = .5, dim = .42, desat = .5, lightGain = .5, sss = .075, wet = 1, wetCore = 1 } = {}) {
   const data = createRibbonBuffers(RINGS + 10);
   const { geometry, attrs } = geometryFromRibbon(data, true);
   const material = new THREE.ShaderMaterial({
     uniforms: { ...shared,
       uPx: { value: 1 }, uCamDelta: { value: new THREE.Vector2() }, uFollow: { value: follow },
       uDim: { value: dim }, uDesat: { value: desat }, uLightGain: { value: lightGain }, uOpacity: { value: 1 },
-      uClitellum: { value: .3 }, uSSS: { value: sss }, uWet: { value: wet },
+      uClitellum: { value: .3 }, uSSS: { value: sss }, uWet: { value: wet }, uWetCore: { value: wetCore },
       uBodyColor: { value: new THREE.Color('#b7786a').convertSRGBToLinear() },
       uClitellumColor: { value: new THREE.Color('#e4b39c').convertSRGBToLinear() },
     },
