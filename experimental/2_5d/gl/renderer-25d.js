@@ -1006,6 +1006,19 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
     if (x < -80 || y < -80 || x > W + 80 || y > H + 80) return;
     goalOrbitQueue.push({ ...particle, x, y, radius: particle.radius * Math.hypot(m.a, m.b) });
   }
+  // Fogos da comemoracao (physics-particles): claroes e faiscas brilhantes
+  // chegam aqui como luz HDR na cor do fogo — e o bloom que espalha a cor.
+  const fxEmitQueue = [];
+  const fxColors = new Map();
+  function captureFxEmitter(e) {
+    const m = this.getTransform();
+    const x = m.a * e.x + m.c * e.y + m.e;
+    const y = m.b * e.x + m.d * e.y + m.f;
+    if (x < -120 || y < -120 || x > W + 120 || y > H + 120) return;
+    let tint = fxColors.get(e.color);
+    if (!tint) { tint = new THREE.Color(e.color); fxColors.set(e.color, tint); }
+    fxEmitQueue.push({ x, y, radius: e.radius * Math.hypot(m.a, m.b), tint, intensity: e.intensity });
+  }
   let growthSeed = null;
   let shaftXs = [];
   let camAnchor = null;
@@ -1177,6 +1190,8 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
   // biological emitters or disappear when their shared batch is full.
   const goalEmitters = createEmitters(28);
   scene.add(goalEmitters.points);
+  const fxEmitters = createEmitters(120);
+  scene.add(fxEmitters.points);
 
   // ---- crescimento organico ---------------------------------------------
   function setupGrowth(level) {
@@ -1553,8 +1568,10 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
     layers.terrainBridge.beginFrame();
     layers.fxBridge.beginFrame();
     goalOrbitQueue.length = 0;
+    fxEmitQueue.length = 0;
     layers.glow.ctx.__glSoftFinalRootGlow = true;
     layers.glow.ctx.__glGoalOrbitParticle = captureGoalOrbit;
+    layers.glow.ctx.__glFxEmitter = captureFxEmitter;
     layers.bg.ctx.__glDepthParticles = true;
     // com plancton na GPU, a camada 2D de organismos em cache (que girava inteira) sai
     layers.bg.ctx.__glPlankton = settings.plankton && tuning.plankton > 0;
@@ -1694,6 +1711,13 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
     }
     goalEmitters.end(GH / visH);
     stats.goalSparks = goalOrbitQueue.length;
+    fxEmitters.begin();
+    for (const e of fxEmitQueue) {
+      const wp = toWorld(e);
+      const k = e.intensity * tuning.emission;
+      fxEmitters.add(wp.x, wp.y, e.tint.r, e.tint.g, e.tint.b, k, (e.radius / zoom) * 2.4);
+    }
+    fxEmitters.end(GH / visH);
     for (const core of shared.uBeamCore.value) core.set(0, 0, 0, 0);
     for (const L of active) {
       if (L.spot && (L.slot === 1 || L.slot === 2)) {

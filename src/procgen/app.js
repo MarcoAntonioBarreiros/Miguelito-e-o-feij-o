@@ -2531,7 +2531,8 @@ function announceLowTunnel() {
 // do fim da fase e o pulso da raiz final sao disparados aqui, pela cinematica.
 
 function drawEventParticles(target) {
-  physicsVfx.particles.render(target, sim.state.cameraX || 0, 'light', sim.state.time || 0);
+  // fogos aditivos so no 2D; no 2,5D o brilho vem dos emissores HDR (bloom)
+  physicsVfx.particles.render(target, sim.state.cameraX || 0, 'light', sim.state.time || 0, { additive: !(renderer25D && render25DActive) });
 }
 // Materia com fisica (torroes, fragmentos, celulas): camada iluminada, na
 // frente do terreno; a parte luminosa (gotas, esporos, aneis) vai com os
@@ -2612,7 +2613,10 @@ function updateEventParticles(dt, frozen) {
       // a onda percorre a raiz inteira durante a comemoracao e chega ao colo
       // no pulso da raiz (rootPulse, 0,9 s)
       const wave = mode === 'celebrate' ? phaseFinale.celebrationSeconds + .9 : .9;
-      physicsVfx.rootWave(finalRootPath(sim.state.level?.goal), wave);
+      // os fogos grandes nascem no trecho da raiz que esta no enquadramento
+      const st = sim.state;
+      const view = Number.isFinite(st.visibleWorldWidth) ? { x: st.cameraX || 0, y: st.cameraY || 0, w: st.visibleWorldWidth, h: st.visibleWorldHeight || st.visibleWorldWidth * .56 } : null;
+      physicsVfx.rootWave(finalRootPath(st.level?.goal), wave, { view });
     }
     finaleVfxMode = mode;
   }

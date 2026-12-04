@@ -13,14 +13,16 @@
 //   shard   lasca de cristal (fosfato quebrado): facetada, quica e para
 //   flow    ponto de luz que corre por um caminho (energia subindo pela raiz)
 //   arc     arco voltaico curto e tremulo entre dois pontos
-//   spark   ponto de luz de rajada; com `burst`, estoura noutra rajada (fogos em cadeia)
+//   spark   faisca de fogos: cabeca pequena, cauda afilada por historico de
+//           posicoes; `burst` = semente que detona a geracao seguinte
+//   flash   o instante do estouro: clarao, anel de choque e nuvem colorida
 //   puff    nuvem de po/vapor que cresce e some
 //
 // Coordenadas de mundo. `update` recebe as plataformas e os hazards da fase;
 // `render` recebe o contexto com a camera aplicada e o passe ('matter' desenha
 // torroes e celulas; 'light' desenha gotas, esporos e aneis — no 2,5D cada
 // passe vai para a camada certa).
-import { drawGlow } from './glow-sprite.js';
+import { drawGlow, glowSprite } from './glow-sprite.js';
 
 const TAU = Math.PI * 2;
 const MAX = 1400;
@@ -39,7 +41,7 @@ export function createPhysicsParticles() {
   }
 
   function push(p) {
-    if (items.length >= MAX) items.shift();
+    if (items.length >= MAX) { const old = items.shift(); if (old.kind === 'spark') sparkCount--; }
     items.push(p);
     return p;
   }
@@ -236,54 +238,216 @@ export function createPhysicsParticles() {
     }
   }
 
-  // Fogos: uma rajada de pontos de luz que freiam e, cada um, no fim do voo,
-  // ESTOURA numa rajada nova, menor e de outra cor — e essas estouram de novo.
-  // Fogos nascendo de fogos, em sequencia, ate `generations` geracoes.
-  // `palette` da as cores: cada geracao avanca uma cor.
-  function fireworks(x, y, palette, { count = 7, speed = [110, 240], radius = [1.4, 2.4], gravity = 110, generations = 3, colorIndex = 0, gen = 0 } = {}) {
-    const color = palette[colorIndex % palette.length];
+  // ---- fogos ----------------------------------------------------------------
+  //
+  // Receita (3/12/2026, a partir das duas referencias do Marco): fisica por
+  // quadro como o efeito original (velocidade, arrasto, gravidade, giro do
+  // vetor = espiral, divisao no meio do voo = crossette, anel de choque), e a
+  // APARENCIA do espetaculo de referencia: cabeca pequena com halo colorido
+  // (nunca centro branco), cauda fina afilada em duas bandas tirada de um
+  // historico de posicoes, cores saturadas fixas, uma parte das faiscas
+  // "brilhantes" (nucleo branco-quente, brilhos ao longo da cauda) e outra
+  // pontilhada com cintilacao no fim. Tres tempos: estouro (clarao + anel +
+  // nuvem), abertura rapida ate 150-300 px, queda lenta (1,4-2,9 s).
+  //
+  // Custo: cores sao strings fixas da paleta (sprite de halo criado uma vez
+  // por cor), nenhuma string montada por quadro, cauda de ate 12 amostras,
+  // teto de faiscas que reduz a contagem dos estouros quando a cena enche.
+  const HIST = 12;             // amostras da cauda
+  const HIST_DT = .027;        // intervalo entre amostras (s)
+  const SPARK_SOFT_CAP = 520;  // acima disto os estouros nascem menores
+  const WARM_WHITE = '#fff5db';
+  let sparkCount = 0;
+
+  // Temas de cor (tres cores + um acento), como no espetaculo de referencia.
+  const FIREWORK_THEMES = Object.freeze({
+    sun:    ['#ffbb37', '#ffe39a', '#ff7425', '#ffb9d8'],
+    tide:   ['#78ebff', '#479bff', '#20e0cc', '#d7a6ff'],
+    petal:  ['#ff4497', '#ffb9d8', '#ff806e', '#ffbb37'],
+    prism:  ['#a376ff', '#d7a6ff', '#479bff', '#78ebff'],
+    garden: ['#6fffac', '#cdff79', '#20e0cc', '#ffe39a'],
+    ember:  ['#ff806e', '#ffbb37', '#ff4167', '#ff4497'],
+  });
+  const THEME_LIST = Object.values(FIREWORK_THEMES);
+  const SHAPES = ['bloom', 'chrys', 'spiral', 'halo', 'willow', 'fan', 'crossette'];
+
+  function sparkLoad() {
+    return sparkCount < SPARK_SOFT_CAP ? 1 : sparkCount < SPARK_SOFT_CAP * 1.5 ? .6 : .3;
+  }
+
+  // Velocidade inicial para alcancar `reach` px com arrasto `drag` (fator por
+  // segundo): distancia total = v0 / -ln(drag).
+  const launchSpeed = (reach, drag) => reach * -Math.log(drag);
+
+  function spark(x, y, vx, vy, color, o = {}) {
+    const p = {
+      kind: 'spark', x, y, vx, vy, px: x, py: y, color,
+      r: o.size ?? rand(.8, 1.5), age: -(o.delay || 0), life: o.life ?? rand(1.4, 2.2),
+      gravity: o.gravity ?? rand(18, 32), drag: o.drag ?? .18, turn: o.turn || 0,
+      bright: !!o.bright, dotted: !!o.dotted, twinkle: !!o.twinkle,
+      phase: Math.random() * TAU, flicker: rand(6, 14),
+      hist: new Float32Array(HIST * 2), hi: 0, hn: 0, ht: 0,
+      burst: o.burst || null, split: o.split || null,
+    };
+    sparkCount++;
+    push(p);
+    return p;
+  }
+
+  // O instante do estouro: clarao curto, anel de choque e nuvem colorida que
+  // some em ~1,3 s. `scale` e o tamanho do fogo (1 = grande).
+  function flash(x, y, color, { scale = 1, ring = true, reach = 180 } = {}) {
+    // o anel de choque fica atras da frente das faiscas (45 % do alcance): le-se
+    // como onda do estouro, nao como circulo desenhado em volta
+    push({ kind: 'flash', x, y, color, age: 0, life: 1.3, scale, ring, ringMax: reach * rand(.4, .5), phase: Math.random() * TAU });
+  }
+
+  // Um fogo. `palette` = [cor1, cor2, cor3, acento?] (hex fixos). `shape` uma
+  // de SHAPES (sorteia se faltar). `generations`/`gen`: sementes brilhantes
+  // saem do estouro e, ao fim do voo, detonam o fogo seguinte — menor, com
+  // outra paleta e outra forma (fogos nascendo de fogos). `palettes`: de onde
+  // as geracoes seguintes tiram a cor (padrao: os temas internos).
+  function fireworks(x, y, palette = FIREWORK_THEMES.sun, {
+    scale = 1, shape = null, generations = 3, gen = 0, palettes = THEME_LIST, count: countOverride = 0,
+    seeds: seedOverride = null, reach = null,
+  } = {}) {
+    if (!Array.isArray(palette) || palette.length < 2) palette = FIREWORK_THEMES.sun;
+    shape = SHAPES.includes(shape) ? shape : SHAPES[(Math.random() * SHAPES.length) | 0];
+    const accent = palette[3] || palette[1];
+    const pick = () => Math.random() < .13 ? accent : palette[Math.random() < .54 ? 0 : Math.random() < .71 ? 1 : 2];
+    const load = sparkLoad();
+    const base = { bloom: 64, chrys: 72, spiral: 54, halo: 56, willow: 60, fan: 50, crossette: 20 }[shape];
+    const count = Math.max(6, Math.round((countOverride || base) * Math.sqrt(scale) * load));
+    const orient = rand(-.32, .32), dir = Math.random() < .5 ? -1 : 1;
+    const R = (reach || rand(150, 240)) * scale;   // alcance da 1a geracao
+
+    flash(x, y, palette[0], { scale, reach: R });
+
     for (let i = 0; i < count; i++) {
-      const a = Math.random() * TAU;
-      const v = rand(speed[0], speed[1]);
-      const canBurst = gen < generations - 1;
-      push({
-        kind: 'spark', x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, r: rand(radius[0], radius[1]),
-        color, age: 0, life: canBurst ? rand(.45, .8) : rand(.5, .9), gravity, px: x, py: y,
-        // estoura ao fim da vida, com probabilidade decrescente por geracao
-        burst: canBurst && Math.random() < (gen === 0 ? .85 : .6)
-          ? { palette, colorIndex: colorIndex + 1, gen: gen + 1, generations, count: Math.max(3, count - 2), speed: [speed[0] * .7, speed[1] * .7], radius: [radius[0] * .8, radius[1] * .8], gravity }
-          : null,
-      });
+      const k = i / count;
+      let angle = TAU * k + rand(-.013, .013), r = R * rand(.9, 1.08);
+      let color = pick(), o = {}, ax = 1, ay = 1, tilt = 0, drag = .18;
+      if (shape === 'bloom' || shape === 'chrys') {
+        const z = 1 - 2 * (i + .5) / count, ring = Math.sqrt(1 - z * z);
+        angle = i * 2.399963 + orient + rand(-.045, .045);
+        r = R * ring * rand(.88, 1.08) * (shape === 'chrys' ? .94 : 1);
+        o = { gravity: rand(20, 38), turn: shape === 'chrys' ? dir * rand(.3, .8) : 0, life: rand(1.6, 2.15) };
+        ay = .95;
+        if (i % 7 === 0) { r *= .58; color = palette[1]; }
+      } else if (shape === 'spiral') {
+        const arm = i % 3, u = Math.floor(i / 3) / Math.ceil(count / 3);
+        angle = orient + arm * TAU / 3 + dir * (u * 2.7 - .55) + rand(-.035, .035);
+        r = R * (.2 + u * .8) * rand(.96, 1.04);
+        color = palette[arm];
+        o = { turn: dir * (1.2 + u * .5), gravity: 9, delay: u * .14, life: rand(1.48, 2.05) };
+        ay = .86; tilt = orient; drag = .2;
+      } else if (shape === 'halo') {
+        const ring = i % 2, j = Math.floor(i / 2), per = Math.ceil(count / 2);
+        angle = TAU * j / per + ring * .045;
+        r = R * (ring ? .95 : .67) * rand(.985, 1.012);
+        color = palette[ring];
+        o = { gravity: 14, turn: dir * (ring ? .18 : -.48), life: rand(1.55, 1.9), twinkle: true };
+        ay = ring ? .7 : .91; tilt = orient + (ring ? .36 : -.41); drag = .16;
+      } else if (shape === 'willow') {
+        const branch = i % 23;
+        angle = TAU * branch / 23 + rand(-.018, .018);
+        r = R * (.56 + .4 * Math.floor(i / 23) / 4) * rand(.97, 1.04);
+        o = { gravity: rand(69, 90), life: rand(2.02, 2.9), dotted: Math.random() < .44, bright: Math.random() < .25 };
+        ay = .86; drag = .22;
+      } else if (shape === 'fan') {
+        const bundle = i % 7;
+        angle = -Math.PI / 2 + (-1.2 + 2.4 * bundle / 6) + rand(-.035, .035) + orient * .3;
+        r = R * rand(.55, 1.1);
+        color = palette[bundle % 3];
+        o = { gravity: rand(42, 60), turn: dir * .12, delay: bundle * .035, life: rand(1.65, 2.29) };
+        ay = 1.1;
+      } else if (shape === 'crossette') {
+        // menos faiscas, mais grossas, que se dividem em quatro no meio do voo
+        r = R * rand(.75, 1.05);
+        o = { gravity: 40, life: rand(.9, 1.2), size: rand(1.3, 1.9), split: { color: accent, count: 4 } };
+        drag = .3;
+      }
+      if (!o.bright && !o.dotted && shape !== 'crossette') {
+        o.bright = Math.random() < .24;
+        o.dotted = !o.bright && Math.random() < .19;
+      }
+      const v = launchSpeed(r, drag);
+      let vx = Math.cos(angle) * v * ax, vy = Math.sin(angle) * v * ay;
+      if (tilt) { const cs = Math.cos(tilt), sn = Math.sin(tilt); [vx, vy] = [vx * cs - vy * sn, vx * sn + vy * cs]; }
+      spark(x, y, vx, vy, color, { ...o, drag });
+    }
+    // brasas curtas perto do centro
+    const embers = Math.round(16 * load);
+    for (let j = 0; j < embers; j++) {
+      const a = Math.random() * TAU, rr = rand(8, 54) * scale, d = .12;
+      const v = launchSpeed(rr, d);
+      spark(x, y, Math.cos(a) * v, Math.sin(a) * v, palette[j % 3], { life: rand(.33, .85), size: rand(.5, 1.04), gravity: rand(5, 25), bright: j % 5 === 0, drag: d });
+    }
+    // sementes: a geracao seguinte nasce delas, com outra paleta e outra forma
+    if (gen < generations - 1) {
+      const n = seedOverride ?? (gen === 0 ? 3 + ((Math.random() * 2) | 0) : 2);
+      const off = Math.random() * TAU;
+      for (let s2 = 0; s2 < n; s2++) {
+        let nextPal = palette;
+        if (palettes?.length > 1) { do nextPal = palettes[(Math.random() * palettes.length) | 0]; while (nextPal === palette); }
+        let nextShape = shape;
+        while (nextShape === shape || nextShape === 'crossette') nextShape = SHAPES[(Math.random() * SHAPES.length) | 0];
+        const a = off + s2 / n * TAU + rand(-.45, .45);
+        const dist = rand(110, 190) * scale, d = .35;
+        const v = launchSpeed(dist, d);
+        spark(x, y, Math.cos(a) * v, Math.sin(a) * v - 40, nextPal[0], {
+          size: gen === 0 ? 2.1 : 1.7, life: rand(.5, .8), gravity: 60, drag: d, bright: true,
+          burst: { palette: nextPal, shape: nextShape, scale: scale * (gen === 0 ? .68 : .66), gen: gen + 1, generations, palettes },
+        });
+      }
     }
   }
 
-  // Rajada simples (sem cadeia) — usada pelos ramos e por efeitos menores.
-  function sparks(x, y, count, color, { speed = [90, 220], radius = [1.3, 2.4], gravity = 120, life = [.7, 1.1] } = {}) {
+  // Rajada simples (sem cadeia) — ramos da raiz e efeitos menores.
+  function sparks(x, y, count, color, { speed = [90, 220], radius = [.8, 1.4], gravity = 60, life = [.9, 1.4], drag = .2 } = {}) {
     for (let i = 0; i < count; i++) {
-      const a = Math.random() * TAU;
-      const v = rand(speed[0], speed[1]);
-      push({
-        kind: 'spark', x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, r: rand(radius[0], radius[1]),
-        color, age: 0, life: rand(life[0], life[1]), gravity, px: x, py: y, burst: null,
-      });
+      const a = Math.random() * TAU, v = rand(speed[0], speed[1]);
+      spark(x, y, Math.cos(a) * v, Math.sin(a) * v, color, { size: rand(radius[0], radius[1]), gravity, life: rand(life[0], life[1]), drag, bright: i % 4 === 0 });
     }
   }
 
   function stepSpark(p, dt) {
     p.age += dt;
-    p.px = p.x; p.py = p.y;
-    const drag = Math.pow(.22, dt);     // freia forte: a rajada abre e para
-    p.vx *= drag;
-    p.vy = p.vy * drag + p.gravity * dt;
-    p.x += p.vx * dt; p.y += p.vy * dt;
-    if (p.age > p.life) {
+    if (p.age < 0) return false;             // ainda esperando (atraso da forma)
+    if (p.age >= p.life) {
+      sparkCount--;
       if (p.burst) {
-        // o estouro: um clarao curto e a rajada filha
-        push({ kind: 'spark', x: p.x, y: p.y, vx: 0, vy: 0, r: p.r * 3.2, color: '#ffffff', age: 0, life: .18, gravity: 0, px: p.x, py: p.y, burst: null, flash: true });
         const b = p.burst;
-        fireworks(p.x, p.y, b.palette, { count: b.count, speed: b.speed, radius: b.radius, gravity: b.gravity, generations: b.generations, colorIndex: b.colorIndex, gen: b.gen });
+        fireworks(p.x, p.y, b.palette, { scale: b.scale, shape: b.shape, generations: b.generations, gen: b.gen, palettes: b.palettes });
       }
       return true;
+    }
+    if (p.split && p.age / p.life > .48) {
+      // crossette: quatro raios perpendiculares, na cor de acento
+      const base = Math.atan2(p.vy, p.vx);
+      for (let k = 0; k < p.split.count; k++) {
+        const a = base + k * Math.PI / 2 + Math.PI / 4, v = rand(170, 250);
+        spark(p.x, p.y, Math.cos(a) * v, Math.sin(a) * v, p.split.color, { size: p.r * .8, life: rand(.55, .8), gravity: 50, drag: .25, twinkle: true });
+      }
+      sparkCount--;
+      return true;
+    }
+    p.px = p.x; p.py = p.y;
+    if (p.turn) {
+      const a = p.turn * dt, cs = Math.cos(a), sn = Math.sin(a), vx = p.vx, vy = p.vy;
+      p.vx = vx * cs - vy * sn; p.vy = vx * sn + vy * cs;
+    }
+    const d = Math.pow(p.drag, dt);
+    p.vx *= d;
+    p.vy = p.vy * d + p.gravity * dt;
+    p.x += p.vx * dt; p.y += p.vy * dt;
+    // historico da cauda, em intervalos fixos (independe da taxa de quadros)
+    p.ht += dt;
+    if (p.ht >= HIST_DT || !p.hn) {
+      p.ht = p.hn ? p.ht % HIST_DT : 0;
+      p.hi = (p.hi + 1) % HIST;
+      p.hist[p.hi * 2] = p.x; p.hist[p.hi * 2 + 1] = p.y;
+      p.hn = Math.min(HIST, p.hn + 1);
     }
     return false;
   }
@@ -409,6 +573,7 @@ export function createPhysicsParticles() {
       if (p.kind === 'spore') dead = stepSpore(p, dt);
       else if (p.kind === 'flow') dead = stepFlow(p, dt);
       else if (p.kind === 'spark') dead = stepSpark(p, dt);
+      else if (p.kind === 'flash') { p.age += dt; dead = p.age > p.life; }
       else if (p.kind === 'arc') { p.age += dt; dead = p.age > p.life; }
       else if (p.kind === 'puff') { p.age += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.r += p.grow * dt; dead = p.age > p.life; }
       else if (p.kind === 'cell') dead = stepCell(p, dt);
@@ -639,33 +804,97 @@ export function createPhysicsParticles() {
     ctx.restore();
   }
 
-  // clarao do estouro: disco de luz que cresce e some
-  function drawFlash(ctx, p, a, k) {
-    const prev = ctx.globalAlpha;
-    ctx.globalAlpha = a * .9;
-    if (!drawGlow(ctx, p.x, p.y, p.r * (1 + k * 1.5), p.color, 1)) {
-      ctx.fillStyle = p.color; ctx.beginPath(); ctx.arc(p.x, p.y, p.r * (1 + k), 0, TAU); ctx.fill();
+  // ---- desenho dos fogos ------------------------------------------------------
+  // Halos: sprite por cor (cache do glow-sprite), copiado no tamanho pedido.
+  const SPARK_STOPS = Object.freeze([[0, 1], [.07, 1], [.16, .84], [.30, .40], [.55, .12], [1, 0]]);
+  const CLOUD_STOPS = Object.freeze([[0, .55], [.13, .41], [.37, .20], [.68, .065], [1, 0]]);
+  const haloSprites = new Map();
+  function halo(ctx, x, y, radius, color, alpha, cloud = false) {
+    if (alpha <= .003 || radius <= .1) return;
+    const key = cloud ? color + '!' : color;
+    let sp = haloSprites.get(key);
+    if (sp === undefined) {
+      sp = glowSprite(color, cloud ? 64 : 24, { stops: cloud ? CLOUD_STOPS : SPARK_STOPS });
+      haloSprites.set(key, sp);
     }
+    const prev = ctx.globalAlpha;
+    ctx.globalAlpha = prev * Math.min(1, alpha);
+    if (sp) ctx.drawImage(sp.canvas, x - radius, y - radius, radius * 2, radius * 2);
+    else { ctx.fillStyle = color; ctx.beginPath(); ctx.arc(x, y, radius * .5, 0, TAU); ctx.fill(); }
     ctx.globalAlpha = prev;
   }
 
-  function drawSpark(ctx, p) {
-    const k = p.age / p.life;
-    const a = Math.min(1, p.age / .05) * (1 - k * k);
-    if (p.flash) { drawFlash(ctx, p, a, k); return; }
-    ctx.save();
-    ctx.globalAlpha = a * .6;
-    ctx.strokeStyle = p.color; ctx.lineCap = 'round'; ctx.lineWidth = p.r;
-    let tx = (p.x - p.px) * 2.5, ty = (p.y - p.py) * 2.5;
-    const tl = Math.hypot(tx, ty);
-    if (tl > 10) { tx *= 10 / tl; ty *= 10 / tl; }
-    ctx.beginPath(); ctx.moveTo(p.x - tx, p.y - ty); ctx.lineTo(p.x, p.y); ctx.stroke();
-    ctx.globalAlpha = a;
-    if (!drawGlow(ctx, p.x, p.y, p.r * 3.5, p.color, .85)) {
-      ctx.fillStyle = p.color; ctx.beginPath(); ctx.arc(p.x, p.y, p.r * 1.8, 0, TAU); ctx.fill();
+  // O estouro: nuvem colorida grande e tenue, clarao quente curto, anel de choque.
+  function drawFlash(ctx, p) {
+    const t = p.age, s = p.scale;
+    const emit = ctx.__glFxEmitter;
+    if (typeof emit === 'function') {
+      // 2,5D: a nuvem e o clarao tambem como luz HDR da cor do fogo
+      emit.call(ctx, { x: p.x, y: p.y, radius: (40 + 30 * t) * s, color: p.color, intensity: 1.1 * Math.exp(-t * 1.6) });
+      if (t < .35) emit.call(ctx, { x: p.x, y: p.y, radius: 10 * s, color: p.color, intensity: 2.6 * Math.exp(-t * 7) });
     }
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath(); ctx.arc(p.x, p.y, p.r * .6, 0, TAU); ctx.fill();
+    ctx.save();
+    halo(ctx, p.x, p.y, (64 + 40 * t) * s, p.color, .58 * Math.exp(-t * 1.28), true);
+    halo(ctx, p.x, p.y, (9 + 13 * Math.exp(-t * 4)) * s, p.color, .9 * Math.exp(-t * 4));
+    if (t < .12) halo(ctx, p.x, p.y, 5 * s, WARM_WHITE, 1 - t / .12);
+    if (p.ring) {
+      const r = p.ringMax * (1 - Math.exp(-t * 12)), a = .9 * Math.exp(-t * 14);
+      if (a > .01) {
+        ctx.globalAlpha = a; ctx.strokeStyle = p.color; ctx.lineWidth = 2.8 - 2 * Math.min(1, t * 3);
+        ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, TAU); ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+
+  // A faisca: cauda afilada em duas bandas (historico), pontilhado opcional,
+  // halo colorido pequeno e nucleo da propria cor (branco-quente so nas
+  // brilhantes).
+  function drawSpark(ctx, p) {
+    if (p.age < 0) return;
+    const fraction = p.age / p.life, t = p.age;
+    const tail = Math.min(1, (1 - fraction) * 3);
+    let alpha = (1 - .38 * fraction) * tail;
+    if ((p.dotted && fraction > .54) || p.twinkle) alpha *= .65 + .35 * Math.sin(p.phase + t * p.flicker);
+    if (alpha <= .01) return;
+    const steps = Math.min(p.bright ? HIST : 9, p.hn);
+    const H = p.hist;
+    ctx.save();
+    ctx.strokeStyle = p.color;
+    if (steps > 1) {
+      // banda da cabeca (forte, mais larga) e banda da cauda (fraca, fina)
+      const mid = Math.min(steps - 1, Math.max(1, Math.floor(steps * .39)));
+      let id = p.hi;
+      ctx.globalAlpha = alpha * .83; ctx.lineWidth = Math.max(.55, 1.45 * p.r);
+      ctx.beginPath(); ctx.moveTo(p.x, p.y);
+      for (let j = 1; j <= mid; j++) { id = (p.hi - j + HIST) % HIST; ctx.lineTo(H[id * 2], H[id * 2 + 1]); }
+      ctx.stroke();
+      if (steps - 1 > mid) {
+        ctx.globalAlpha = alpha * .36; ctx.lineWidth = Math.max(.55, .75 * p.r);
+        ctx.beginPath(); ctx.moveTo(H[id * 2], H[id * 2 + 1]);
+        for (let j = mid + 1; j < steps; j += 2) { id = (p.hi - j + HIST) % HIST; ctx.lineTo(H[id * 2], H[id * 2 + 1]); }
+        id = (p.hi - (steps - 1) + HIST) % HIST; ctx.lineTo(H[id * 2], H[id * 2 + 1]);
+        ctx.stroke();
+      }
+      if (p.dotted && steps >= 7) {
+        ctx.fillStyle = p.color; ctx.globalAlpha = alpha * .67;
+        for (let j = 5; j < steps; j += 4) { id = (p.hi - j + HIST) % HIST; ctx.fillRect(H[id * 2], H[id * 2 + 1], 1.2, 1.2); }
+      }
+      if (p.bright && steps > 6) {
+        for (let j = 4; j < steps; j += 4) {
+          id = (p.hi - j + HIST) % HIST; const q = 1 - j / (steps + 2);
+          halo(ctx, H[id * 2], H[id * 2 + 1], 1.7 + q * 1.4, p.color, alpha * q * .81);
+        }
+      }
+    }
+    const w = p.r * (p.bright ? 1.47 : 1.13);
+    if (p.bright) {
+      const emit = ctx.__glFxEmitter;
+      if (typeof emit === 'function') emit.call(ctx, { x: p.x, y: p.y, radius: 5 * w, color: p.color, intensity: alpha * (p.burst ? 1.6 : .7) });
+    }
+    halo(ctx, p.x, p.y, (p.bright ? 8.4 : 6.3) * w, p.color, alpha * (p.bright ? .99 : .84));
+    ctx.fillStyle = p.bright ? WARM_WHITE : p.color; ctx.globalAlpha = alpha;
+    ctx.beginPath(); ctx.arc(p.x, p.y, Math.max(.4, w * (p.bright ? .91 : .76)), 0, TAU); ctx.fill();
     ctx.restore();
   }
 
@@ -701,13 +930,22 @@ export function createPhysicsParticles() {
     ctx.restore();
   }
 
-  function render(ctx, cameraX = 0, pass = 'all', time = 0) {
+  // `additive`: faiscas e claroes em composicao aditiva ('lighter') — e o
+  // acumulo de halos que da o brilho no 2D. No 2,5D fica desligado: a camada de
+  // luz recebe bloom (aditivo em cima dela estoura em branco) e o brilho vem
+  // dos emissores HDR coloridos (ctx.__glFxEmitter), que o bloom espalha na
+  // cor certa.
+  function render(ctx, cameraX = 0, pass = 'all', time = 0, { additive = false } = {}) {
     if (!items.length && !rings.length) return;
     ctx.save();
     ctx.translate(-cameraX, 0);
     const matter = pass === 'all' || pass === 'matter';
     const light = pass === 'all' || pass === 'light';
+    let blend = 'source-over';
+    const setBlend = mode => { if (blend !== mode) { blend = mode; ctx.globalCompositeOperation = mode; } };
     for (const p of items) {
+      if (p.kind === 'spark' || p.kind === 'flash') { if (light) { if (additive) setBlend('lighter'); (p.kind === 'spark' ? drawSpark : drawFlash)(ctx, p); } continue; }
+      setBlend('source-over');
       if (p.kind === 'puff') { if (matter) drawPuff(ctx, p); }
       else if (p.kind === 'crumb') { if (matter) drawCrumb(ctx, p); }
       else if (p.kind === 'fragment') { if (matter) drawFragment(ctx, p); }
@@ -716,18 +954,19 @@ export function createPhysicsParticles() {
       else if (p.kind === 'drop') { if (p.lit ? matter : light) drawDrop(ctx, p); }
       else if (p.kind === 'spore') { if (light) drawSpore(ctx, p, time); }
       else if (p.kind === 'flow') { if (light) drawFlow(ctx, p); }
-      else if (p.kind === 'spark') { if (light) drawSpark(ctx, p); }
       else if (p.kind === 'arc') { if (light) drawArc(ctx, p); }
     }
+    setBlend('source-over');
     for (const r of rings) if (r.liquid ? matter : light) drawRing(ctx, r);
     ctx.restore();
   }
 
-  function clear() { items.length = 0; rings.length = 0; }
+  function clear() { items.length = 0; rings.length = 0; sparkCount = 0; }
 
   return {
     setLevel, update, render, clear,
-    crumbs, fragments, splash, lateDrops, spores, swarm, puff, drip, shards, flow, arcs, sparks, fireworks,
+    crumbs, fragments, splash, lateDrops, spores, swarm, puff, drip, shards, flow, arcs, sparks, fireworks, flash,
+    FIREWORK_THEMES, FIREWORK_SHAPES: SHAPES,
     get count() { return items.length; },
     get items() { return items; },
     get rings() { return rings; },

@@ -180,21 +180,28 @@ export function createPhysicsVfxDirector({ particles = physicsParticles } = {}) 
 
   // Pulso da raiz final: um PULSO DE ENERGIA sobe pela raiz inteira e, por
   // onde passa, a raiz se energiza — arcos voltaicos saltam da superficie para
-  // o solo em volta e rajadas de luz que se replicam (fogos) estouram dos dois
-  // lados. A festa acontece ao longo da raiz, onde a camera esta; no colo so o
-  // fechamento. `path` = { main: [{x,y}...] da ponta ao colo, branches:
-  // [[{x,y}...], ...] cada um da insercao para fora }.
-  // Paletas, uma por pulso: cada subida tem a sua cor dominante e as rajadas
-  // misturam todas (multicor, como fogos).
+  // o solo em volta — e FOGOS nascem da raiz: por onde a frente passa, fogos
+  // grandes estouram em pontos escolhidos DENTRO DO ENQUADRAMENTO (`view`),
+  // fogos pequenos pontuam o resto do caminho, e no colo o fechamento. Cada
+  // fogo grande e uma cadeia: sementes saem do estouro e detonam o seguinte,
+  // menor, com outra paleta e outra forma (physics-particles.fireworks).
+  // `path` = { main: [{x,y}...] da ponta ao colo, branches: [[{x,y}...], ...]
+  // cada um da insercao para fora }. `view` = {x, y, w, h} em mundo: onde a
+  // camera esta durante a comemoracao (os primeiros ~2 s ficam parados no
+  // enquadramento do jogo; e ali que a festa tem de acontecer).
+  // Paletas, uma por pulso: cor do fluxo e dos arcos, e o tema dos fogos
+  // (3 cores + acento); as geracoes seguintes trocam de tema.
+  const T = particles.FIREWORK_THEMES || {};
   const WAVE_PALETTES = [
-    { flow: '#d9ff8a', flow2: '#ffe08a', arc: '#e8ffb0', bursts: ['#d9ff8a', '#ffe08a', '#7fd2ff', '#ff9ad5'] },
-    { flow: '#7fd2ff', flow2: '#d6afff', arc: '#dff4ff', bursts: ['#7fd2ff', '#d6afff', '#ffe08a', '#ff9ad5', '#d9ff8a'] },
-    { flow: '#ffd36f', flow2: '#ff9ad5', arc: '#fff1c8', bursts: ['#ffe08a', '#ff9ad5', '#d9ff8a', '#7fd2ff', '#d6afff', '#ffffff'] },
+    { flow: '#d9ff8a', flow2: '#ffe08a', arc: '#e8ffb0', fire: [T.garden, T.sun] },
+    { flow: '#7fd2ff', flow2: '#d6afff', arc: '#dff4ff', fire: [T.tide, T.prism] },
+    { flow: '#ffd36f', flow2: '#ff9ad5', arc: '#fff1c8', fire: [T.sun, T.petal, T.ember] },
   ];
+  const ALL_THEMES = Object.values(T);
 
   // `seconds` e a duracao de UM pulso; `pulses` subidas encadeadas, cada uma
-  // mais forte e com outra paleta — a comemoracao dura ~pulses × seconds.
-  function rootWave(path, seconds = .9, { pulses = 3 } = {}) {
+  // com outra paleta — a comemoracao dura ~pulses × seconds.
+  function rootWave(path, seconds = .9, { pulses = 3, view = null } = {}) {
     const main = Array.isArray(path) ? path : path?.main;
     if (!main?.length) return;
     const branches = Array.isArray(path) ? [] : (path.branches || []);
@@ -205,17 +212,41 @@ export function createPhysicsVfxDirector({ particles = physicsParticles } = {}) 
     const travel = Math.max(.8, seconds * .88);
     const top = main[main.length - 1];
     const pick = arr => arr[(Math.random() * arr.length) | 0];
+    const theme = pal => pick(pal.fire.filter(Boolean)) || ALL_THEMES[0];
+
+    // indices do caminho dentro do enquadramento (com margem), para os fogos
+    // grandes; sem view (ou nada visivel), o caminho inteiro
+    const inView = [];
+    if (view) {
+      const m = 40;
+      dense.forEach((pt, i) => { if (pt.x > view.x + m && pt.x < view.x + view.w - m && pt.y > view.y + m && pt.y < view.y + view.h - m) inView.push(i); });
+    }
+    const candidates = inView.length >= 6 ? inView : dense.map((_, i) => i);
+    // n pontos espalhados pelo trecho candidato, deslocados por pulso para
+    // nao repetir o lugar
+    const spreadPoints = (n, k) => {
+      const out = [];
+      for (let j = 0; j < n; j++) {
+        const u = (j + .5 + k * .33) / n % 1;
+        out.push(candidates[Math.min(candidates.length - 1, Math.floor(u * (candidates.length - 1)))]);
+      }
+      return out;
+    };
 
     const pulse = (k, pal) => {
       const v = len / travel;
-      const gain = 1 + k * .35;   // cada pulso mais forte
       const WHITE = '#f4ffe0';
-      particles.flow(dense, Math.round(40 * gain), pal.flow, { speed: [v * .94, v * 1.06], radius: [1.6, 2.8], amp: 6, life: travel + .6 });
-      particles.flow(dense, Math.round(14 * gain), pal.flow2, { speed: [v * .88, v], radius: [1.3, 2.2], amp: 8, life: travel + .6 });
+      const last = k === pulses - 1;
+      particles.flow(dense, 40, pal.flow, { speed: [v * .94, v * 1.06], radius: [1.6, 2.8], amp: 6, life: travel + .6 });
+      particles.flow(dense, 14, pal.flow2, { speed: [v * .88, v], radius: [1.3, 2.2], amp: 8, life: travel + .6 });
+      const bigAt = new Set(spreadPoints(k === 0 ? 3 : 2, k));
+      const shapes = ['bloom', 'chrys', 'willow', 'spiral', 'halo', 'fan'];
+      let shapeIdx = (Math.random() * shapes.length) | 0;
       for (let i = 0; i < total; i += 2) {
         const u = i / Math.max(1, total - 1);
         const pt = dense[i];
         const side = ((i / 2) + k) % 2 ? 1 : -1;
+        const big = bigAt.has(i) || bigAt.has(i + 1);
         schedule(u * travel, () => {
           particles.flow(dense, 2, pal.flow, { u0: u, speed: [v * .9, v * 1.1], radius: [1.2, 2], amp: 7, life: travel + .6 });
           const from = { x: pt.x + side * 10, y: pt.y };
@@ -224,16 +255,17 @@ export function createPhysicsVfxDirector({ particles = physicsParticles } = {}) 
           particles.arcs(from, { x: from.x + Math.cos(ang) * d, y: from.y + Math.sin(ang) * d }, 1, i % 6 ? pal.arc : WHITE, { life: .16, width: 1.3, jitter: 7 });
           if (i % 4 === 0) {
             const d2 = rand(22, 48), ang2 = ang + rand(-.9, .9);
-            particles.arcs(from, { x: from.x + Math.cos(ang2) * d2, y: from.y + Math.sin(ang2) * d2 }, 1, pick(pal.bursts), { life: .12, width: 1, jitter: 5 });
+            particles.arcs(from, { x: from.x + Math.cos(ang2) * d2, y: from.y + Math.sin(ang2) * d2 }, 1, pick(theme(pal)), { life: .12, width: 1, jitter: 5 });
           }
-          // fogos em cadeia: a rajada que sai da raiz estoura em rajadas
-          // menores de outra cor, que estouram de novo (3 geracoes)
-          if (i % 6 === 0) {
-            const start = (Math.random() * pal.bursts.length) | 0;
-            particles.fireworks(pt.x + side * 14, pt.y - 4, pal.bursts, { count: Math.round(6 + gain * 1.5), colorIndex: start, generations: 3 });
-            if (k > 0) particles.fireworks(pt.x - side * 14, pt.y - 10, pal.bursts, { count: 5, colorIndex: start + 2, generations: 2 });
+          if (big) {
+            // fogo grande nascendo da raiz: estouro na superficie, cadeia de 3
+            const shape = shapes[shapeIdx++ % shapes.length];
+            particles.fireworks(pt.x + side * 12, pt.y - 6, theme(pal), { scale: 1, shape, generations: 3, seeds: 2, palettes: ALL_THEMES });
+          } else if (i % 12 === 6) {
+            // fogo pequeno, sem cadeia, pontuando o caminho
+            particles.fireworks(pt.x + side * 10, pt.y - 4, theme(pal), { scale: .45, generations: 1, reach: rand(90, 130) });
           }
-          if (i % 4 === 2) particles.spores(pt.x, pt.y, 2, pick(pal.bursts), { speed: 30, life: 2, drift: -60, stick: false, spread: 10, radius: [.9, 1.6] });
+          if (i % 4 === 2) particles.spores(pt.x, pt.y, 2, pick(theme(pal)), { speed: 30, life: 2, drift: -60, stick: false, spread: 10, radius: [.9, 1.6] });
         });
       }
       for (const branch of branches) {
@@ -247,17 +279,20 @@ export function createPhysicsVfxDirector({ particles = physicsParticles } = {}) 
         schedule(Math.max(0, at * travel - dur), () => {
           particles.flow(inward, 10, pal.flow2, { speed: [blen / dur * .9, blen / dur * 1.1], radius: [1.1, 2], amp: 4, life: dur + .5 });
           particles.arcs(tipPt, { x: tipPt.x + rand(-30, 30), y: tipPt.y + rand(-30, 30) }, 1, pal.arc, { life: .14, width: 1, jitter: 5 });
-          particles.sparks(midPt.x, midPt.y, 6, pick(pal.bursts), { speed: [70, 160], radius: [1.1, 1.9] });
+          particles.sparks(midPt.x, midPt.y, 6, pick(theme(pal)), { speed: [70, 160] });
         });
       }
+      // fechamento no colo: coroa de arcos e o fogo do colo (o maior no ultimo pulso)
       schedule(travel, () => {
         for (let j = 0; j < 5; j++) {
           const ang = -Math.PI / 2 + (j - 2) * .5;
           particles.arcs({ x: top.x, y: top.y }, { x: top.x + Math.cos(ang) * rand(30, 50), y: top.y + Math.sin(ang) * rand(30, 50) }, 1, WHITE, { life: .2, width: 1.4, jitter: 8 });
         }
-        particles.fireworks(top.x, top.y - 6, pal.bursts, { count: Math.round(9 + gain * 2), speed: [120, 260], radius: [1.4, 2.6], generations: 3 });
-        particles.fireworks(top.x + 30, top.y - 12, pal.bursts, { count: 6, colorIndex: 2, generations: 3 });
-        particles.fireworks(top.x - 30, top.y - 12, pal.bursts, { count: 6, colorIndex: 4, generations: 3 });
+        particles.fireworks(top.x, top.y - 8, theme(pal), { scale: last ? 1.15 : .8, shape: last ? 'chrys' : null, generations: last ? 3 : 2, seeds: last ? 3 : 2, palettes: ALL_THEMES });
+        if (last) {
+          schedule(.35, () => particles.fireworks(top.x - 40, top.y - 20, theme(pal), { scale: .7, shape: 'willow', generations: 2, seeds: 2, palettes: ALL_THEMES }));
+          schedule(.6, () => particles.fireworks(top.x + 44, top.y - 16, theme(pal), { scale: .7, shape: 'spiral', generations: 2, seeds: 2, palettes: ALL_THEMES }));
+        }
         particles.spores(top.x, top.y, 14, pal.flow, { speed: 60, life: 2.6, drift: -70, stick: false, spread: 14, radius: [1, 1.9] });
       });
     };
