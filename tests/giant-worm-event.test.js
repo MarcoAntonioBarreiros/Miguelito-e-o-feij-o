@@ -89,7 +89,7 @@ test('estagios: pressagio -> tremor -> passagem -> rastro -> fim, com as pistas 
   run(event, state, 1);
   assert.ok(state.shake > 0 && state.shake < .12, `micro-tremor (${state.shake})`);
   assert.ok(state.level.particles.length > 0, 'graos caem dos torroes');
-  assert.ok(state.level.particles.every(p => p.y >= 500 + 120 - 2), 'graos nascem na base do torrao');
+  assert.ok(state.level.particles.every(p => p.y >= 500 + 120 - 2), 'graos nascem na base do torrao (ha torrao na tela)');
   assert.equal(state.player.facing, -state.giantWorm.dir, 'Miguelito parado olha para onde ela vem');
   run(event, state, GIANT_WORM.tremorSeconds);
   assert.equal(state.giantWorm.stage, 'passage');

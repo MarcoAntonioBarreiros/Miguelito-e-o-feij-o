@@ -196,11 +196,15 @@ export function createGiantWormEvent({
     const camY = state.cameraY || 0;
     const vw = Number(state.visibleWorldWidth) || 1280;
     const vh = Number(state.visibleWorldHeight) || 720;
-    const soils = (level.platforms || []).filter(p => (
-      p.type === 'soil' && p.x + p.w > camX && p.x < camX + vw && p.y + p.h > camY - 40 && p.y < camY + vh
+    // Torroes de solo e, na falta deles na tela, a parte de baixo das raizes:
+    // a terra presa embaixo se solta com o tremor.
+    const inView = (level.platforms || []).filter(p => (
+      p.w >= 60 && p.x + p.w > camX && p.x < camX + vw && p.y + p.h > camY - 40 && p.y < camY + vh
     ));
-    if (!soils.length) return;
-    const p = soils[Math.floor(Math.random() * soils.length)];
+    const soils = inView.filter(p => p.type === 'soil');
+    const pool = soils.length ? soils : inView;
+    if (!pool.length) return;
+    const p = pool[Math.floor(Math.random() * pool.length)];
     const count = 1 + Math.floor(Math.random() * 2);
     for (let i = 0; i < count; i++) {
       particles.push({

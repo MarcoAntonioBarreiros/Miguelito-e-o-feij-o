@@ -1165,7 +1165,7 @@ html.tutorial-open .phase-lab-toggle, html.tutorial-open .phase-lab { display: n
   </div>
 
   <script>
-window.__BEANS_BUILD__ = {"commit":"a071888","subject":"Sala torre do diretor: escada viva no alcance máximo + salto duplo, 1 po","builtAt":"2026-12-04 22:29"};
+window.__BEANS_BUILD__ = {"commit":"39710dd","subject":"Minhoca gigante com função e pistas, nas duas versões (2D e 2,5D)","builtAt":"2026-12-04 23:18"};
 (() => {
 'use strict';
 const __modules = {
@@ -29328,11 +29328,15 @@ function createGiantWormEvent({
     const camY = state.cameraY || 0;
     const vw = Number(state.visibleWorldWidth) || 1280;
     const vh = Number(state.visibleWorldHeight) || 720;
-    const soils = (level.platforms || []).filter(p => (
-      p.type === 'soil' && p.x + p.w > camX && p.x < camX + vw && p.y + p.h > camY - 40 && p.y < camY + vh
+    // Torroes de solo e, na falta deles na tela, a parte de baixo das raizes:
+    // a terra presa embaixo se solta com o tremor.
+    const inView = (level.platforms || []).filter(p => (
+      p.w >= 60 && p.x + p.w > camX && p.x < camX + vw && p.y + p.h > camY - 40 && p.y < camY + vh
     ));
-    if (!soils.length) return;
-    const p = soils[Math.floor(Math.random() * soils.length)];
+    const soils = inView.filter(p => p.type === 'soil');
+    const pool = soils.length ? soils : inView;
+    if (!pool.length) return;
+    const p = pool[Math.floor(Math.random() * pool.length)];
     const count = 1 + Math.floor(Math.random() * 2);
     for (let i = 0; i < count; i++) {
       particles.push({
@@ -51893,7 +51897,9 @@ function createRhizosphereParallax({
       R('  fundo/minhoca (silhueta)', () => {
         ctx.save();
         resetCanvasState(ctx);
-        ctx.translate(0, cameraY + vertical.deep + deepMotion.y);
+        // em espaco de TELA (sem o deslocamento vertical da camera): a faixa
+        // dela e sempre o quarto inferior do que se ve
+        ctx.translate(0, vertical.deep + deepMotion.y);
         giantWorm.draw(ctx, gw, view);
         giantWorm.drawCasts(ctx, gw, view);
         ctx.restore();
@@ -52060,9 +52066,9 @@ function createGiantWormSilhouette({ createCanvas = null } = {}) {
   function draw(ctx, gw, { viewportWidth, viewportHeight, cameraX = 0, time = 0 } = {}) {
     if (!gw || gw.stage !== 'passage' || !ensure(Math.ceil(viewportWidth), Math.ceil(viewportHeight))) return false;
     const hx = headX(gw, viewportWidth, cameraX);
-    // Mais baixa que a GL (que fica em torno do centro da camera): na 2D o
-    // terreno costuma cobrir o meio da tela e o fundo profundo aparece embaixo.
-    const baseY = viewportHeight * (.66 + (gw.yFrac || 0) * .6);
+    // No quarto inferior da tela: e a camada mais funda, e e onde o fundo
+    // aparece mesmo com a camera na superficie (o terreno cobre o meio).
+    const baseY = viewportHeight * (.82 + (gw.yFrac || 0) * .3);
     const length = gw.length || 3600;
     const width = (gw.width || 170) * .55;      // mais fina que a GL: e silhueta, nao corpo
     const step = length / SEGMENTS;
@@ -52104,7 +52110,7 @@ function createGiantWormSilhouette({ createCanvas = null } = {}) {
     ctx.fillStyle = GIANT_WORM_2D.castColor;
     for (const cast of gw.casts) {
       const x = cast.xFrac * viewportWidth - shift;
-      const y = viewportHeight * (.66 + cast.yFrac * .6);
+      const y = viewportHeight * (.82 + cast.yFrac * .3);
       const twinkle = .7 + .3 * Math.sin(time * 1.3 + cast.phase);
       ctx.globalAlpha = fade * twinkle;
       ctx.beginPath();

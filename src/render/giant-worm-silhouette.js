@@ -73,9 +73,9 @@ export function createGiantWormSilhouette({ createCanvas = null } = {}) {
   function draw(ctx, gw, { viewportWidth, viewportHeight, cameraX = 0, time = 0 } = {}) {
     if (!gw || gw.stage !== 'passage' || !ensure(Math.ceil(viewportWidth), Math.ceil(viewportHeight))) return false;
     const hx = headX(gw, viewportWidth, cameraX);
-    // Mais baixa que a GL (que fica em torno do centro da camera): na 2D o
-    // terreno costuma cobrir o meio da tela e o fundo profundo aparece embaixo.
-    const baseY = viewportHeight * (.66 + (gw.yFrac || 0) * .6);
+    // No quarto inferior da tela: e a camada mais funda, e e onde o fundo
+    // aparece mesmo com a camera na superficie (o terreno cobre o meio).
+    const baseY = viewportHeight * (.82 + (gw.yFrac || 0) * .3);
     const length = gw.length || 3600;
     const width = (gw.width || 170) * .55;      // mais fina que a GL: e silhueta, nao corpo
     const step = length / SEGMENTS;
@@ -117,7 +117,7 @@ export function createGiantWormSilhouette({ createCanvas = null } = {}) {
     ctx.fillStyle = GIANT_WORM_2D.castColor;
     for (const cast of gw.casts) {
       const x = cast.xFrac * viewportWidth - shift;
-      const y = viewportHeight * (.66 + cast.yFrac * .6);
+      const y = viewportHeight * (.82 + cast.yFrac * .3);
       const twinkle = .7 + .3 * Math.sin(time * 1.3 + cast.phase);
       ctx.globalAlpha = fade * twinkle;
       ctx.beginPath();

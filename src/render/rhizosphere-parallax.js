@@ -634,7 +634,9 @@ export function createRhizosphereParallax({
       R('  fundo/minhoca (silhueta)', () => {
         ctx.save();
         resetCanvasState(ctx);
-        ctx.translate(0, cameraY + vertical.deep + deepMotion.y);
+        // em espaco de TELA (sem o deslocamento vertical da camera): a faixa
+        // dela e sempre o quarto inferior do que se ve
+        ctx.translate(0, vertical.deep + deepMotion.y);
         giantWorm.draw(ctx, gw, view);
         giantWorm.drawCasts(ctx, gw, view);
         ctx.restore();
