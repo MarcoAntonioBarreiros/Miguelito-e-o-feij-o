@@ -20,12 +20,15 @@ function createPainter(view) {
     ctx.save();
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
+    // escada viva: degraus acima do alcance (progress 0) nao entram no traco;
+    // o topo e o topo VIVO (endY), nao o da capacidade
+    const activeSteps = ladder.steps.filter(s => s.progress > 0);
     const points = [
       { x: ladder.startX, y: ladder.startY },
-      ...ladder.steps.map(step => ({ x: step.centerX, y: step.y + step.currentHeight / 2 })),
+      ...activeSteps.map(step => ({ x: step.centerX, y: step.y + step.currentHeight / 2 })),
       { x: ladder.endX, y: ladder.endY },
     ];
-    const stepsGrowing = ladder.steps.filter(s => s.progress > 0).length;
+    const stepsGrowing = activeSteps.length;
     const visibleSegments = ladder.developed ? points.length - 1 : (ladder.progress > 0 ? Math.max(1, stepsGrowing) : 0);
 
     // Mesma topologia da antiga ponte vertical da micorriza: a estrutura

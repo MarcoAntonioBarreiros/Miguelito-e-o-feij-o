@@ -1,9 +1,13 @@
 import { getPhaseManifest } from './campaign-manifest.js';
-import { ensurePhaseObjectiveProgress } from './campaign-objective-progress.js';
 import { createRandom } from './random.js';
 import { getPrimaryTraversalPlatforms } from './traversal-route.js';
 import { narrate } from './narrator.js';
 import { getNitrogenAvailability } from './nitrogen-availability.js';
+import { sameRootSystem } from './azospirillum-nitrogen.js';
+import {
+  BRANCH_WIDTH, ROOT_SWAY_MAX, RUNTIME_TARGET_STEP_SPACING, RUNTIME_MIN_STEPS, RUNTIME_MAX_STEPS,
+  topPoint, runtimeStepCount, layoutRuntimeLadder,
+} from './azospirillum-ladder-geometry.js';
 import { synchronizeWorldBounds } from './world-bounds.js';
 import { fxLanded } from '../game-audio.js';
 import { renderAzospirillumRootGrowth } from '../render/systems/azospirillum-root-growth-canvas.js';
@@ -15,8 +19,6 @@ const PRACTICE_WINDOW_CHUNKS = 4;
 const MIN_VERTICAL_RISE = 210;
 const MAX_VERTICAL_RISE = 300;
 const FIRST_DEMONSTRATION_VERTICAL_SPACING = 58;
-const BRANCH_WIDTH = 90;
-const ROOT_SWAY_MAX = 74;
 // A raiz lateral sobe, mas pode inclinar ate aqui para encontrar um bloco.
 // Passando disso o destino e ignorado e ela sobe reta.
 const MAX_LATERAL_REACH = 360;
@@ -25,10 +27,18 @@ const STOCK_FOR_FULL_REACH = 8;
 // O numero de degraus sai do alcance, nao o contrario: um numero fixo empilhava
 // os degraus quase encostados quando a escada era curta. O espacamento alvo fica
 // confortavel para subir de degrau em degrau (o salto simples cobre 96px).
-const RUNTIME_TARGET_STEP_SPACING = 58;
-const RUNTIME_MIN_STEPS = 1;
-const RUNTIME_MAX_STEPS = 6;
 const RUNTIME_GROWTH_SECONDS = 3;
+// Escada VIVA (4/12/2026): cada degrau cresce em sequencia (1 s cada) ate o
+// alcance que o estoque de N permite, e RETRAI de cima para baixo (2 s cada)
+// quando o estoque cai — o jogador em cima cai no degrau de baixo ou na raiz.
+// Histerese de 12 px para o degrau do limite nao piscar.
+const RUNTIME_STEP_GROW_SECONDS = 1;
+const RUNTIME_STEP_SHRINK_SECONDS = 2;
+const RUNTIME_UNLOCK_HYSTERESIS = 12;
+// Nodulo no MESMO sistema radicular da colonia de Azospirillum pesa 2x no
+// estoque da escada dessa raiz: a sinergia Rhizobium + Azospirillum e a que
+// mais move a raiz lateral.
+const SAME_ROOT_SYSTEM_NODULE_WEIGHT = 2;
 const OPTIONAL_TARGET_STEP_SPACING = 96;
 const OPTIONAL_MIN_STEP_SPACING = 80;
 const OPTIONAL_MAX_STEP_SPACING = 115;
@@ -36,10 +46,6 @@ const OPTIONAL_TECHNICAL_STEP_LIMIT = 64;
 const OPTIONAL_MIN_DEVELOPED_REACH = 96;
 const OPTIONAL_GROWTH_SECONDS_PER_100_UNITS = 1;
 
-function runtimeStepCount(reach) {
-  const raw = Math.round(reach / RUNTIME_TARGET_STEP_SPACING) - 1;
-  return clamp(raw, RUNTIME_MIN_STEPS, RUNTIME_MAX_STEPS);
-}
 // Sem nitrogenio a raiz lateral mal supera um salto simples; com estoque cheio
 // ela alcanca alem do salto duplo. E o estoque que decide, nao a distancia.
 const RUNTIME_MIN_REACH = 96;
@@ -52,12 +58,6 @@ function routePlatforms(level) {
     .filter(platform => !platform.encounterInstanceId);
 }
 
-function topPoint(platform, x) {
-  return {
-    x: clamp(x, platform.x + 18, platform.x + platform.w - 18),
-    y: platform.y - 6,
-  };
-}
 
 function ladderCandidates(level, firstExudate, minimumHostChunk, maximumHostChunk, config) {
   const candidates = [];
@@ -628,21 +628,25 @@ function activeAzospirillumColony(inoculants, ladder) {
   )) || null;
 }
 
-// Margem para o degrau SUPERIOR da escada obrigatoria pousar em/acima do
-// requiredReach: os degraus sao interpolados, entao o topo real fica um pouco
-// abaixo do fim da escada. Somar um espacamento garante que o degrau de
-// lancamento chegue ao requiredReach validado pela fisica.
-const MANDATORY_TOP_STEP_MARGIN = RUNTIME_TARGET_STEP_SPACING;
-// Folga vertical minima entre o degrau de lancamento e o alvo, para o salto
-// duplo continuar OBRIGATORIO por mais nitrogenio que exista.
-const MANDATORY_TARGET_GAP = 70;
+// Prova obrigatoria da fase 3 (decisao 2, 4/12/2026): a raiz lateral ALCANCA o
+// bloco alto — nao ha mais piso nem teto ligados ao salto duplo. O que a faz
+// chegar la e o estoque de N: com este tanto de fixacao (nodulos do mesmo
+// sistema radicular pesam 2x), a escada atinge a capacidade (o topo do bloco).
+// Na pratica: ~2 nodulos maduros na raiz da colonia de Azospirillum, ou 1 com
+// duas fontes. Sem Rhizobium ela para em RUNTIME_MIN_REACH e o jogador ve que
+// falta N. A garantia de progressao nao e piso: e a fase ter sempre exsudato e
+// Rhizobium disponiveis (renewable-exudates cuida do exsudato do hospedeiro).
+const MANDATORY_STOCK_FOR_TARGET = 4;
+// Escada obrigatoria parada abaixo do bloco por este tempo, sem nodulo na raiz:
+// dica (uma vez por fase) de que falta N.
+const MANDATORY_STALL_HINT_SECONDS = 6;
 
 export function createAzospirillumRootGrowth({ state, entities, inoculants }) {
   // Estado transitorio da travessia da prova obrigatoria (Fase 3).
-  let mandatoryAttempt = { touchedLadder: false, doubleJumpAfter: false, lastDoubleJumpCount: 0 };
+  let mandatoryAttempt = { touchedLadder: false };
 
   function resetMandatoryAttempt() {
-    mandatoryAttempt = { touchedLadder: false, doubleJumpAfter: false, lastDoubleJumpCount: 0 };
+    mandatoryAttempt = { touchedLadder: false };
   }
 
   function ladders() {
@@ -874,6 +878,10 @@ export function createAzospirillumRootGrowth({ state, entities, inoculants }) {
       updateDynamicOptionalLadder(ladder, dt);
       return;
     }
+    if (ladder.runtime) {
+      updateRuntimeLadder(ladder, dt);
+      return;
+    }
     const oldStartY = ladder.startY;
     ladder.startY = ladder.host.y - 6;
     if (ladder.destination) ladder.endY = ladder.destination.y - 6;
@@ -978,6 +986,152 @@ export function createAzospirillumRootGrowth({ state, entities, inoculants }) {
     }
   }
 
+  // ---- escada VIVA de runtime ----------------------------------------------
+  // Por quadro: o alcance-alvo vem do estoque de N (nodulos do mesmo sistema
+  // radicular pesam 2x); os degraus ate esse alcance crescem em sequencia e
+  // os acima dele retraem de cima para baixo. Cresce de novo com qualquer acao
+  // que suba o estoque (alimentar a colonia, inocular, formar nodulo).
+  function updateRuntimeLadder(ladder, dt) {
+    // acompanha a raiz hospedeira (balanco/recuo), sem tocar na geometria do nivel
+    const oldStartY = ladder.startY;
+    ladder.startY = ladder.host.y - 6;
+    const shift = ladder.startY - oldStartY;
+    if (shift) {
+      ladder.capacityEndY += shift;
+      for (const step of ladder.steps) { step.y += shift; if (step.collider) step.collider.y = step.y; }
+    }
+    if (ladder.destination) {
+      ladder.capacityEndY = ladder.destination.y - 6;
+      ladder.capacityReach = ladder.startY - ladder.capacityEndY;
+    }
+
+    const colony = activeAzospirillumColony(inoculants, ladder);
+    ladder.colony = colony;
+    const audio = entities?.audio;
+    const loopKey = `azospirillum-growth:${ladder.id}`;
+
+    // alvo vivo: sem colonia funcional o estoque associativo dela nao conta e
+    // a escada para de crescer (e pode retrair); com colonia, segue o estoque
+    const target = colony ? liveTargetReach(ladder) : Math.min(ladder.reach, liveTargetReach(ladder));
+    ladder.reach = target;
+    const frac = ladder.capacityReach > 0 ? clamp(ladder.reach / ladder.capacityReach, 0, 1) : 0;
+    ladder.endX = lerp(ladder.startX, ladder.capacityEndX, frac);
+    ladder.endY = ladder.startY - ladder.reach;
+
+    if (!colony && ladder.progress === 0) return;
+
+    if (colony && ladder.progress === 0 && !ladder.audioStarted) {
+      const entregue = audio ? fxLanded(audio.play('azospirillumRootGrowthStart', {
+        x: colony.x, y: ladder.host.y, instanceId: ladder.id,
+      })) : true;
+      if (entregue) ladder.audioStarted = true;
+    }
+    if (colony && ladder.progress === 0 && !ladder.knownSkill) {
+      narrate(state, 'azo.ladder-start');
+      entities?.burst?.(colony.x, ladder.host.y, '#72e8dd', 22, 90);
+    }
+
+    // degraus: desbloqueado = dentro do alcance (com histerese)
+    let growing = false, shrinking = false;
+    const steps = ladder.steps;
+    for (let i = 0; i < steps.length; i++) {
+      const step = steps[i];
+      const unlocked = step.unlocked
+        ? step.rise <= ladder.reach + RUNTIME_UNLOCK_HYSTERESIS
+        : step.rise <= ladder.reach;
+      step.unlocked = unlocked;
+    }
+    for (let i = 0; i < steps.length; i++) {
+      const step = steps[i];
+      const wasMature = step.mature === true;
+      const below = i > 0 ? steps[i - 1] : null;
+      const above = i + 1 < steps.length ? steps[i + 1] : null;
+      if (step.unlocked && colony) {
+        // cresce em sequencia: so depois do de baixo maduro
+        if (!below || below.mature) { step.progress = Math.min(1, step.progress + dt / RUNTIME_STEP_GROW_SECONDS); if (step.progress < 1) growing = true; }
+      } else if (step.progress > 0) {
+        // retrai de cima para baixo: so depois do de cima sumir
+        if (!above || above.progress <= 0) { step.progress = Math.max(0, step.progress - dt / RUNTIME_STEP_SHRINK_SECONDS); shrinking = true; }
+      }
+      step.currentWidth = lerp(step.startWidth, step.targetWidth, step.progress);
+      step.currentHeight = lerp(step.startHeight, step.targetHeight, step.progress);
+      step.mature = step.progress >= 1;
+      if (step.mature) activateStepCollider(ladder, step);
+      else removeStepCollider(step);
+      if (!wasMature && step.mature) {
+        audio?.play('azospirillumStepMature', { x: step.centerX, y: step.y, instanceId: ladder.id });
+      }
+    }
+
+    // progresso agregado (HUD, pelos radiculares, renderizador)
+    const unlockedSteps = steps.filter(step => step.unlocked);
+    const matureUnlocked = unlockedSteps.filter(step => step.mature).length;
+    ladder.progress = steps.length ? steps.reduce((sum, step) => sum + step.progress, 0) / steps.length : 0;
+    ladder.visibleProgress = unlockedSteps.length ? matureUnlocked / unlockedSteps.length : 0;
+    ladder.host.azospirillumHairDensity = Math.max(ladder.host.azospirillumHairDensity || 0, ladder.visibleProgress);
+    ladder.paused = !colony && ladder.progress > 0;
+    if (colony) colony.stage = growing ? 'formando escada radicular' : shrinking ? 'raiz lateral recuando' : 'escada radicular madura';
+
+    // audio do crescimento
+    if (growing && colony) {
+      audio?.startLoop(loopKey, 'azospirillumRootGrowth', {
+        x: ladder.startX, y: ladder.endY, gain: .55 + ladder.visibleProgress * .45, rate: .92 + ladder.visibleProgress * .12,
+      });
+    } else if (ladder.progress > 0) {
+      audio?.pauseLoop(loopKey);
+    }
+
+    // desenvolvida = tudo o que o alcance permite esta maduro. Pode voltar a
+    // false se o estoque cair; a prova (challenge.developed) e os anuncios
+    // marcam a PRIMEIRA vez.
+    const developedNow = unlockedSteps.length > 0 && matureUnlocked === unlockedSteps.length && !growing;
+    ladder.developed = developedNow;
+    ladder.mature = developedNow;
+    // alcance maduro (ate o degrau maduro mais alto): e o que vale para a prova
+    const topMature = steps.filter(step => step.mature).reduce((top, step) => Math.max(top, step.rise), 0);
+    ladder.matureReach = topMature;
+    const reachedTop = developedNow && ladder.reach >= ladder.capacityReach - 1;
+    if (ladder.mandatoryChallenge && state.level.azospirillumChallenge && !state.level.azospirillumChallenge.developed) {
+      // a prova fica pronta quando a raiz lateral chega ao bloco. E pode voltar
+      // a nao estar pronta se o N cair — o marco (challenge.developed) e o da
+      // primeira vez; a travessia (traversed) exige pisar na escada e pousar.
+      if (reachedTop) state.level.azospirillumChallenge.developed = true;
+    }
+    if (developedNow && !ladder.audioCompleted) {
+      audio?.stopLoop(loopKey);
+      const entregue = audio ? fxLanded(audio.play('azospirillumLadderComplete', { x: ladder.endX, y: ladder.endY, instanceId: ladder.id })) : true;
+      if (entregue) ladder.audioCompleted = true;
+    }
+    if (developedNow && !ladder.announced) {
+      ladder.announced = true;
+      state.player.soil += 4.5;
+      state.player.hope += 3.2;
+      entities?.burst?.(ladder.endX, ladder.endY, '#d7ba7d', 34, 140);
+      narrate(state, 'azo.ladder-ready');
+    }
+    // chegou ao bloco-destino: compartilham o sistema radicular (uma vez)
+    if (ladder.destination && !ladder.linkedDestination && reachedTop) {
+      ladder.linkedDestination = true;
+      ladder.destination.rootSystemId = ladder.host.rootSystemId || `root-system-${ladder.hostLogicIndex}`;
+      ladder.host.rootSystemId = ladder.destination.rootSystemId;
+    }
+    // Licao da fase 3 (uma vez por fase): a raiz lateral chegou ao bloco porque
+    // havia N — Rhizobium e Azospirillum na mesma raiz.
+    if (ladder.mandatoryChallenge && reachedTop && !state.level.azospirillumSynergyNarrated) {
+      state.level.azospirillumSynergyNarrated = true;
+      narrate(state, 'azo.ladder-synergy');
+    }
+    // Escada obrigatoria parada abaixo do bloco, sem nodulo na raiz: falta N.
+    if (ladder.mandatoryChallenge && !state.level.azospirillumStallHinted) {
+      const stalled = colony && developedNow && !reachedTop;
+      ladder.stallSeconds = stalled ? (ladder.stallSeconds || 0) + dt : 0;
+      if (ladder.stallSeconds >= MANDATORY_STALL_HINT_SECONDS) {
+        state.level.azospirillumStallHinted = true;
+        narrate(state, 'azo.ladder-needs-n');
+      }
+    }
+  }
+
   let runtimeLadderId = 0;
 
   // A escada e efeito da inoculacao, nao recurso do nivel: onde a colonia de
@@ -997,39 +1151,36 @@ export function createAzospirillumRootGrowth({ state, entities, inoculants }) {
   // Era isto por tras de "a escada do Azo so forma no bloco do desafio": o
   // hospedeiro obrigatorio da fase 3 esta numa altura antiga, e qualquer raiz
   // da parte alta da rota nova caia neste ramo.
+  // `reach` aqui e a CAPACIDADE: a geometria maxima (degraus ate la). O quanto
+  // dela esta desenvolvido a cada instante e `ladder.reach`, vivo, governado
+  // pelo estoque de N em updateRuntimeLadder.
   function createRuntimeLadder(host, destination, reach) {
-    const start = topPoint(host, host.x + host.w / 2);
-    const end = destination
-      ? topPoint(destination, start.x)
-      : { x: start.x, y: host.y - reach };
+    const layout = layoutRuntimeLadder(host, destination, reach);
+    const { start, end } = layout;
     // Continua valendo para DESTINO declarado: destino que nao esta acima do
     // hospedeiro nao e subida, e escada que desce nao existe. Sem destino,
     // `host.y - reach` esta sempre acima, porque `reach >= RUNTIME_MIN_REACH`.
     if (end.y >= start.y - 40) return null;
 
     const id = `azo-ladder-runtime-${++runtimeLadderId}`;
-    const swayDirection = Math.sign(end.x - start.x || 1);
-    const sway = swayDirection * Math.min(ROOT_SWAY_MAX, 18 + Math.abs(end.x - start.x) * .2);
-    const stepCount = runtimeStepCount(start.y - end.y);
-    const steps = Array.from({ length: stepCount }, (_, index) => {
-      const t = (index + 1) / (stepCount + 1);
-      return {
-        id: `${id}-step-${index + 1}`,
-        index,
-        centerX: lerp(start.x, end.x, t) + Math.sin(t * Math.PI) * sway,
-        y: lerp(start.y, end.y, t),
-        startWidth: 14,
-        startHeight: 4,
-        targetWidth: BRANCH_WIDTH,
-        targetHeight: 12,
-        currentWidth: 14,
-        currentHeight: 4,
-        progress: 0,
-        mature: false,
-        collider: null,
-      };
-    });
+    const steps = layout.steps.map(step => ({
+      id: `${id}-step-${step.index + 1}`,
+      index: step.index,
+      centerX: step.centerX,
+      y: step.y,
+      rise: step.rise,
+      startWidth: 14,
+      startHeight: 4,
+      targetWidth: BRANCH_WIDTH,
+      targetHeight: 12,
+      currentWidth: 14,
+      currentHeight: 4,
+      progress: 0,
+      mature: false,
+      collider: null,
+    }));
 
+    const capacityReach = layout.capacityReach;
     return {
       id,
       host,
@@ -1037,9 +1188,14 @@ export function createAzospirillumRootGrowth({ state, entities, inoculants }) {
       destination,
       startX: start.x,
       startY: start.y,
-      endX: end.x,
-      endY: end.y,
-      reach,
+      // topo VIVO (comeca no pe; sobe com o estoque) e topo da capacidade
+      endX: start.x,
+      endY: start.y,
+      capacityEndX: end.x,
+      capacityEndY: end.y,
+      capacityReach,
+      reach: 0,
+      runtime: true,
       steps,
       growthDurationSeconds: RUNTIME_GROWTH_SECONDS,
       phase: (host.x % 97) / 97 * TAU,
@@ -1056,29 +1212,33 @@ export function createAzospirillumRootGrowth({ state, entities, inoculants }) {
   // O nitrogenio disponivel governa quanto a raiz lateral cresce: fixacao
   // associativa do proprio Azospirillum mais a simbiotica dos nodulos. Trocar a
   // fonte aqui e suficiente para trocar a regra de alcance.
-  function nitrogenStock() {
+  function nitrogenStock(host = null) {
     const associative = state.azospirillumNitrogen?.associativeNitrogenRate || 0;
     const symbiotic = (state.level.rhizobiumNodules || [])
-      .reduce((sum, site) => sum + (site.fixationRate || 0), 0);
+      .reduce((sum, site) => {
+        const rate = site.fixationRate || 0;
+        if (rate <= 0) return sum;
+        const weight = host && sameRootSystem(site.platform, host) ? SAME_ROOT_SYSTEM_NODULE_WEIGHT : 1;
+        return sum + rate * weight;
+      }, 0);
     return associative + symbiotic;
   }
 
-  function reachFromStock() {
-    const supply = clamp(nitrogenStock() / STOCK_FOR_FULL_REACH, 0, 1);
+  function reachFromStock(host = null) {
+    const supply = clamp(nitrogenStock(host) / STOCK_FOR_FULL_REACH, 0, 1);
     return RUNTIME_MIN_REACH + supply * (RUNTIME_MAX_REACH - RUNTIME_MIN_REACH);
   }
 
-  // Piso anti-softlock (Fase 7): na raiz OBRIGATORIA da fase 3, o alcance nunca
-  // pode cair abaixo do requiredReach validado — baixa fixacao momentanea de N
-  // nao pode tornar a prova impossivel. O nitrogenio ainda influencia raizes
-  // opcionais e o vigor; aqui ele so nao consegue encurtar a prova.
-  function mandatoryEffectiveReach(challenge) {
-    const required = Number.isFinite(challenge.requiredReach) ? challenge.requiredReach : RUNTIME_MIN_REACH;
-    const floor = required + MANDATORY_TOP_STEP_MARGIN;
-    // Mantem uma folga vertical ao alvo para o salto duplo seguir obrigatorio,
-    // por mais nitrogenio que exista.
-    const ceiling = Math.max(floor, (Number.isFinite(challenge.rise) ? challenge.rise : floor) - MANDATORY_TARGET_GAP);
-    return clamp(Math.max(reachFromStock(), floor), floor, ceiling);
+  // Alcance-alvo VIVO de uma escada de runtime, recalculado a cada quadro.
+  // Obrigatoria: do minimo ate a capacidade (topo do bloco), proporcional ao
+  // estoque de N ate MANDATORY_STOCK_FOR_TARGET. Opcional: curva global
+  // (STOCK_FOR_FULL_REACH), limitada pela capacidade da geometria.
+  function liveTargetReach(ladder) {
+    if (ladder.mandatoryChallenge) {
+      const supply = clamp(nitrogenStock(ladder.host) / MANDATORY_STOCK_FOR_TARGET, 0, 1);
+      return clamp(RUNTIME_MIN_REACH + supply * (ladder.capacityReach - RUNTIME_MIN_REACH), 0, ladder.capacityReach);
+    }
+    return clamp(reachFromStock(ladder.host), 0, ladder.capacityReach);
   }
 
   // A plataforma e a parede da raiz: a raiz lateral sai dela para cima. Havendo
@@ -1112,23 +1272,26 @@ export function createAzospirillumRootGrowth({ state, entities, inoculants }) {
 
       const mandatory = Boolean(challenge) && !challenge.traversed && isMandatoryHost(host);
       if (mandatory) {
-        // Escada OBRIGATORIA sobre o hospedeiro registrado: sobe reta (raiz
-        // lateral nao precisa tocar o alvo) ate a altura de lancamento, e usa o
-        // requiredReach com piso anti-softlock. Nao concorre outra escada aqui.
-        const reach = mandatoryEffectiveReach(challenge);
-        const ladder = createRuntimeLadder(host, null, reach);
+        // Escada OBRIGATORIA sobre o hospedeiro registrado: inclina ate o
+        // BLOCO ALTO (destino = alvo da prova; a geometria foi validada pela
+        // fisica em signature-challenge). So chega la com N suficiente.
+        // Nao concorre outra escada aqui.
+        const ladder = createRuntimeLadder(host, challenge.targetPlatform, RUNTIME_MAX_REACH);
         if (ladder) {
           ladder.mandatoryChallenge = true;
           ladder.challengeId = challenge.id;
           ladder.targetPlatform = challenge.targetPlatform;
+          ladder.reach = liveTargetReach(ladder);
           state.level.azospirillumRootLadders.push(ladder);
         }
         continue;
       }
 
-      const reach = reachFromStock();
-      const ladder = createRuntimeLadder(host, destinationFor(host, reach), reach);
+      // Capacidade = alcance maximo: havendo bloco alcancavel com estoque cheio,
+      // a escada inclina para ele e so o ALCANCA quando o N bastar.
+      const ladder = createRuntimeLadder(host, destinationFor(host, RUNTIME_MAX_REACH), RUNTIME_MAX_REACH);
       if (ladder) {
+        ladder.reach = liveTargetReach(ladder);
         state.level.azospirillumRootLadders.push(ladder);
         expandBoundsForLadder(ladder);
       }
@@ -1155,10 +1318,11 @@ export function createAzospirillumRootGrowth({ state, entities, inoculants }) {
     synchronizeWorldBounds(state.level, state.visibleWorldHeight);
   }
 
-  // Prova de fato (Fase 8): so conta como travessia quando Miguelito USA a escada
-  // obrigatoria (pisa num degrau dela), executa o salto duplo em seguida e pousa
-  // no bloco alvo. Estados transitorios sao limpos ao pousar em bloco nao
-  // relacionado (inclui o respawn, que devolve o jogador ao checkpoint).
+  // Prova de fato (Fase 8; sem salto duplo desde 4/12/2026): so conta como
+  // travessia quando Miguelito USA a escada obrigatoria (pisa num degrau dela)
+  // e em seguida pousa no bloco alvo — a raiz lateral e que o levou la. Estados
+  // transitorios sao limpos ao pousar em bloco nao relacionado (inclui o
+  // respawn, que devolve o jogador ao checkpoint).
   function footPlatform() {
     const player = state.player;
     if (!player?.onGround) return null;
@@ -1186,12 +1350,6 @@ export function createAzospirillumRootGrowth({ state, entities, inoculants }) {
     const player = state.player;
     if (!player) return;
 
-    const doubleJumpCount = ensurePhaseObjectiveProgress(state).performedDoubleJumpCount || 0;
-    if (!player.onGround && mandatoryAttempt.touchedLadder && doubleJumpCount > mandatoryAttempt.lastDoubleJumpCount) {
-      mandatoryAttempt.doubleJumpAfter = true;
-    }
-    mandatoryAttempt.lastDoubleJumpCount = doubleJumpCount;
-
     const foot = footPlatform();
     if (!foot) return;
     if (mandatoryStepPlatform(foot)) {
@@ -1203,13 +1361,12 @@ export function createAzospirillumRootGrowth({ state, entities, inoculants }) {
         && Number.isInteger(challenge.targetLogicIndex)
         && foot.logicIndex === challenge.targetLogicIndex);
     if (onTarget) {
-      if (mandatoryAttempt.touchedLadder && mandatoryAttempt.doubleJumpAfter) challenge.traversed = true;
+      if (mandatoryAttempt.touchedLadder) challenge.traversed = true;
       return;
     }
     // Pousou num bloco nao relacionado (nem degrau, nem alvo): reinicia a
     // tentativa. Cobre morte/respawn (volta ao checkpoint) e desistencias.
     mandatoryAttempt.touchedLadder = false;
-    mandatoryAttempt.doubleJumpAfter = false;
   }
 
   function update(dt) {

@@ -330,7 +330,7 @@ const OBJECTIVE_LABELS = {
   totalFixationRate: 'Ative a fixação de nitrogênio',
   visibleLateralRootCount: 'Induza raízes laterais (Azospirillum)',
   mandatoryAzospirillumChallengeDeveloped: 'Amadureça a raiz lateral obrigatória (Azospirillum)',
-  mandatoryAzospirillumChallengeTraversed: 'Cruze com a raiz lateral + salto duplo',
+  mandatoryAzospirillumChallengeTraversed: 'Suba pela raiz lateral até o bloco alto',
 };
 
 function objectiveLabel(req) {

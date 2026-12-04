@@ -384,17 +384,21 @@ const phases = [
     azospirillumRootLadder: { ...AZOSPIRILLUM_ROOT_LADDER_DEFAULTS },
     azospirillumNitrogen: { ...AZOSPIRILLUM_NITROGEN_DEFAULTS },
     // A prova OBRIGATORIA de Azospirillum e um lancamento vertical: um bloco alto
-    // que o salto (simples + duplo) nao alcanca sozinho e que so a raiz lateral,
-    // usada como plataforma de lancamento, somada ao salto duplo, resolve.
+    // que o salto (simples + duplo) nao alcanca sozinho. Desde 4/12/2026 a raiz
+    // lateral ALCANCA o bloco — ela inclina do hospedeiro ate ele e so chega la
+    // com nitrogenio suficiente (Rhizobium nodulando a mesma raiz da colonia de
+    // Azospirillum). O salto duplo e ensinado nesta fase (p3-power-intro) mas
+    // NAO e objetivo da prova; e cobrado no diretor do endgame, em obstaculos
+    // acima do alcance maximo da escada.
     //
-    // A janela e derivada do segmento p3-challenge (depois do desbloqueio do
-    // salto duplo), nunca de um fromChunk fixo: a demonstracao inicial de
-    // Azospirillum (p3-azo-intro/practice) ensina a mecanica, mas nao bloqueia o
-    // caminho; a prova combinada so aparece depois que o salto duplo existe.
+    // A janela e derivada do segmento p3-challenge, nunca de um fromChunk fixo:
+    // a demonstracao inicial de Azospirillum (p3-azo-intro/practice) ensina a
+    // mecanica, mas nao bloqueia o caminho.
     //
     // O hospedeiro e a ULTIMA plataforma de raiz anterior ao alvo, mesmo que
-    // existam blocos de solo entre os dois (Azospirillum so inocula em raiz). O
-    // alcance necessario da escada e calculado pela fisica, nao fixado em 230px.
+    // existam blocos de solo entre os dois (Azospirillum so inocula em raiz). A
+    // geometria da escada ate o bloco e validada pela fisica (salto simples do
+    // ultimo degrau), nao fixada em 230px.
     signatureChallenge: {
       enabled: true,
       kind: 'vertical-launch',
@@ -410,7 +414,7 @@ const phases = [
       minimumWidth: 130,
     },
     title: 'Azospirillum e arquitetura radicular', theme: 'arquitetura',
-    mission: 'Induza raízes laterais e use o salto duplo para alcançar novas rotas.',
+    mission: 'Induza raízes laterais; com Rhizobium na mesma raiz, elas sobem até o bloco alto.',
     newConcepts: ['Azospirillum→raiz lateral'], newCommand: 'doubleJump',
     presentations: [
       { id: 'presentation-azospirillum', cardId: 'organism-azospirillum',
@@ -443,9 +447,9 @@ const phases = [
       { id: 'p3-final', kind: 'final', from: 22, to: 24, tutorialMode: 'silent', mechanicsRequired: ['doubleJump', 'azospirillumRoots'] },
     ],
     // A prova nao fecha mais so porque uma raiz lateral qualquer cresceu: exige a
-    // escada OBRIGATORIA (sobre o hospedeiro registrado) madura e a travessia de
-    // fato — subir pela escada e cruzar com salto duplo ate o bloco alto.
-    finalTest: { id: 'p3-test', goal: 'Amadurecer a raiz lateral obrigatória e cruzar com salto duplo.', requires: [
+    // escada OBRIGATORIA (sobre o hospedeiro registrado) chegando ao bloco alto
+    // e a travessia de fato — subir pela escada e pousar no bloco.
+    finalTest: { id: 'p3-test', goal: 'Levar a raiz lateral obrigatória até o bloco alto (Rhizobium + Azospirillum) e subir por ela.', requires: [
       { type: 'worldState', key: 'mandatoryAzospirillumChallengeDeveloped', operator: '===', value: true },
       { type: 'worldState', key: 'mandatoryAzospirillumChallengeTraversed', operator: '===', value: true },
     ]}, notes: [],

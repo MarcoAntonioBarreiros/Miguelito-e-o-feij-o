@@ -101,28 +101,49 @@ function makeChallengeState() {
 }
 
 function developLadder(growth, state) {
-  // 6s de update: passa dos 3s de crescimento e ativa todos os degraus.
+  // 6.4s de update: cobre crescimento sequencial (1s/degrau) e retracao (2s/degrau).
   for (let i = 0; i < 80; i++) { state.time += .08; growth.update(.08); }
 }
 
-test('com N baixo a escada obrigatoria ainda alcanca o requiredReach (piso anti-softlock)', () => {
-  const { state, host, growth } = makeChallengeState();
+// Nodulo de Rhizobium maduro numa plataforma (fixationRate = atividade x fontes).
+function addNodule(state, platform, fixationRate) {
+  const site = {
+    mature: true, stage: 'mature-nodule', fixationRate, platform,
+    colony: { type: 'rhizobium', platform, growth: 1, vigor: 1, sourceCount: 1 },
+  };
+  state.level.rhizobiumNodules.push(site);
+  return site;
+}
+
+test('sem N a escada obrigatoria nasce inclinada ate o bloco, mas so cresce o minimo (nao ha piso)', () => {
+  const { state, host, target, growth } = makeChallengeState();
   developLadder(growth, state);
   const ladder = (state.level.azospirillumRootLadders || []).find(l => l.mandatoryChallenge);
   assert.ok(ladder, 'uma escada obrigatoria precisa nascer sobre o hospedeiro');
   assert.equal(ladder.challengeId, 'azo-challenge-5-6');
-  const topStep = ladder.steps[ladder.steps.length - 1];
-  const topReach = host.y - topStep.y;
-  assert.ok(
-    topReach >= state.level.azospirillumChallenge.requiredReach - 1,
-    `o degrau superior (${Math.round(topReach)}px) precisa alcancar o requiredReach (${state.level.azospirillumChallenge.requiredReach})`,
-  );
+  assert.equal(ladder.destination, target, 'o destino da escada obrigatoria e o bloco alto');
+  assert.equal(Math.round(ladder.capacityReach), 230, 'capacidade = subida ate o topo do bloco');
+  // degraus inclinam do centro do hospedeiro ate o bloco, sem invadir a parede dele
+  for (const step of ladder.steps) assert.ok(step.centerX + 45 <= target.x - 8, 'degrau nao encosta na parede do bloco');
+  assert.ok(ladder.steps[ladder.steps.length - 1].centerX > ladder.steps[0].centerX, 'a escada inclina para o bloco');
+  // com N zero: alcance minimo, prova NAO pronta
+  assert.ok(ladder.reach <= 96 + 1, `sem N o alcance fica no minimo (${Math.round(ladder.reach)}px)`);
+  assert.ok(ladder.matureReach < 230 - 1);
+  assert.equal(state.level.azospirillumChallenge.developed, false);
 });
 
-test('a escada obrigatoria madura marca challenge.developed', () => {
-  const { state, growth } = makeChallengeState();
+test('a escada obrigatoria marca challenge.developed quando CHEGA ao bloco (N suficiente)', () => {
+  const { state, host, growth } = makeChallengeState();
   assert.equal(state.level.azospirillumChallenge.developed, false);
+  addNodule(state, host, 1.2); // 1.2 x 2 (mesma raiz) = 2.4 < 4: ainda nao chega
   developLadder(growth, state);
+  const ladder = (state.level.azospirillumRootLadders || []).find(l => l.mandatoryChallenge);
+  assert.ok(ladder.reach > 96 + 20 && ladder.reach < 230 - 1, `com um nodulo a escada sobe parte do caminho (${Math.round(ladder.reach)}px)`);
+  assert.equal(state.level.azospirillumChallenge.developed, false);
+  addNodule(state, host, 1.2); // 4.8 >= 4: chega
+  developLadder(growth, state);
+  assert.ok(ladder.reach >= 230 - 1, `com dois nodulos chega ao bloco (${Math.round(ladder.reach)}px)`);
+  assert.equal(ladder.steps.every(step => step.mature), true, 'todos os degraus maduros');
   assert.equal(state.level.azospirillumChallenge.developed, true);
 });
 
@@ -140,39 +161,44 @@ function standOn(state, platform) {
   state.player.y = platform.y - state.player.h;
 }
 
-test('so tocar nos degraus NAO marca traversed; salto duplo sem tocar tambem nao', () => {
-  const { state, growth } = makeChallengeState();
+function developToTarget(state, host, growth) {
+  addNodule(state, host, 1.2);
+  addNodule(state, host, 1.2);
   developLadder(growth, state);
+}
+
+test('so tocar nos degraus NAO marca traversed; pousar no alvo sem ter tocado a escada tambem nao', () => {
+  const { state, host, target, growth } = makeChallengeState();
+  developToTarget(state, host, growth);
   const step = (state.level.platforms || []).find(p => p.azospirillumLadderStep);
   assert.ok(step, 'a escada madura precisa ter degraus com colisor');
 
-  // Toca o degrau, mas nunca dá salto duplo.
+  // Toca o degrau e fica por la.
   standOn(state, step);
   growth.update(.016);
   assert.equal(state.level.azospirillumChallenge.traversed, false);
 
-  // Salto duplo sem ter tocado a escada (reinicia a tentativa pousando fora).
-  standOn(state, state.level.platforms[0]); // hospedeiro (bloco nao relacionado)
+  // Pousa no hospedeiro (bloco nao relacionado: reinicia) e depois no alvo sem
+  // passar pela escada — nao conta.
+  standOn(state, state.level.platforms[0]);
   growth.update(.016);
-  state.player.onGround = false;
-  recordPhaseObjectiveAction(state, 'performedDoubleJumpCount');
+  standOn(state, target);
   growth.update(.016);
   assert.equal(state.level.azospirillumChallenge.traversed, false);
 });
 
-test('tocar a escada, saltar duplo e pousar no alvo marca traversed', () => {
-  const { state, target, growth } = makeChallengeState();
-  developLadder(growth, state);
+test('tocar a escada e pousar no alvo marca traversed (sem exigir salto duplo)', () => {
+  const { state, host, target, growth } = makeChallengeState();
+  developToTarget(state, host, growth);
   const step = (state.level.platforms || []).find(p => p.azospirillumLadderStep);
 
   // 1) pisa num degrau da escada obrigatoria
   standOn(state, step);
   growth.update(.016);
 
-  // 2) sobe (airborne) e executa o salto duplo
+  // 2) no ar, salto simples
   state.player.onGround = false;
-  state.player.y = step.y - 80;
-  recordPhaseObjectiveAction(state, 'performedDoubleJumpCount');
+  state.player.y = step.y - 60;
   growth.update(.016);
 
   // 3) pousa no alvo
@@ -240,18 +266,64 @@ test('raiz OPCIONAL com N baixo continua curta; com N alto fica maior', () => {
   assert.ok(alcanceBaixo < 160, `raiz opcional com N baixo ficou longa demais (${Math.round(alcanceBaixo)}px)`);
 });
 
-test('raiz OBRIGATORIA com N alto pode passar do requiredReach, mas mantem o salto duplo obrigatorio', () => {
+test('raiz OBRIGATORIA: nunca acima do topo do bloco, por mais N que haja', () => {
   const { state, host, growth } = makeChallengeState();
-  state.azospirillumNitrogen.associativeNitrogenRate = 40; // N farto
+  state.azospirillumNitrogen.associativeNitrogenRate = 40;
+  addNodule(state, host, 5);
   developLadder(growth, state);
   const ladder = (state.level.azospirillumRootLadders || []).find(l => l.mandatoryChallenge);
-  assert.ok(ladder);
-  const alcance = host.y - ladder.endY;
   const challenge = state.level.azospirillumChallenge;
-  assert.ok(alcance >= challenge.requiredReach, 'com N farto a escada nao pode encolher');
-  // Continua sobrando desnivel ate o alvo: o salto duplo segue necessario.
-  const folgaAteAlvo = ladder.endY - challenge.targetPlatform.y;
-  assert.ok(folgaAteAlvo > 0, 'a escada nao pode encostar no alvo e dispensar o salto duplo');
+  // topo vivo = topo do bloco (y - 6), nunca acima; alcance = capacidade
+  assert.ok(ladder.endY >= challenge.targetPlatform.y - 6 - 1, 'a escada nao passa do topo do bloco');
+  assert.ok(ladder.reach <= ladder.capacityReach + 1e-6);
+  assert.equal(Math.round(ladder.capacityReach), challenge.rise);
+  assert.equal(challenge.developed, true);
+});
+
+test('escada VIVA: retrai de cima para baixo quando o N cai (degrau retraido nao colide) e volta a crescer quando sobe', () => {
+  const { state, host, growth } = makeChallengeState();
+  const nodules = [addNodule(state, host, 1.2), addNodule(state, host, 1.2)];
+  developLadder(growth, state);
+  const ladder = (state.level.azospirillumRootLadders || []).find(l => l.mandatoryChallenge);
+  const degrausAltos = ladder.steps.filter(s => s.mature).length;
+  assert.ok(degrausAltos >= 3);
+  assert.ok(ladder.reach >= 230 - 1);
+
+  // N some (nodulos param de fixar): retrai ate o minimo, de cima para baixo
+  for (const site of nodules) site.fixationRate = 0;
+  growth.update(.08);
+  assert.ok(ladder.reach <= 96 + 1, 'alvo vivo cai para o minimo');
+  // depois de um passo de retracao, o degrau de cima some antes do de baixo
+  for (let i = 0; i < 30; i++) growth.update(.08);
+  const progresso = ladder.steps.map(s => s.progress);
+  for (let i = 1; i < progresso.length; i++) assert.ok(progresso[i] <= progresso[i - 1] + 1e-9, 'retracao de cima para baixo');
+  developLadder(growth, state);
+  const restantes = ladder.steps.filter(s => s.mature).length;
+  assert.ok(restantes < degrausAltos, 'degraus de cima retraíram');
+  assert.ok(restantes >= 1, 'o(s) degrau(s) do alcance minimo permanece(m)');
+  for (const step of ladder.steps) if (!step.mature) assert.equal(step.collider, null, 'degrau retraido nao colide');
+  assert.equal(state.level.azospirillumChallenge.developed, true, 'o marco da primeira vez nao se apaga');
+
+  // N volta: cresce de novo ate o bloco
+  for (const site of nodules) site.fixationRate = 1.2;
+  developLadder(growth, state);
+  assert.equal(ladder.steps.filter(s => s.mature).length, degrausAltos, 'volta ao tamanho de antes');
+  assert.ok(ladder.reach >= 230 - 1);
+});
+
+test('sinergia: nodulo no MESMO sistema radicular da colonia de Azo pesa 2x no alcance; noutra raiz, 1x', () => {
+  const comNodulo = (onde) => {
+    const { state, host, growth } = makeChallengeState();
+    const outra = { id: 'outra', logicIndex: 2, x: -400, y: 500, w: 200, h: 60, type: 'root' };
+    state.level.platforms.push(outra);
+    addNodule(state, onde === 'host' ? host : outra, 1.2);
+    developLadder(growth, state);
+    const ladder = (state.level.azospirillumRootLadders || []).find(l => l.mandatoryChallenge);
+    return ladder.reach;
+  };
+  const mesmo = comNodulo('host');
+  const outra = comNodulo('outra');
+  assert.ok(mesmo > outra + 20, `mesmo sistema radicular (${Math.round(mesmo)}px) precisa superar outra raiz (${Math.round(outra)}px)`);
 });
 
 test('pousar num bloco nao relacionado limpa o estado transitorio (morte/respawn)', () => {

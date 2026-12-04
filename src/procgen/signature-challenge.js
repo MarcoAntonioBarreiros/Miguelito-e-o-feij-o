@@ -1,6 +1,7 @@
 import { getPhaseManifest } from './campaign-manifest.js';
 import { validateChunk } from './agents.js';
 import { getPrimaryTraversalPlatforms } from './traversal-route.js';
+import { layoutRuntimeLadder, stepRect } from './azospirillum-ladder-geometry.js';
 
 // Primitivas reais usadas na validacao por fisica. A prova de Azospirillum e uma
 // fase de salto simples + salto duplo (sem dash), entao esse e o repertorio que
@@ -144,6 +145,31 @@ function solveRequiredReach(host, target, config) {
     if (validateChunk(launch, target, DOUBLE_JUMP, 'normal')) return reach;
   }
   return null;
+}
+
+// A raiz lateral de verdade (decisao 2, 4/12/2026): a escada obrigatoria sai do
+// hospedeiro e INCLINA ate o bloco alto — com N suficiente ela o alcanca, e do
+// degrau de cima um salto SIMPLES pousa no bloco. Valida, com a MESMA geometria
+// que o runtime cria (azospirillum-ladder-geometry), que:
+//   - o ultimo degrau chega ao bloco com salto simples em tres timings;
+//   - nenhum degrau fica dentro de um bloco de solo do corredor.
+// Entre degraus a subida e <= 58px (bem abaixo do salto simples), por
+// construcao. Sem isso o candidato e recusado e o proximo e tentado.
+function ladderReachesTarget(host, target, corridor) {
+  const layout = layoutRuntimeLadder(host, target, host.y - target.y);
+  if (!layout.steps.length) return false;
+  const soils = corridor.filter(platform => platform !== host && platform !== target && platform.type === 'soil');
+  for (const step of layout.steps) {
+    const rect = stepRect(step);
+    const inside = soils.some(soil => (
+      rect.x < soil.x + soil.w + 4 && rect.x + rect.w > soil.x - 4
+      && rect.y < soil.y + soil.h + 4 && rect.y + rect.h > soil.y - 4
+    ));
+    if (inside) return false;
+  }
+  const top = stepRect(layout.steps[layout.steps.length - 1]);
+  return ['normal', 'conservative', 'error-late']
+    .every(agent => validateChunk(top, target, SINGLE_JUMP, agent));
 }
 
 // Hospedeiro = ULTIMA plataforma de raiz anterior ao alvo, mesmo com blocos de
@@ -361,8 +387,10 @@ function applyVerticalLaunchChallenge(level, config, manifest, totalChunks) {
         primitives: GROUND_PRIMITIVES,
       });
       if (!reachableWithoutLadder) {
+        // requiredReach (escada + salto duplo) segue registrado como dado de
+        // geometria/HUD; a prova em si e a raiz lateral chegar ao bloco.
         const requiredReach = solveRequiredReach(host, target, config);
-        if (requiredReach != null) {
+        if (requiredReach != null && ladderReachesTarget(host, target, corridor)) {
           recordVerticalLaunch(level, config, host, target, corridor, requiredReach, applied);
           accepted = true;
         }
@@ -442,6 +470,9 @@ function recordVerticalLaunch(level, config, host, target, corridor, requiredRea
     hostPlatform: host,
     targetPlatform: target,
     requiredReach,
+    // A escada obrigatoria sobe ate o topo do bloco: capacidade = rise.
+    ladderReach: Math.round(host.y - target.y),
+    ladderSolution: 'lateral-root-to-target',
     interveningCount: intervening.length,
     interveningSoilCount: interveningSoil.length,
     rise: Math.round(host.y - target.y),

@@ -196,7 +196,10 @@ test('os degraus nunca ficam empilhados, seja a escada curta ou longa', () => {
     scene.runtime.update(.1);
 
     const ladder = scene.level.azospirillumRootLadders[0];
-    const alturas = [ladder.startY, ...ladder.steps.map(step => step.y), ladder.endY];
+    // escada viva: os degraus cobrem a CAPACIDADE (geometria maxima); o topo
+    // vivo (endY) fica entre o pe e a capacidade
+    assert.ok(ladder.endY <= ladder.startY && ladder.endY >= ladder.capacityEndY, `N=${nitrogen}: topo vivo fora da capacidade`);
+    const alturas = [ladder.startY, ...ladder.steps.map(step => step.y), ladder.capacityEndY];
     for (let i = 1; i < alturas.length; i++) {
       const vao = alturas[i - 1] - alturas[i];
       assert.ok(

@@ -108,6 +108,10 @@ export const NARRATION = Object.freeze({
     text: 'Fitormônios: raízes laterais brotando' },
   'azo.ladder-ready': { kind: 'hint', scope: 'campaign',
     text: 'Escada radicular pronta: suba' },
+  'azo.ladder-synergy': { kind: 'science', cardId: 'organism-azospirillum',
+    text: 'Rhizobium + Azospirillum: o N leva a raiz lateral ao bloco' },
+  'azo.ladder-needs-n': { kind: 'hint', scope: 'campaign',
+    text: 'Raiz lateral parou: falta N — nodule esta raiz com Rhizobium' },
 
   // 4.3 Bacillus, micorriza, Pseudomonas e fósforo ---------------------------
   'bacillus.checkpoint': { kind: 'science', cardId: 'organism-bacillus',
