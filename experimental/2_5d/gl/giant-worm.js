@@ -237,3 +237,14 @@ export function createGiantWorm({ shared, follow = .5, dim = .42, desat = .5, li
 // Quem decide se e quando a minhoca passa e o evento compartilhado em
 // src/procgen/giant-worm-event.js (`state.giantWorm`): o mesmo plano serve
 // a este corpo GL e a silhueta 2D da escola.
+
+// RNG da forma do corpo (segmentos, ondulacao), semeado pelo evento.
+function mulberry(a) {
+  a = (a >>> 0) || 1;
+  return () => {
+    a = (a + 0x6D2B79F5) | 0;
+    let x = Math.imul(a ^ (a >>> 15), 1 | a);
+    x ^= x + Math.imul(x ^ (x >>> 7), 61 | x);
+    return ((x ^ (x >>> 14)) >>> 0) / 4294967296;
+  };
+}
