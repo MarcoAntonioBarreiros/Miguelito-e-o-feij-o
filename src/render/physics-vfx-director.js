@@ -187,9 +187,9 @@ export function createPhysicsVfxDirector({ particles = physicsParticles } = {}) 
   // Paletas, uma por pulso: cada subida tem a sua cor dominante e as rajadas
   // misturam todas (multicor, como fogos).
   const WAVE_PALETTES = [
-    { flow: '#d9ff8a', flow2: '#ffe08a', arc: '#e8ffb0', bursts: ['#d9ff8a', '#ffe08a', '#7fd2ff', '#ff9ad5'], fw: ['lime', 'sun', 'tide'] },
-    { flow: '#7fd2ff', flow2: '#d6afff', arc: '#dff4ff', bursts: ['#7fd2ff', '#d6afff', '#ffe08a', '#ff9ad5', '#d9ff8a'], fw: ['tide', 'violet', 'plasma'] },
-    { flow: '#ffd36f', flow2: '#ff9ad5', arc: '#fff1c8', bursts: ['#ffe08a', '#ff9ad5', '#d9ff8a', '#7fd2ff', '#d6afff', '#ffffff'], fw: ['prism', 'coral', 'sun'] },
+    { flow: '#d9ff8a', flow2: '#ffe08a', arc: '#e8ffb0', bursts: ['#d9ff8a', '#ffe08a', '#7fd2ff', '#ff9ad5'] },
+    { flow: '#7fd2ff', flow2: '#d6afff', arc: '#dff4ff', bursts: ['#7fd2ff', '#d6afff', '#ffe08a', '#ff9ad5', '#d9ff8a'] },
+    { flow: '#ffd36f', flow2: '#ff9ad5', arc: '#fff1c8', bursts: ['#ffe08a', '#ff9ad5', '#d9ff8a', '#7fd2ff', '#d6afff', '#ffffff'] },
   ];
 
   // `seconds` e a duracao de UM pulso; `pulses` subidas encadeadas, cada uma
@@ -228,12 +228,10 @@ export function createPhysicsVfxDirector({ particles = physicsParticles } = {}) 
           }
           // fogos em cadeia: a rajada que sai da raiz estoura em rajadas
           // menores de outra cor, que estouram de novo (3 geracoes)
-          // fogos iridescentes em cadeia (fireworks.js): cada estouro tem
-          // padrao e paleta proprios e solta sementes que detonam a geracao
-          // seguinte com outra cor e outro padrao
-          if (i % 8 === 0) {
-            particles.fireworks(pt.x + side * 26, pt.y - 6, { generations: 3, scale: .8 + k * .12, palette: pal.fw[(i / 8 + k) % pal.fw.length] });
-            if (k > 0 && i % 16 === 8) particles.fireworks(pt.x - side * 24, pt.y - 14, { generations: 2, scale: .6 });
+          if (i % 6 === 0) {
+            const start = (Math.random() * pal.bursts.length) | 0;
+            particles.fireworks(pt.x + side * 14, pt.y - 4, pal.bursts, { count: Math.round(6 + gain * 1.5), colorIndex: start, generations: 3 });
+            if (k > 0) particles.fireworks(pt.x - side * 14, pt.y - 10, pal.bursts, { count: 5, colorIndex: start + 2, generations: 2 });
           }
           if (i % 4 === 2) particles.spores(pt.x, pt.y, 2, pick(pal.bursts), { speed: 30, life: 2, drift: -60, stick: false, spread: 10, radius: [.9, 1.6] });
         });
@@ -257,9 +255,9 @@ export function createPhysicsVfxDirector({ particles = physicsParticles } = {}) 
           const ang = -Math.PI / 2 + (j - 2) * .5;
           particles.arcs({ x: top.x, y: top.y }, { x: top.x + Math.cos(ang) * rand(30, 50), y: top.y + Math.sin(ang) * rand(30, 50) }, 1, WHITE, { life: .2, width: 1.4, jitter: 8 });
         }
-        particles.fireworks(top.x, top.y - 8, { generations: 3, scale: .95 + k * .1, palette: pal.fw[0] });
-        particles.fireworks(top.x + 40, top.y - 16, { generations: 2, scale: .7, palette: pal.fw[1] });
-        particles.fireworks(top.x - 40, top.y - 16, { generations: 2, scale: .7, palette: pal.fw[2 % pal.fw.length] });
+        particles.fireworks(top.x, top.y - 6, pal.bursts, { count: Math.round(9 + gain * 2), speed: [120, 260], radius: [1.4, 2.6], generations: 3 });
+        particles.fireworks(top.x + 30, top.y - 12, pal.bursts, { count: 6, colorIndex: 2, generations: 3 });
+        particles.fireworks(top.x - 30, top.y - 12, pal.bursts, { count: 6, colorIndex: 4, generations: 3 });
         particles.spores(top.x, top.y, 14, pal.flow, { speed: 60, life: 2.6, drift: -70, stick: false, spread: 14, radius: [1, 1.9] });
       });
     };
