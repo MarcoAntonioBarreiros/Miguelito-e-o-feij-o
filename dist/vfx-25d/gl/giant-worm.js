@@ -56,6 +56,7 @@ uniform float uDesat;
 uniform float uLightGain;
 uniform float uOpacity;
 uniform float uClitellum; // posicao u do clitelo
+uniform float uSSS;       // forca da translucidez
 varying vec2 vWorld;
 varying float vAcross;
 varying float vAlong;
@@ -71,36 +72,44 @@ void main() {
   // aneis: um sulco a cada ~0.42 largura, mais marcado no dorso
   float spacing = max(6.0, vWidth * .42);
   float ring = fract(vAlong / spacing);
-  float groove = smoothstep(.0, .10, ring) * smoothstep(.22, .12, ring);
+  float groove = smoothstep(.0, .12, ring) * smoothstep(.30, .16, ring);
   // clitelo: sela lisa (sem sulcos), mais clara
   float clit = smoothstep(.055, .02, abs(vU - uClitellum));
   vec3 albedo = mix(uBodyColor, uClitellumColor, clit);
-  albedo *= 1.0 - .22 * groove * (1.0 - clit);
+  albedo *= 1.0 - .3 * groove * (1.0 - clit);
   // vaso dorsal: linha escura fina pelo meio
   albedo *= 1.0 - .18 * smoothstep(.09, .02, a);
   // ventre um pouco mais claro que o dorso
   albedo *= 1.0 + .08 * vAcross;
   vec3 rim;
-  vec3 light = accumulateLight(vec3(vWorld, 0.0), N, .4, .18, rim) * uLightGain;
+  // luz envolvente (wrap 1): carne translucida nao tem terminador duro
+  vec3 light = accumulateLight(vec3(vWorld, 0.0), N, 1.0, .12, rim) * uLightGain;
   // ambiente mais alto que o das raizes de tras: longe das luzes ela e um
-  // vulto marrom-escuro contra o fundo, nao um buraco preto
-  vec3 col = albedo * (uAmbient * 2.8 + light) + rim * albedo * .6 * uLightGain;
+  // vulto marrom contra o fundo, nao um buraco preto
+  vec3 col = albedo * (uAmbient * 3.5 + light) + rim * albedo * .6 * uLightGain;
   col *= uDim;
+  // subsurface falso: a luz atravessa a carne e sai rosada, mais nos flancos
+  // (corpo fino) e no clitelo (glandular); os aneis modulam (crista clara,
+  // sulco escuro) — e o que deixa aneis e sela legiveis mesmo borrados
+  float edge = 1.0 - N.z * N.z;
+  float ridge = 1.0 - .55 * groove * (1.0 - clit);
+  vec3 sss = uBodyColor * vec3(1.25, .72, .66) * uSSS * (.55 + .9 * edge) * ridge * (1.0 + 1.1 * clit);
+  col += sss;
   float gray = dot(col, vec3(.2126, .7152, .0722));
   col = mix(col, vec3(gray), uDesat);
   gl_FragColor = vec4(col, cover * uOpacity);
 }`;
 
-export function createGiantWorm({ shared, follow = .5, dim = .26, desat = .6, lightGain = .42 } = {}) {
+export function createGiantWorm({ shared, follow = .5, dim = .42, desat = .5, lightGain = .5, sss = .075 } = {}) {
   const data = createRibbonBuffers(RINGS + 10);
   const { geometry, attrs } = geometryFromRibbon(data, true);
   const material = new THREE.ShaderMaterial({
     uniforms: { ...shared,
       uPx: { value: 1 }, uCamDelta: { value: new THREE.Vector2() }, uFollow: { value: follow },
       uDim: { value: dim }, uDesat: { value: desat }, uLightGain: { value: lightGain }, uOpacity: { value: 1 },
-      uClitellum: { value: .3 },
+      uClitellum: { value: .3 }, uSSS: { value: sss },
       uBodyColor: { value: new THREE.Color('#b7786a').convertSRGBToLinear() },
-      uClitellumColor: { value: new THREE.Color('#dba893').convertSRGBToLinear() },
+      uClitellumColor: { value: new THREE.Color('#e4b39c').convertSRGBToLinear() },
     },
     vertexShader: VERT, fragmentShader: FRAG,
     transparent: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide,
@@ -127,7 +136,7 @@ export function createGiantWorm({ shared, follow = .5, dim = .26, desat = .6, li
     worm.run = {
       x0, y0, dir, speed, length, width, t0: time,
       meander: [60 + rnd() * 70, 18 + rnd() * 16, rnd() * TAU, 25 + rnd() * 40, 35 + rnd() * 30, rnd() * TAU],
-      periWaves: 2.2 + rnd() * 1.2, periSpeed: .55 + rnd() * .3, periAmp: .055 + rnd() * .03,
+      periWaves: 2.2 + rnd() * 1.2, periSpeed: .22 + rnd() * .1, periAmp: .14 + rnd() * .05, periAxial: 8 + rnd() * 5,
       clitellum: .27 + rnd() * .06,
       // duracao total: o corpo inteiro precisa passar
       duration: (length + 2400) / speed,
@@ -171,13 +180,16 @@ export function createGiantWorm({ shared, follow = .5, dim = .26, desat = .6, li
       // espacamento cosseno: aneis densos nas pontas, para as calotas saírem
       // redondas (com espacamento uniforme a cabeca saia cortada reta)
       const u = (1 - Math.cos(Math.PI * i / RINGS)) / 2;
-      // peristalse: o arco do anel i oscila; a onda corre para tras (fase
-      // cresce com u e com o tempo)
-      const phase = TAU * (u * run.periWaves) + TAU * run.periSpeed * t;
-      const s = u * run.length + run.periAmp * run.length / run.periWaves * Math.sin(phase);
-      const compress = -Math.cos(phase); // >0 onde o corpo esta comprimido
+      // peristalse: a onda que corre da cabeca para a cauda e de ESPESSURA
+      // (segmento contraido = grosso e curto; estendido = fino e longo). O
+      // deslocamento axial e minimo (~10 px, bem abaixo da velocidade de
+      // avanco): nenhum ponto do corpo anda para tras — a 1ª versao deslocava
+      // ~70 px a ~300 px/s e o corpo inteiro parecia ir e vir
+      const phase = TAU * (u * run.periWaves - run.periSpeed * t);
+      const compress = Math.cos(phase);          // >0 onde o corpo esta contraido
+      const s = u * run.length + run.periAxial * Math.sin(phase);
       const [x, y] = headAt(run, t - s / run.speed);
-      const w = run.width * profile(u, run.clitellum) * (1 + .16 * run.periAmp / .07 * compress);
+      const w = run.width * profile(u, run.clitellum) * (1 + run.periAmp * compress);
       appendRibbonNode(data, strand, { x, y: -y, width: w, born: -1000, kind: 0, along: s });
       // o campo `info.y` guarda u para o shader (o ribbon escreve `born` ai)
       const v = data.vertices - 2;
