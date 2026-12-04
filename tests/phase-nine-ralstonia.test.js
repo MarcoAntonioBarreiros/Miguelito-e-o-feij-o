@@ -486,6 +486,53 @@ test('retirar o controle permite a retomada, e containedCount nao sobe de novo',
   assert.equal(b.system.containedCount, 1, 'um foco conta uma vez');
 });
 
+test('foco contido fora de alcance congela: nao recai, nao cansa a Pseudomonas, e volta a correr ao aproximar', () => {
+  const b = bench();
+  const focus = prepararFocoAtivo(b, 'containment');
+  const entry = b.addPseudomonas(focus.root, { vigor: 1, ironReserve: .7 });
+  b.step(60);
+  assert.equal(focus.contained, true, 'contido com o jogador por perto');
+
+  // Jogador vai embora, longe (mais de reachDistance) — e o controle some, o
+  // que antes fazia o foco recair pelas costas dele.
+  b.state.player.x = focus.root.x + C.reachDistance + 400;
+  entry.colony.dormant = true;
+  entry.ironReserve = 0;
+  const carga = focus.vascularLoad;
+  b.step(120);
+  assert.equal(focus.contained, true, 'longe, o contido nao recai');
+  assert.equal(focus.vascularLoad, carga, 'carga vascular congelada');
+  assert.equal(focus.frozenFar, true);
+
+  // Volta: sem controle, o foco volta a correr e recai (comportamento normal).
+  b.goTo(focus.root);
+  b.step(30);
+  assert.equal(focus.frozenFar, false);
+  assert.equal(focus.contained, false, 'perto e sem controle, recai');
+  assert.ok(focus.vascularLoad > carga);
+});
+
+test('a dica de conclusao nomeia a raiz do foco critico e para que lado fica', () => {
+  const b = bench();
+  // marcos cumpridos: prevencao (Bacillus cedo) e contencao (Pseudomonas)
+  const prevencao = prepararFocoAtivo(b, 'prevention');
+  b.addBiofilm(prevencao.root, .95);
+  b.step(45);
+  assert.equal(b.system.preventedCount, 1);
+  const contencao = prepararFocoAtivo(b, 'containment');
+  b.addPseudomonas(contencao.root, { vigor: 1, ironReserve: .7 });
+  b.step(60);
+  assert.equal(b.system.containedCount, 1);
+
+  // o foco contido vira critico e o jogador esta 3 telas a frente
+  b.system.lab.setFocus(contencao, { vascularLoad: C.criticalThreshold + .05 });
+  b.state.player.x = contencao.root.x + contencao.root.w / 2 + 3 * 1280;
+  b.step(DT);
+  const dica = b.system.completionHint;
+  assert.match(dica, new RegExp(`raiz ${contencao.root.logicIndex}`), dica);
+  assert.match(dica, /3 telas atrás/, dica);
+});
+
 test('murcha critica recua com Bacillus E Pseudomonas', () => {
   const b = bench();
   const focus = prepararFocoAtivo(b, 'containment');

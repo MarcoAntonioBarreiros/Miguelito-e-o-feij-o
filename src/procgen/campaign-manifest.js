@@ -73,6 +73,19 @@ export const RALSTONIA_DEFAULTS = Object.freeze({
   activationGraceSeconds: 8,
   spreadFocusGraceSeconds: 3,
 
+  // ---- Alcance (4/12/2026) ---------------------------------------------
+  // Um foco CONTIDO com Miguelito a mais de `reachDistance` px fica congelado:
+  // carga vascular, recaida, consumo de Pseudomonas/ferro e disseminacao
+  // param, e voltam quando ele se aproxima. Mesmo principio do pendente: o
+  // que o jogador nao pode ver nem tratar nao apodrece pelas costas — sem
+  // isto os objetivos "agora" da fase 9 (criticos = 0, nao resolvidos = 0)
+  // falhavam por focos contidos que recaiam fora da tela.
+  // `spreadRequiresReach`: disseminacao so nasce de foco ao alcance (nenhum
+  // evento atras do jogador sem que ele possa reagir). Fase tutorial: ligado;
+  // a fase diretora pode desligar.
+  reachDistance: 1920,
+  spreadRequiresReach: true,
+
   // ---- Porta de entrada (woundOpening) ----------------------------------
   // A porta e um estado do FOCO que evolui a cada quadro, nao um marcador
   // eterno na raiz. Fecha com Azospirillum, saude e controle da causa da

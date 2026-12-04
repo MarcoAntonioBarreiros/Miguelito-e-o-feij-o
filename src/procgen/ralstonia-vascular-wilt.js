@@ -23,6 +23,7 @@
 //   2. Um foco que entrou no xilema nunca volta a "neutralizado". Conter é
 //      segurar, não curar.
 
+import { W } from '../core/constants.js';
 import { RALSTONIA_DEFAULTS, getPhaseManifest } from './campaign-manifest.js';
 import { createRandom } from './random.js';
 import { publishControlSignal } from './biological-audio-signals.js';
@@ -745,6 +746,15 @@ export function createRalstoniaVascularWilt({ state, entities, inoculants, pseud
     return Math.max(0, best);
   }
 
+  // Fora de alcance: Miguelito longe demais para ver ou tratar o foco.
+  function outOfReach(focus) {
+    return distanceToRoot(focus.root) > (CONFIG.reachDistance ?? Infinity);
+  }
+  // Foco contido fora de alcance fica congelado (ver RALSTONIA_DEFAULTS).
+  function frozenFar(focus) {
+    return Boolean(focus.contained) && !focus.neutralized && outOfReach(focus);
+  }
+
   // Nada de doença pendente evoluindo do outro lado do mapa: quando o jogador
   // chegasse, a lesão já seria irreversível e a lição de prevenção impossível.
   function updateActivation(focus, dt) {
@@ -1076,6 +1086,18 @@ export function createRalstoniaVascularWilt({ state, entities, inoculants, pseud
 
     if (focus.neutralized) {
       focus.root.vascularEfficiency = Math.min(1, (focus.root.vascularEfficiency || .92) + dt * .015);
+      return;
+    }
+
+    // CONGELADO: contido e fora de alcance. Nada corre — nem a recaída, nem o
+    // consumo da Pseudomonas que o segura (ela não cansa pelas costas do
+    // jogador). Os efeitos na raiz ficam como estavam.
+    focus.frozenFar = frozenFar(focus);
+    if (focus.frozenFar) {
+      focus.surfaceNetRate = 0;
+      focus.vascularNetRate = 0;
+      focus.containHold = 0;
+      focus.state = focusState(focus);
       return;
     }
 
@@ -1445,6 +1467,11 @@ export function createRalstoniaVascularWilt({ state, entities, inoculants, pseud
         activeEventForFocus: hasActiveEvent(focus),
       })) continue;
       if (state.tutorialOpen === true) continue;
+      // disseminação orgânica só de foco ao alcance: nenhum evento nasce atrás
+      // do jogador sem que ele possa reagir (configurável por fase). A lição
+      // (pedagogicalSpread) é isenta: a fonte dela fica para trás de propósito
+      // e o alvo é escolhido perto do jogador
+      if (CONFIG.spreadRequiresReach && !focus.pedagogicalSpread && outOfReach(focus)) continue;
       focus.spreadTimer -= dt;
       if (focus.spreadTimer > 0) continue;
       focus.spreadTimer = CONFIG.spreadRetrySeconds;
@@ -1490,7 +1517,7 @@ export function createRalstoniaVascularWilt({ state, entities, inoculants, pseud
     // está congelada e o jogador ainda está lendo o cartão: gastar reserva ali
     // punia quem parou para entender.
     const activeFoci = foci.filter(focus => (
-      !focus.neutralized && focus.activationState === 'active'
+      !focus.neutralized && focus.activationState === 'active' && !frozenFar(focus)
     ));
     const pseudomonasByFocus = resolvePseudomonasControl(activeFoci, dt);
 
@@ -1591,9 +1618,38 @@ export function createRalstoniaVascularWilt({ state, entities, inoculants, pseud
       const root = plan?.containment?.root;
       return `Contenha a infecção vascular${root ? ` na raiz ${root.logicIndex}` : ''}: Pseudomonas, ferro e exsudato.`;
     }
-    if (criticalCount > 0) return `Ainda há ${criticalCount} foco(s) com murcha crítica. Reforce o controle e o vigor.`;
-    if (unresolvedSpreadCount() > 0) return 'Controle os focos secundários e aguarde a resolução das propagações em trânsito.';
+    if (criticalCount > 0) {
+      const focus = nearestFocus(f => !f.neutralized && f.vascularLoad >= CONFIG.criticalThreshold);
+      const where = focus ? ` na ${whereIs(focus.root, focus.x)}` : '';
+      const more = criticalCount > 1 ? ` (+${criticalCount - 1})` : '';
+      return `Murcha crítica${where}${more}. Reforce Pseudomonas, ferro e exsudato lá.`;
+    }
+    if (unresolvedSpreadCount() > 0) {
+      const traveling = spreadEvents.find(e => e.state === 'warning' || e.state === 'traveling');
+      if (traveling?.targetRoot) return `Disseminação em trânsito para a ${whereIs(traveling.targetRoot, traveling.targetRoot.x + traveling.targetRoot.w / 2)}. Proteja a raiz antes de ela chegar.`;
+      const focus = nearestFocus(f => (f.role === 'spread' || f.spreadGeneration > 0) && !f.neutralized && (!f.contained || f.vascularLoad >= CONFIG.criticalThreshold));
+      if (focus) return `Foco secundário solto na ${whereIs(focus.root, focus.x)}. Contenha-o para concluir.`;
+      return 'Controle os focos secundários e aguarde a resolução das propagações em trânsito.';
+    }
     return 'Controle da Ralstonia concluído. Siga até a raiz final.';
+  }
+
+  // "raiz 14, 3 telas atrás": a dica nomeia o que trava e para que lado fica.
+  function whereIs(root, x) {
+    const dx = (Number.isFinite(x) ? x : root.x + root.w / 2) - playerCenterX();
+    const screens = Math.round(Math.abs(dx) / W);
+    const name = Number.isFinite(root.logicIndex) ? `raiz ${root.logicIndex}` : 'raiz';
+    if (screens === 0) return `${name}, aqui perto`;
+    return `${name}, ${screens} tela${screens > 1 ? 's' : ''} ${dx < 0 ? 'atrás' : 'à frente'}`;
+  }
+  function nearestFocus(predicate) {
+    let best = null, bestD = Infinity;
+    for (const focus of foci) {
+      if (!predicate(focus)) continue;
+      const d = Math.abs(focus.x - playerCenterX());
+      if (d < bestD) { bestD = d; best = focus; }
+    }
+    return best;
   }
 
   function rootSnapshot(root) {
