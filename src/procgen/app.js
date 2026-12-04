@@ -3,9 +3,9 @@ import { generateLevel, auditTraversableRoute } from './generator.js';
 import { generateCampaignEncounters } from './campaign-encounters.js';
 import { generateUnderdevelopedNitrogenRoots } from './nitrogen-root.js';
 import {
-  ensureAzospirillumBeforeAscentGates,
   generateAzospirillumRootLadders,
 } from './azospirillum-root-growth.js';
+import { ensureOrganismsBeforeRouteGates } from './route-gate-supply.js';
 import { createCampaignObjectiveEvaluator } from './campaign-objectives.js';
 import { applyPhaseOneVerticalSlice, createFixedBlockRuntime } from './phase-one-vertical-slice.js';
 import { applySignatureChallenge } from './signature-challenge.js';
@@ -1175,10 +1175,11 @@ function prepareLevel() {
     levelData.microbeEncounters,
     campaign.phase,
   );
-  // Antes de qualquer escada: o organismo que a faz crescer tem de estar
-  // disponível ANTES do primeiro portão. Sem isto o portão é um softlock com
-  // passos extras.
-  levelData.microbeEncounters = ensureAzospirillumBeforeAscentGates({
+  // Antes de qualquer estrutura: o organismo que abre cada portão do diretor
+  // (Azo na subida, Rhizobium na raiz subdesenvolvida, micorriza no vão) tem
+  // de estar disponível 2–4 chunks ANTES do hospedeiro. Reserva fora do saco;
+  // sem nuvem de socorro no portão (decisão de 4/dez/2026: reserva + dica).
+  levelData.microbeEncounters = ensureOrganismsBeforeRouteGates({
     level: levelData,
     encounters: levelData.microbeEncounters,
     seedValue: seed,

@@ -56,6 +56,28 @@ As chegadas dinâmicas por pressão do solo continuam; os focos somam a elas.
 Nenhum bloqueia a saída da fase 10 (o teste final é pontuação + raiz final).
 O radar mostra os dois desde o começo da fase.
 
+## Abastecimento dos portões (Etapa 4)
+
+Decisão de 4/dez/2026: **reserva + dica, sem fallback** (`route-gate-supply.js`).
+
+- **Escada viva nos portões de subida:** a raiz lateral do Azospirillum sai do
+  ponto de inoculação e sobe com o estoque de N (curva da prova da fase 3: dois
+  nódulos maduros na mesma raiz chegam ao bloco). Retrai se o N cair.
+- **Reserva:** cada portão que exige inoculação (subida → Azospirillum, raiz
+  subdesenvolvida → Rhizobium, vão → micorriza) ganha uma nuvem do organismo
+  2–4 chunks antes do hospedeiro quando o saco embaralhado não deixou nenhuma
+  a esse alcance. Fora do saco; nada é movido. Túneis e paredes de fosfato já
+  recebem uma colônia autoral de Bacillus antes.
+- **Dica:** a até uma tela do portão fechado, sem o organismo seguindo nem na
+  raiz, o toast nomeia o que falta e onde está a nuvem mais próxima
+  ("Raiz pede nódulo. Rhizobium: 2 telas atrás").
+- **Sem socorro de organismo no portão:** quem passou pela nuvem sem recrutar
+  volta. O socorro de exsudato (`renewable-exudates`) vale para todos esses
+  portões, como já valia para a prova da fase 3.
+
+Medição (`seeds 1–60`): 0 % de portões sem nuvem antes, 0 % com a nuvem a mais
+de 6 chunks; ~2,6 nuvens reservadas por fase sobre ~19 do saco.
+
 ## Fases 11, 12...
 
 Ao concluir a fase 10, um painel oferece "Próxima fase". O botão gera a

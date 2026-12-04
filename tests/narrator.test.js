@@ -39,6 +39,13 @@ const WORST_CASE_PARAMS = {
     { message: 'Falta ferro e controlar o fungo' },
     { message: 'Faltam objetivos: veja a lista' },
   ],
+  // route-gate-supply: rótulo do portão + organismo + onde (pior caso real)
+  'gate.missing-organism': [
+    { message: 'Subida exige raiz lateral. Azospirillum: 12 telas à frente' },
+    { message: 'Raiz pede nódulo. Rhizobium: 12 telas atrás' },
+    { message: 'Vão pede ponte. Micorriza: aqui perto' },
+    {},
+  ],
   'arrival.ralstonia': [
     { where: 'de tecido necrosado' }, { where: 'pela esquerda' }, { where: 'por baixo' },
   ],

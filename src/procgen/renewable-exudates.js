@@ -1,4 +1,5 @@
 import { createRandom } from './random.js';
+import { ROUTE_GATE_ORGANISM, routeGateOpen, suppliedRouteGates } from './route-gate-supply.js';
 
 // Exsudatos renovaveis
 // ====================
@@ -234,34 +235,33 @@ export function createRenewableExudates({ state, seedValue = null, phase = null,
   // fase parece travada. Depois de emergencyGraceSeconds nessa situacao, uma raiz
   // elegivel entre o ultimo checkpoint e o hospedeiro brota um exsudato. Ele usa
   // o MESMO visual e o mesmo sistema de coleta: parece regeneracao natural.
-  // Hospedeiro OBRIGATORIO ainda pendente: aquele em que a fase para se a escada
-  // nao crescer. Sao duas origens, e as duas contam do mesmo jeito:
+  // Hospedeiro OBRIGATORIO ainda pendente: aquele em que a fase para se a
+  // inoculacao nao acontecer. Duas origens, e as duas contam do mesmo jeito:
   //
   //   - a prova obrigatoria de Azospirillum (fase 3), pelo `azospirillumChallenge`;
-  //   - os portoes de subida da silhueta (fase 10), pela escada autoral ainda
-  //     nao desenvolvida. O portao esta na ROTA PRINCIPAL: sem a escada nao ha
-  //     por onde passar, entao ele merece exatamente a mesma garantia.
+  //   - os portoes do diretor (fase 10+) que exigem inoculacao — subida (Azo),
+  //     raiz subdesenvolvida (Rhizobium) e vao (micorriza) — enquanto fechados
+  //     (route-gate-supply.routeGateOpen). O portao esta na ROTA PRINCIPAL:
+  //     sem a inoculacao nao ha por onde passar, entao merece a mesma garantia.
   //
   // Devolve o pendente MAIS PROXIMO a frente do jogador — socorrer um portao
   // que fica cinco telas adiante nao destrava o que esta na cara do jogador.
+  // `{ host, organism }`: o organismo e o que a colonia/seguidor tem de ser.
   function pendingMandatoryHost() {
     const candidates = [];
     const challenge = level().azospirillumChallenge;
     if (challenge && !challenge.traversed && challenge.hostPlatform) {
-      candidates.push(challenge.hostPlatform);
+      candidates.push({ host: challenge.hostPlatform, organism: 'azospirillum' });
     }
-    for (const ladder of level().azospirillumRootLadders || []) {
-      if (ladder.accessStyle !== 'phase-ascent-gate') continue;
-      // Escada viva: `developed` tambem vale para a escada curta e madura;
-      // o portao so esta aberto quando a raiz lateral chegou ao bloco.
-      if (ladder.reachedDestination) continue;
-      if (ladder.host) candidates.push(ladder.host);
+    for (const gate of suppliedRouteGates(level())) {
+      if (routeGateOpen(level(), gate)) continue;
+      candidates.push({ host: gate.host, organism: ROUTE_GATE_ORGANISM[gate.kind] });
     }
     if (!candidates.length) return null;
     const playerX = state.player?.x ?? 0;
-    const ahead = candidates.filter(host => host.x + host.w >= playerX - 40);
+    const ahead = candidates.filter(entry => entry.host.x + entry.host.w >= playerX - 40);
     return (ahead.length ? ahead : candidates)
-      .sort((left, right) => left.x - right.x)[0];
+      .sort((left, right) => left.host.x - right.host.x)[0];
   }
 
   function playerHasNoExudate() {
@@ -278,19 +278,19 @@ export function createRenewableExudates({ state, seedValue = null, phase = null,
     ));
   }
 
-  // "Recrutado" = ha Azospirillum seguindo o jogador. A fonte da verdade sao os
+  // "Recrutado" = ha o organismo seguindo o jogador. A fonte da verdade sao os
   // seguidores de beneficial-inoculants (followerGroups); a lista da selecao
   // (options()) e o mesmo dado ja formatado, e serve de reserva.
-  function noAzospirillumRecruited(systems) {
+  function noOrganismRecruited(systems, organism) {
     const groups = systems?.inoculants?.followerGroups?.();
-    if (groups) return !((groups.get?.('azospirillum') || []).length > 0);
+    if (groups) return !((groups.get?.(organism) || []).length > 0);
     const options = systems?.inoculumSelection?.options?.() || [];
-    return !options.some(item => item.type === 'azospirillum' && (item.count || 0) > 0);
+    return !options.some(item => item.type === organism && (item.count || 0) > 0);
   }
 
-  function noColonyOnHost(systems, host) {
+  function noColonyOnHost(systems, host, organism) {
     return !(systems?.inoculants?.colonies || []).some(colony => (
-      colony.type === 'azospirillum' && colony.platform === host && !colony.dormant
+      colony.type === organism && colony.platform === host && !colony.dormant
     ));
   }
 
@@ -306,13 +306,14 @@ export function createRenewableExudates({ state, seedValue = null, phase = null,
 
   function updateEmergency(dt, systems) {
     if (emergencyCooldown > 0) emergencyCooldown = Math.max(0, emergencyCooldown - dt);
-    const host = pendingMandatoryHost();
-    if (!host) { emergencyTimer = 0; return; }
+    const pending = pendingMandatoryHost();
+    if (!pending) { emergencyTimer = 0; return; }
+    const { host, organism } = pending;
 
     const stuck = playerHasNoExudate()
       && noCollectableExudateAhead(host.x)
-      && noAzospirillumRecruited(systems)
-      && noColonyOnHost(systems, host);
+      && noOrganismRecruited(systems, organism)
+      && noColonyOnHost(systems, host, organism);
     if (!stuck) { emergencyTimer = 0; return; }
 
     emergencyTimer += dt;

@@ -60,6 +60,10 @@ export const NARRATION = Object.freeze({
   ...unlockEntries,
   'goal.blocked': { kind: 'hint', scope: 'always',
     text: ({ message = 'Faltam objetivos: veja a lista' } = {}) => message },
+  // Portão do diretor fechado sem o organismo que o abre: nomeia o que falta e
+  // para que lado fica a nuvem mais próxima (route-gate-supply).
+  'gate.missing-organism': { kind: 'hint', scope: 'always',
+    text: ({ message = 'Falta o organismo que abre este portão' } = {}) => message },
   'p1.module-done': { kind: 'hint', scope: 'campaign',
     text: 'Biofilme formado: a saída se abriu' },
   'p1.final-done': { kind: 'hint', scope: 'campaign',

@@ -1165,7 +1165,7 @@ html.tutorial-open .phase-lab-toggle, html.tutorial-open .phase-lab { display: n
   </div>
 
   <script>
-window.__BEANS_BUILD__ = {"commit":"b2a1237","subject":"Raiz lateral sem bloco: altura pelo estoque de N (96-340 px), nunca fixa","builtAt":"2026-12-04 18:37"};
+window.__BEANS_BUILD__ = {"commit":"f001ac9","subject":"Portões de subida do diretor com escada viva: a raiz lateral responde ao","builtAt":"2026-12-04 18:49"};
 (() => {
 'use strict';
 const __modules = {
@@ -1174,7 +1174,8 @@ const { beanPlantStemPath } = __require("src/render/bean-plant-visual.js");
 const { generateLevel, auditTraversableRoute } = __require("src/procgen/generator.js");
 const { generateCampaignEncounters } = __require("src/procgen/campaign-encounters.js");
 const { generateUnderdevelopedNitrogenRoots } = __require("src/procgen/nitrogen-root.js");
-const { ensureAzospirillumBeforeAscentGates, generateAzospirillumRootLadders } = __require("src/procgen/azospirillum-root-growth.js");
+const { generateAzospirillumRootLadders } = __require("src/procgen/azospirillum-root-growth.js");
+const { ensureOrganismsBeforeRouteGates } = __require("src/procgen/route-gate-supply.js");
 const { createCampaignObjectiveEvaluator } = __require("src/procgen/campaign-objectives.js");
 const { applyPhaseOneVerticalSlice, createFixedBlockRuntime } = __require("src/procgen/phase-one-vertical-slice.js");
 const { applySignatureChallenge } = __require("src/procgen/signature-challenge.js");
@@ -2309,10 +2310,11 @@ function prepareLevel() {
     levelData.microbeEncounters,
     campaign.phase,
   );
-  // Antes de qualquer escada: o organismo que a faz crescer tem de estar
-  // disponível ANTES do primeiro portão. Sem isto o portão é um softlock com
-  // passos extras.
-  levelData.microbeEncounters = ensureAzospirillumBeforeAscentGates({
+  // Antes de qualquer estrutura: o organismo que abre cada portão do diretor
+  // (Azo na subida, Rhizobium na raiz subdesenvolvida, micorriza no vão) tem
+  // de estar disponível 2–4 chunks ANTES do hospedeiro. Reserva fora do saco;
+  // sem nuvem de socorro no portão (decisão de 4/dez/2026: reserva + dica).
+  levelData.microbeEncounters = ensureOrganismsBeforeRouteGates({
     level: levelData,
     encounters: levelData.microbeEncounters,
     seedValue: seed,
@@ -8717,6 +8719,7 @@ const { createNitrogenRootDevelopment } = __require("src/procgen/nitrogen-root.j
 const { createAzospirillumRootGrowth } = __require("src/procgen/azospirillum-root-growth.js");
 const { createAzospirillumRootSafety } = __require("src/procgen/azospirillum-root-safety.js");
 const { createRenewableExudates } = __require("src/procgen/renewable-exudates.js");
+const { createRouteGateHints } = __require("src/procgen/route-gate-supply.js");
 const { updateExudateBudding } = __require("src/procgen/exudate-budding.js");
 const { createAzospirillumNitrogen } = __require("src/procgen/azospirillum-nitrogen.js");
 const { createMeloidogyneLifecycle } = __require("src/procgen/meloidogyne-lifecycle.js");
@@ -8980,6 +8983,9 @@ function createSimulator({
   // A raiz viva volta a exsudar: exsudato deixa de ser recurso estritamente
   // finito e a prova obrigatoria da fase 3 nunca fica sem como ser resolvida.
   const renewableExudates = createRenewableExudates({ state });
+  // Portao do diretor fechado sem o organismo: a dica nomeia o que falta e
+  // onde esta a nuvem mais proxima (reserva + dica, sem fallback).
+  const routeGateHints = createRouteGateHints({ state, inoculants: beneficialInoculants });
 
   // Um unico item selecionado por vez decide quem responde ao E: cada sistema
   // consulta a selecao antes de agir, em vez de disputar a tecla por ordem.
@@ -9156,6 +9162,7 @@ function createSimulator({
       inoculants: beneficialInoculants,
       inoculumSelection,
     });
+    routeGateHints.update(dt);
     // Depois dos renováveis: o que brotou neste quadro já entra pendente.
     updateExudateBudding(state, dt);
     // Depois de `gameplay.update`, que e quem expira as nuvens: a leitura tem
@@ -16592,6 +16599,10 @@ const NARRATION = Object.freeze({
   ...unlockEntries,
   'goal.blocked': { kind: 'hint', scope: 'always',
     text: ({ message = 'Faltam objetivos: veja a lista' } = {}) => message },
+  // Portão do diretor fechado sem o organismo que o abre: nomeia o que falta e
+  // para que lado fica a nuvem mais próxima (route-gate-supply).
+  'gate.missing-organism': { kind: 'hint', scope: 'always',
+    text: ({ message = 'Falta o organismo que abre este portão' } = {}) => message },
   'p1.module-done': { kind: 'hint', scope: 'campaign',
     text: 'Biofilme formado: a saída se abriu' },
   'p1.final-done': { kind: 'hint', scope: 'campaign',
@@ -28699,6 +28710,7 @@ Object.assign(__exports, { createAzospirillumRootSafety });
 },
 "src/procgen/renewable-exudates.js": (__exports, __require) => {
 const { createRandom } = __require("src/procgen/random.js");
+const { ROUTE_GATE_ORGANISM, routeGateOpen, suppliedRouteGates } = __require("src/procgen/route-gate-supply.js");
 // Exsudatos renovaveis
 // ====================
 //
@@ -28933,34 +28945,33 @@ function createRenewableExudates({ state, seedValue = null, phase = null, config
   // fase parece travada. Depois de emergencyGraceSeconds nessa situacao, uma raiz
   // elegivel entre o ultimo checkpoint e o hospedeiro brota um exsudato. Ele usa
   // o MESMO visual e o mesmo sistema de coleta: parece regeneracao natural.
-  // Hospedeiro OBRIGATORIO ainda pendente: aquele em que a fase para se a escada
-  // nao crescer. Sao duas origens, e as duas contam do mesmo jeito:
+  // Hospedeiro OBRIGATORIO ainda pendente: aquele em que a fase para se a
+  // inoculacao nao acontecer. Duas origens, e as duas contam do mesmo jeito:
   //
   //   - a prova obrigatoria de Azospirillum (fase 3), pelo `azospirillumChallenge`;
-  //   - os portoes de subida da silhueta (fase 10), pela escada autoral ainda
-  //     nao desenvolvida. O portao esta na ROTA PRINCIPAL: sem a escada nao ha
-  //     por onde passar, entao ele merece exatamente a mesma garantia.
+  //   - os portoes do diretor (fase 10+) que exigem inoculacao — subida (Azo),
+  //     raiz subdesenvolvida (Rhizobium) e vao (micorriza) — enquanto fechados
+  //     (route-gate-supply.routeGateOpen). O portao esta na ROTA PRINCIPAL:
+  //     sem a inoculacao nao ha por onde passar, entao merece a mesma garantia.
   //
   // Devolve o pendente MAIS PROXIMO a frente do jogador — socorrer um portao
   // que fica cinco telas adiante nao destrava o que esta na cara do jogador.
+  // `{ host, organism }`: o organismo e o que a colonia/seguidor tem de ser.
   function pendingMandatoryHost() {
     const candidates = [];
     const challenge = level().azospirillumChallenge;
     if (challenge && !challenge.traversed && challenge.hostPlatform) {
-      candidates.push(challenge.hostPlatform);
+      candidates.push({ host: challenge.hostPlatform, organism: 'azospirillum' });
     }
-    for (const ladder of level().azospirillumRootLadders || []) {
-      if (ladder.accessStyle !== 'phase-ascent-gate') continue;
-      // Escada viva: `developed` tambem vale para a escada curta e madura;
-      // o portao so esta aberto quando a raiz lateral chegou ao bloco.
-      if (ladder.reachedDestination) continue;
-      if (ladder.host) candidates.push(ladder.host);
+    for (const gate of suppliedRouteGates(level())) {
+      if (routeGateOpen(level(), gate)) continue;
+      candidates.push({ host: gate.host, organism: ROUTE_GATE_ORGANISM[gate.kind] });
     }
     if (!candidates.length) return null;
     const playerX = state.player?.x ?? 0;
-    const ahead = candidates.filter(host => host.x + host.w >= playerX - 40);
+    const ahead = candidates.filter(entry => entry.host.x + entry.host.w >= playerX - 40);
     return (ahead.length ? ahead : candidates)
-      .sort((left, right) => left.x - right.x)[0];
+      .sort((left, right) => left.host.x - right.host.x)[0];
   }
 
   function playerHasNoExudate() {
@@ -28977,19 +28988,19 @@ function createRenewableExudates({ state, seedValue = null, phase = null, config
     ));
   }
 
-  // "Recrutado" = ha Azospirillum seguindo o jogador. A fonte da verdade sao os
+  // "Recrutado" = ha o organismo seguindo o jogador. A fonte da verdade sao os
   // seguidores de beneficial-inoculants (followerGroups); a lista da selecao
   // (options()) e o mesmo dado ja formatado, e serve de reserva.
-  function noAzospirillumRecruited(systems) {
+  function noOrganismRecruited(systems, organism) {
     const groups = systems?.inoculants?.followerGroups?.();
-    if (groups) return !((groups.get?.('azospirillum') || []).length > 0);
+    if (groups) return !((groups.get?.(organism) || []).length > 0);
     const options = systems?.inoculumSelection?.options?.() || [];
-    return !options.some(item => item.type === 'azospirillum' && (item.count || 0) > 0);
+    return !options.some(item => item.type === organism && (item.count || 0) > 0);
   }
 
-  function noColonyOnHost(systems, host) {
+  function noColonyOnHost(systems, host, organism) {
     return !(systems?.inoculants?.colonies || []).some(colony => (
-      colony.type === 'azospirillum' && colony.platform === host && !colony.dormant
+      colony.type === organism && colony.platform === host && !colony.dormant
     ));
   }
 
@@ -29005,13 +29016,14 @@ function createRenewableExudates({ state, seedValue = null, phase = null, config
 
   function updateEmergency(dt, systems) {
     if (emergencyCooldown > 0) emergencyCooldown = Math.max(0, emergencyCooldown - dt);
-    const host = pendingMandatoryHost();
-    if (!host) { emergencyTimer = 0; return; }
+    const pending = pendingMandatoryHost();
+    if (!pending) { emergencyTimer = 0; return; }
+    const { host, organism } = pending;
 
     const stuck = playerHasNoExudate()
       && noCollectableExudateAhead(host.x)
-      && noAzospirillumRecruited(systems)
-      && noColonyOnHost(systems, host);
+      && noOrganismRecruited(systems, organism)
+      && noColonyOnHost(systems, host, organism);
     if (!stuck) { emergencyTimer = 0; return; }
 
     emergencyTimer += dt;
@@ -29088,6 +29100,255 @@ function createRenewableExudates({ state, seedValue = null, phase = null, config
   };
 }
 Object.assign(__exports, { RENEWABLE_EXUDATE_DEFAULTS, isEligibleRoot, regenerationInterval, createRenewableExudates });
+},
+"src/procgen/route-gate-supply.js": (__exports, __require) => {
+// Abastecimento dos portões do diretor (fase 10+): o organismo que abre cada
+// portão existe no caminho, a uma distância que o jogador consegue voltar.
+//
+// Decisão (Marco, 4/dez/2026): RESERVA + DICA, SEM FALLBACK.
+//   - Reserva: ao abastecer a fase, cada portão que exige inoculação ganha uma
+//     nuvem do seu organismo 2–4 chunks antes do hospedeiro, fora do saco
+//     embaralhado (que continua preenchendo o resto, sem perder variedade) —
+//     só quando o saco não deixou nenhuma a esse alcance.
+//   - Dica: ao chegar ao portão fechado sem o organismo (nem seguindo, nem
+//     colônia na raiz), o toast nomeia o que falta e para que lado fica a
+//     nuvem mais próxima ("Azospirillum, 2 telas atrás").
+//   - Sem nuvem de socorro no portão: quem passou pela nuvem sem recrutar
+//     volta e recruta. Não é softlock (a nuvem está no caminho); é o desafio.
+//
+// Túneis e paredes de fosfato ficam fora: o gerador já planta uma colônia
+// autoral de Bacillus até 3 blocos antes de cada um (low-tunnels / app.js).
+const { createRandom } = __require("src/procgen/random.js");
+const { getPrimaryTraversalPlatforms } = __require("src/procgen/traversal-route.js");
+const { narrate } = __require("src/procgen/narrator.js");
+const { W } = __require("src/core/constants.js");
+// Portão → organismo que o abre (id de encontro / tipo de colônia).
+const ROUTE_GATE_ORGANISM = Object.freeze({
+  azospirillumAscent: 'azospirillum',
+  nitrogenRootGate: 'rhizobium',
+  mycorrhizaBridge: 'myco',
+});
+
+// Folga entre a nuvem reservada e o hospedeiro: ver o organismo, recrutá-lo e
+// ainda colher um exsudato antes de topar com o portão.
+const SUPPLY_LEAD_MIN_CHUNKS = 2;
+const SUPPLY_LEAD_MAX_CHUNKS = 4;
+
+const ORGANISM_LABEL = Object.freeze({
+  azospirillum: 'Azospirillum',
+  rhizobium: 'Rhizobium',
+  myco: 'Micorriza',
+});
+
+// Curtas: o toast fica em <= 60 caracteres com o organismo e o "onde".
+const GATE_LABEL = Object.freeze({
+  azospirillumAscent: 'Subida exige raiz lateral',
+  nitrogenRootGate: 'Raiz pede nódulo',
+  mycorrhizaBridge: 'Vão pede ponte',
+});
+
+function routePlatforms(level) {
+  return getPrimaryTraversalPlatforms(level).filter(platform => !platform.encounterInstanceId);
+}
+
+function encounterType(encounter) {
+  return encounter?.id || encounter?.type || null;
+}
+
+// Portões da rota que exigem inoculação, com o chunk do hospedeiro.
+function suppliedRouteGates(level) {
+  return (level?.routeGates || []).filter(gate => (
+    ROUTE_GATE_ORGANISM[gate.kind]
+    && gate.host
+    && Number.isInteger(gate.host.logicIndex ?? gate.hostLogicIndex)
+    && !gate.skipped
+  ));
+}
+
+function hostChunk(gate) {
+  return gate.host.logicIndex ?? gate.hostLogicIndex;
+}
+
+// Distância, em chunks, da nuvem do organismo mais próxima ANTES do
+// hospedeiro (null = nenhuma).
+function nearestSupplyDistance(encounters, gate) {
+  const organism = ROUTE_GATE_ORGANISM[gate.kind];
+  const chunk = hostChunk(gate);
+  const hostEnd = gate.host.x + gate.host.w;
+  let best = null;
+  for (const encounter of encounters || []) {
+    if (encounterType(encounter) !== organism) continue;
+    if (!Number.isInteger(encounter.logicIndex) || encounter.logicIndex > chunk) continue;
+    if (Number.isFinite(encounter.x) && encounter.x > hostEnd) continue;
+    const distance = chunk - encounter.logicIndex;
+    if (best === null || distance < best) best = distance;
+  }
+  return best;
+}
+
+/**
+ * Garante uma nuvem do organismo de cada portão a até SUPPLY_LEAD_MAX_CHUNKS
+ * antes do hospedeiro. Devolve a lista de encontros (estendida onde faltava).
+ *
+ * Nunca move portão nem plataforma: só a ORDEM em que a fase apresenta o
+ * organismo muda. Determinístico pela semente; não consome o RNG de ninguém.
+ */
+function ensureOrganismsBeforeRouteGates({
+  level,
+  encounters = [],
+  seedValue = '',
+  phase = 10,
+} = {}) {
+  const gates = suppliedRouteGates(level);
+  if (!gates.length) return encounters;
+  const route = routePlatforms(level);
+  const random = createRandom(`${seedValue}:route-gate-supply:p${phase}`);
+  const result = [...encounters];
+
+  for (const gate of [...gates].sort((a, b) => hostChunk(a) - hostChunk(b))) {
+    const nearest = nearestSupplyDistance(result, gate);
+    if (nearest !== null && nearest <= SUPPLY_LEAD_MAX_CHUNKS) continue;
+    const chunk = hostChunk(gate);
+    const organism = ROUTE_GATE_ORGANISM[gate.kind];
+    const occupied = new Set(result.map(encounter => encounter.logicIndex));
+    const usable = platform => (
+      Number.isInteger(platform.logicIndex)
+      && platform.logicIndex >= 1
+      && platform.w >= 120
+      && !platform.final
+      && !platform.ascentGate
+      && !platform.bridgeGate
+      && platform.nitrogenGate !== 'target'
+      && !platform.tunnelRoomRole
+      && platform !== gate.host
+    );
+    const inWindow = (platform, min, max) => (
+      platform.logicIndex <= chunk - min && platform.logicIndex >= chunk - max
+    );
+    // 1) janela ideal, plataforma sem nuvem; 2) janela ideal, qualquer;
+    // 3) janela alargada (até o chunk anterior), sem nuvem; 4) alargada, qualquer.
+    const tiers = [
+      route.filter(p => usable(p) && inWindow(p, SUPPLY_LEAD_MIN_CHUNKS, SUPPLY_LEAD_MAX_CHUNKS) && !occupied.has(p.logicIndex)),
+      route.filter(p => usable(p) && inWindow(p, SUPPLY_LEAD_MIN_CHUNKS, SUPPLY_LEAD_MAX_CHUNKS)),
+      route.filter(p => usable(p) && inWindow(p, 1, SUPPLY_LEAD_MAX_CHUNKS + 2) && !occupied.has(p.logicIndex)),
+      route.filter(p => usable(p) && inWindow(p, 1, SUPPLY_LEAD_MAX_CHUNKS + 2)),
+    ];
+    const candidates = tiers.find(tier => tier.length) || [];
+    if (!candidates.length) continue;
+    // O mais tarde possível dentro da janela: perto do portão, sem passar dele.
+    const host = candidates[candidates.length - 1];
+    result.push({
+      id: organism,
+      x: host.x + host.w * (.3 + random() * .4),
+      y: host.y - 46 - random() * 26,
+      r: 155,
+      territory: 620,
+      collect: false,
+      logicIndex: host.logicIndex,
+      source: 'route-gate-supply',
+      gateId: gate.id,
+      requiresSeenCardId: null,
+    });
+  }
+  return result;
+}
+
+// ---- estado de abertura de um portão (lido do nível, sem efeitos) ----------
+
+function routeGateOpen(level, gate) {
+  if (!level || !gate) return true;
+  if (gate.kind === 'azospirillumAscent') {
+    const ladder = (level.azospirillumRootLadders || [])
+      .find(entry => entry.ascentGateId === gate.id || entry.host === gate.host) || null;
+    if (!ladder) return true; // sem escada o portão foi desfeito (integridade)
+    return ladder.runtime ? Boolean(ladder.reachedDestination) : Boolean(ladder.developed);
+  }
+  if (gate.kind === 'mycorrhizaBridge') {
+    return (level.mycorrhizaStructures || []).some(structure => (
+      (structure.source === gate.host || structure.sourcePlatform === gate.host) && structure.mature
+    ));
+  }
+  if (gate.kind === 'nitrogenRootGate') {
+    const root = (level.nitrogenRoots || [])
+      .find(entry => entry.hostPlatform === gate.host || entry.targetPlatform === gate.destination);
+    if (!root) return true;
+    return Boolean(root.developed);
+  }
+  return true;
+}
+
+function colonyOfOrganismOnHost(inoculants, organism, host) {
+  return (inoculants?.colonies || []).some(colony => (
+    colony.type === organism && colony.platform === host && !colony.dormant
+  ));
+}
+
+function followerOfOrganism(inoculants, organism) {
+  const groups = inoculants?.followerGroups?.();
+  if (groups) return (groups.get?.(organism) || []).length > 0;
+  return false;
+}
+
+// Portão fechado mais próximo à frente do jogador cujo organismo ainda não
+// está nem seguindo nem na raiz hospedeira. `withinScreens` limita a busca a
+// portões já perto (a dica fala do que está na cara do jogador).
+function pendingRouteGate(level, { playerX = 0, inoculants = null, withinScreens = Infinity } = {}) {
+  const gates = suppliedRouteGates(level)
+    .filter(gate => gate.host.x + gate.host.w >= playerX - 40)
+    .filter(gate => gate.host.x - playerX <= withinScreens * W)
+    .sort((a, b) => a.host.x - b.host.x);
+  for (const gate of gates) {
+    if (routeGateOpen(level, gate)) continue;
+    const organism = ROUTE_GATE_ORGANISM[gate.kind];
+    if (colonyOfOrganismOnHost(inoculants, organism, gate.host)) continue;
+    return { gate, organism, host: gate.host };
+  }
+  return null;
+}
+
+// ---- dica em runtime -------------------------------------------------------
+
+const HINT_WITHIN_SCREENS = 1.1;
+const HINT_REPEAT_SECONDS = 14;
+
+function createRouteGateHints({ state, inoculants } = {}) {
+  const lastHintAt = new Map();
+
+  function whereIs(organism) {
+    const playerX = state.player.x + state.player.w / 2;
+    const agents = (state.microbeEcology?.agents || []).filter(agent => (
+      agent.type === organism && !((agent.beneficialRecruitedUntil || 0) > state.time)
+    ));
+    if (!agents.length) return null;
+    const nearest = agents.reduce((best, agent) => (
+      !best || Math.abs(agent.x - playerX) < Math.abs(best.x - playerX) ? agent : best
+    ), null);
+    const dx = nearest.x - playerX;
+    const screens = Math.round(Math.abs(dx) / W);
+    if (screens === 0) return 'aqui perto';
+    return `${screens} tela${screens > 1 ? 's' : ''} ${dx < 0 ? 'atrás' : 'à frente'}`;
+  }
+
+  function update() {
+    if (state.gameState !== 'play' || !state.level || !state.player) return;
+    const pending = pendingRouteGate(state.level, {
+      playerX: state.player.x,
+      inoculants,
+      withinScreens: HINT_WITHIN_SCREENS,
+    });
+    if (!pending) return;
+    const { gate, organism } = pending;
+    if (followerOfOrganism(inoculants, organism)) return;
+    const last = lastHintAt.get(gate.id);
+    if (Number.isFinite(last) && state.time - last < HINT_REPEAT_SECONDS) return;
+    const where = whereIs(organism);
+    const message = `${GATE_LABEL[gate.kind]}. ${ORGANISM_LABEL[organism]}${where ? `: ${where}` : ''}`;
+    if (narrate(state, 'gate.missing-organism', { message })) lastHintAt.set(gate.id, state.time);
+  }
+
+  return { update, pendingRouteGate: () => pendingRouteGate(state.level, { playerX: state.player?.x ?? 0, inoculants }) };
+}
+Object.assign(__exports, { ROUTE_GATE_ORGANISM, SUPPLY_LEAD_MIN_CHUNKS, SUPPLY_LEAD_MAX_CHUNKS, suppliedRouteGates, nearestSupplyDistance, ensureOrganismsBeforeRouteGates, routeGateOpen, colonyOfOrganismOnHost, followerOfOrganism, pendingRouteGate, createRouteGateHints });
 },
 "src/procgen/meloidogyne-lifecycle.js": (__exports, __require) => {
 const { createRandom } = __require("src/procgen/random.js");
