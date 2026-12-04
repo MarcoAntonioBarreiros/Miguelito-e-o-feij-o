@@ -259,14 +259,13 @@ export function createPhysicsParticles() {
   const WARM_WHITE = '#fff5db';
   let sparkCount = 0;
 
-  // Temas de cor (tres cores + um acento), como no espetaculo de referencia.
+  // Temas de cor (tres cores + um acento). Uma familia so — dourado, verde-
+  // lima e branco-quente, as cores do proprio jogo (4/12/2026: seis familias
+  // ao mesmo tempo liam como sujeira na cena; limpeza pedida pelo Marco).
   const FIREWORK_THEMES = Object.freeze({
-    sun:    ['#ffbb37', '#ffe39a', '#ff7425', '#ffb9d8'],
-    tide:   ['#78ebff', '#479bff', '#20e0cc', '#d7a6ff'],
-    petal:  ['#ff4497', '#ffb9d8', '#ff806e', '#ffbb37'],
-    prism:  ['#a376ff', '#d7a6ff', '#479bff', '#78ebff'],
-    garden: ['#6fffac', '#cdff79', '#20e0cc', '#ffe39a'],
-    ember:  ['#ff806e', '#ffbb37', '#ff4167', '#ff4497'],
+    gold: ['#ffe08a', '#f4ffe0', '#ffc95a', '#d9ff8a'],
+    lime: ['#d9ff8a', '#f4ffe0', '#b8f06a', '#ffe08a'],
+    warm: ['#f4ffe0', '#ffe08a', '#d9ff8a', '#fff6d0'],
   });
   const THEME_LIST = Object.values(FIREWORK_THEMES);
   const SHAPES = ['bloom', 'chrys', 'spiral', 'halo', 'willow', 'fan', 'crossette'];
@@ -307,11 +306,11 @@ export function createPhysicsParticles() {
   // saem do estouro e, ao fim do voo, detonam o fogo seguinte — menor, com
   // outra paleta e outra forma (fogos nascendo de fogos). `palettes`: de onde
   // as geracoes seguintes tiram a cor (padrao: os temas internos).
-  function fireworks(x, y, palette = FIREWORK_THEMES.sun, {
+  function fireworks(x, y, palette = FIREWORK_THEMES.gold, {
     scale = 1, shape = null, generations = 3, gen = 0, palettes = THEME_LIST, count: countOverride = 0,
     seeds: seedOverride = null, reach = null,
   } = {}) {
-    if (!Array.isArray(palette) || palette.length < 2) palette = FIREWORK_THEMES.sun;
+    if (!Array.isArray(palette) || palette.length < 2) palette = FIREWORK_THEMES.gold;
     shape = SHAPES.includes(shape) ? shape : SHAPES[(Math.random() * SHAPES.length) | 0];
     const accent = palette[3] || palette[1];
     const pick = () => Math.random() < .13 ? accent : palette[Math.random() < .54 ? 0 : Math.random() < .71 ? 1 : 2];
@@ -370,6 +369,8 @@ export function createPhysicsParticles() {
       if (!o.bright && !o.dotted && shape !== 'crossette') {
         o.bright = Math.random() < .24;
         o.dotted = !o.bright && Math.random() < .19;
+        // cintilacao como a da ponte micorrizica pronta: quase metade pisca
+        if (!o.bright && !o.twinkle) o.twinkle = Math.random() < .45;
       }
       const v = launchSpeed(r, drag);
       let vx = Math.cos(angle) * v * ax, vy = Math.sin(angle) * v * ay;
@@ -377,7 +378,7 @@ export function createPhysicsParticles() {
       spark(x, y, vx, vy, color, { ...o, drag });
     }
     // brasas curtas perto do centro
-    const embers = Math.round(16 * load);
+    const embers = Math.round(8 * load);
     for (let j = 0; j < embers; j++) {
       const a = Math.random() * TAU, rr = rand(8, 54) * scale, d = .12;
       const v = launchSpeed(rr, d);
@@ -859,18 +860,23 @@ export function createPhysicsParticles() {
     if (alpha <= .01) return;
     const steps = Math.min(p.bright ? HIST : 9, p.hn);
     const H = p.hist;
+    // 2,5D: a faisca e feita de LUZ — nucleo pequeno quase branco e halo como
+    // emissor HDR na cor (o bloom faz o halo, como faz nos nos da ponte
+    // micorrizica), em vez de disco pintado por cima da cena
+    const emit = ctx.__glFxEmitter;
+    const hdr = typeof emit === 'function';
     ctx.save();
     ctx.strokeStyle = p.color;
     if (steps > 1) {
       // banda da cabeca (forte, mais larga) e banda da cauda (fraca, fina)
       const mid = Math.min(steps - 1, Math.max(1, Math.floor(steps * .39)));
       let id = p.hi;
-      ctx.globalAlpha = alpha * .83; ctx.lineWidth = Math.max(.55, 1.45 * p.r);
+      ctx.globalAlpha = alpha * (hdr ? .7 : .83); ctx.lineWidth = Math.max(.55, (hdr ? 1.15 : 1.3) * p.r);
       ctx.beginPath(); ctx.moveTo(p.x, p.y);
       for (let j = 1; j <= mid; j++) { id = (p.hi - j + HIST) % HIST; ctx.lineTo(H[id * 2], H[id * 2 + 1]); }
       ctx.stroke();
       if (steps - 1 > mid) {
-        ctx.globalAlpha = alpha * .36; ctx.lineWidth = Math.max(.55, .75 * p.r);
+        ctx.globalAlpha = alpha * .36; ctx.lineWidth = Math.max(.55, .62 * p.r);
         ctx.beginPath(); ctx.moveTo(H[id * 2], H[id * 2 + 1]);
         for (let j = mid + 1; j < steps; j += 2) { id = (p.hi - j + HIST) % HIST; ctx.lineTo(H[id * 2], H[id * 2 + 1]); }
         id = (p.hi - (steps - 1) + HIST) % HIST; ctx.lineTo(H[id * 2], H[id * 2 + 1]);
@@ -888,13 +894,16 @@ export function createPhysicsParticles() {
       }
     }
     const w = p.r * (p.bright ? 1.47 : 1.13);
-    if (p.bright) {
-      const emit = ctx.__glFxEmitter;
-      if (typeof emit === 'function') emit.call(ctx, { x: p.x, y: p.y, radius: 5 * w, color: p.color, intensity: alpha * (p.burst ? 1.6 : .7) });
+    if (hdr) {
+      emit.call(ctx, { x: p.x, y: p.y, radius: (p.bright ? 6 : 4.5) * w, color: p.color, intensity: alpha * (p.burst ? 1.8 : p.bright ? 1.0 : .55) });
+      ctx.fillStyle = p.bright ? WARM_WHITE : p.color; ctx.globalAlpha = alpha * .95;
+      ctx.beginPath(); ctx.arc(p.x, p.y, Math.max(.4, w * (p.bright ? .9 : .7)), 0, TAU); ctx.fill();
+      if (p.bright) { ctx.fillStyle = WARM_WHITE; ctx.globalAlpha = alpha * .6; ctx.beginPath(); ctx.arc(p.x, p.y, w * 1.4, 0, TAU); ctx.fill(); }
+    } else {
+      halo(ctx, p.x, p.y, (p.bright ? 8.4 : 6.3) * w, p.color, alpha * (p.bright ? .99 : .84));
+      ctx.fillStyle = p.bright ? WARM_WHITE : p.color; ctx.globalAlpha = alpha;
+      ctx.beginPath(); ctx.arc(p.x, p.y, Math.max(.4, w * (p.bright ? .91 : .76)), 0, TAU); ctx.fill();
     }
-    halo(ctx, p.x, p.y, (p.bright ? 8.4 : 6.3) * w, p.color, alpha * (p.bright ? .99 : .84));
-    ctx.fillStyle = p.bright ? WARM_WHITE : p.color; ctx.globalAlpha = alpha;
-    ctx.beginPath(); ctx.arc(p.x, p.y, Math.max(.4, w * (p.bright ? .91 : .76)), 0, TAU); ctx.fill();
     ctx.restore();
   }
 

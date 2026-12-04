@@ -192,10 +192,12 @@ export function createPhysicsVfxDirector({ particles = physicsParticles } = {}) 
   // Paletas, uma por pulso: cor do fluxo e dos arcos, e o tema dos fogos
   // (3 cores + acento); as geracoes seguintes trocam de tema.
   const T = particles.FIREWORK_THEMES || {};
+  // Uma familia so (dourado, verde-lima, branco-quente), variando a proporcao
+  // por pulso: mais verde → mais dourado → mais branco no fechamento
   const WAVE_PALETTES = [
-    { flow: '#d9ff8a', flow2: '#ffe08a', arc: '#e8ffb0', fire: [T.garden, T.sun] },
-    { flow: '#7fd2ff', flow2: '#d6afff', arc: '#dff4ff', fire: [T.tide, T.prism] },
-    { flow: '#ffd36f', flow2: '#ff9ad5', arc: '#fff1c8', fire: [T.sun, T.petal, T.ember] },
+    { flow: '#d9ff8a', flow2: '#ffe08a', arc: '#e8ffb0', fire: [T.lime, T.gold] },
+    { flow: '#ffe08a', flow2: '#d9ff8a', arc: '#fff1c8', fire: [T.gold, T.warm] },
+    { flow: '#f4ffe0', flow2: '#ffe08a', arc: '#fffbe8', fire: [T.warm, T.gold, T.lime] },
   ];
   const ALL_THEMES = Object.values(T);
 
@@ -258,12 +260,10 @@ export function createPhysicsVfxDirector({ particles = physicsParticles } = {}) 
             particles.arcs(from, { x: from.x + Math.cos(ang2) * d2, y: from.y + Math.sin(ang2) * d2 }, 1, pick(theme(pal)), { life: .12, width: 1, jitter: 5 });
           }
           if (big) {
-            // fogo grande nascendo da raiz: estouro na superficie, cadeia de 3
+            // fogo grande nascendo da raiz: estouro na superficie, cadeia de 2
+            // (uma semente). Sem fogos pequenos pelo caminho: limpeza.
             const shape = shapes[shapeIdx++ % shapes.length];
-            particles.fireworks(pt.x + side * 12, pt.y - 6, theme(pal), { scale: 1, shape, generations: 3, seeds: 2, palettes: ALL_THEMES });
-          } else if (i % 12 === 6) {
-            // fogo pequeno, sem cadeia, pontuando o caminho
-            particles.fireworks(pt.x + side * 10, pt.y - 4, theme(pal), { scale: .45, generations: 1, reach: rand(90, 130) });
+            particles.fireworks(pt.x + side * 12, pt.y - 6, theme(pal), { scale: 1, shape, generations: 2, seeds: 1, palettes: ALL_THEMES });
           }
           if (i % 4 === 2) particles.spores(pt.x, pt.y, 2, pick(theme(pal)), { speed: 30, life: 2, drift: -60, stick: false, spread: 10, radius: [.9, 1.6] });
         });
@@ -288,10 +288,10 @@ export function createPhysicsVfxDirector({ particles = physicsParticles } = {}) 
           const ang = -Math.PI / 2 + (j - 2) * .5;
           particles.arcs({ x: top.x, y: top.y }, { x: top.x + Math.cos(ang) * rand(30, 50), y: top.y + Math.sin(ang) * rand(30, 50) }, 1, WHITE, { life: .2, width: 1.4, jitter: 8 });
         }
-        particles.fireworks(top.x, top.y - 8, theme(pal), { scale: last ? 1.15 : .8, shape: last ? 'chrys' : null, generations: last ? 3 : 2, seeds: last ? 3 : 2, palettes: ALL_THEMES });
+        particles.fireworks(top.x, top.y - 8, theme(pal), { scale: last ? 1.15 : .8, shape: last ? 'chrys' : null, generations: last ? 3 : 2, seeds: last ? 3 : 1, palettes: ALL_THEMES });
         if (last) {
-          schedule(.35, () => particles.fireworks(top.x - 40, top.y - 20, theme(pal), { scale: .7, shape: 'willow', generations: 2, seeds: 2, palettes: ALL_THEMES }));
-          schedule(.6, () => particles.fireworks(top.x + 44, top.y - 16, theme(pal), { scale: .7, shape: 'spiral', generations: 2, seeds: 2, palettes: ALL_THEMES }));
+          schedule(.35, () => particles.fireworks(top.x - 40, top.y - 20, theme(pal), { scale: .7, shape: 'willow', generations: 2, seeds: 1, palettes: ALL_THEMES }));
+          schedule(.6, () => particles.fireworks(top.x + 44, top.y - 16, theme(pal), { scale: .7, shape: 'spiral', generations: 2, seeds: 1, palettes: ALL_THEMES }));
         }
         particles.spores(top.x, top.y, 14, pal.flow, { speed: 60, life: 2.6, drift: -70, stick: false, spread: 14, radius: [1, 1.9] });
       });

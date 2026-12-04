@@ -1197,7 +1197,7 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
   // biological emitters or disappear when their shared batch is full.
   const goalEmitters = createEmitters(28);
   scene.add(goalEmitters.points);
-  const fxEmitters = createEmitters(120);
+  const fxEmitters = createEmitters(420);
   scene.add(fxEmitters.points);
 
   // ---- crescimento organico ---------------------------------------------
