@@ -28,6 +28,8 @@ function includeStructure(bounds, structure) {
   includeBox(bounds, structure);
   includePoint(bounds, structure?.startY);
   includePoint(bounds, structure?.endY);
+  // escada viva: o topo atual sobe com o N; o mundo precisa conter a capacidade
+  includePoint(bounds, structure?.capacityEndY);
   includePoint(bounds, structure?.topY);
   includePoint(bounds, structure?.bottomY);
   for (const point of structure?.points || structure?.steps || structure?.segments || []) {

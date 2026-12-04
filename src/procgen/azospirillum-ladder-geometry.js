@@ -27,12 +27,17 @@ export function runtimeStepCount(reach) {
   return clamp(raw, RUNTIME_MIN_STEPS, RUNTIME_MAX_STEPS);
 }
 
-// Pontos (pe, topo da capacidade) e degraus de uma escada que sai do centro
-// do hospedeiro e sobe ate `end` (topo do destino, ou um ponto reto acima).
+// Sem bloco ao alcance a raiz lateral sobe reta do ponto de inoculacao e
+// curta (3 degraus): ainda serve de degrau, nunca mais nasce "no meio do nada".
+export const STRAIGHT_LADDER_REACH = 170;
+
+// Pontos (pe, topo da capacidade) e degraus de uma escada que sai do ponto de
+// inoculacao (`originX`, a posicao da colonia; sem ele, o centro do
+// hospedeiro) e sobe ate `end` (topo do destino, ou um ponto reto acima).
 // Com `destination`, os degraus que invadiriam a parede do bloco sao
 // empurrados para a esquerda (DESTINATION_WALL_CLEARANCE).
-export function layoutRuntimeLadder(host, destination, reach) {
-  const start = topPoint(host, host.x + host.w / 2);
+export function layoutRuntimeLadder(host, destination, reach, originX = null) {
+  const start = topPoint(host, Number.isFinite(originX) ? originX : host.x + host.w / 2);
   const end = destination
     ? topPoint(destination, start.x)
     : { x: start.x, y: host.y - reach };

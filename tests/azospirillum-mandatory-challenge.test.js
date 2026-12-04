@@ -94,7 +94,8 @@ function makeChallengeState() {
     azospirillumNitrogen: { associativeNitrogenRate: 0 }, // N baixo de proposito
   };
   ensurePhaseObjectiveProgress(state);
-  const colony = { type: 'azospirillum', platform: host, growth: 1, vigor: 1, dormant: false };
+  const colony = { type: 'azospirillum', platform: host, growth: 1, vigor: 1, dormant: false, x: host.x + host.w / 2 };
+  level.__colony = colony;
   const inoculants = { colonies: [colony] };
   const entities = { burst: () => {} };
   return { state, host, target, growth: createAzospirillumRootGrowth({ state, entities, inoculants }) };
@@ -236,9 +237,9 @@ function makeOptionalRootState(nitrogenRate) {
     azospirillumNitrogen: { associativeNitrogenRate: nitrogenRate },
   };
   ensurePhaseObjectiveProgress(state);
-  const inoculants = {
-    colonies: [{ type: 'azospirillum', platform: host, growth: 1, vigor: 1, dormant: false }],
-  };
+  const colony = { type: 'azospirillum', platform: host, growth: 1, vigor: 1, dormant: false, x: host.x + host.w / 2 };
+  level.__colony = colony;
+  const inoculants = { colonies: [colony] };
   return { state, host, growth: createAzospirillumRootGrowth({ state, entities: { burst: () => {} }, inoculants }) };
 }
 
@@ -324,6 +325,38 @@ test('sinergia: nodulo no MESMO sistema radicular da colonia de Azo pesa 2x no a
   const mesmo = comNodulo('host');
   const outra = comNodulo('outra');
   assert.ok(mesmo > outra + 20, `mesmo sistema radicular (${Math.round(mesmo)}px) precisa superar outra raiz (${Math.round(outra)}px)`);
+});
+
+test('a raiz lateral nasce onde a colonia esta (colony.x), nao no centro do hospedeiro', () => {
+  const escadaCom = (colonyX) => {
+    const { state, host, target, growth } = makeChallengeState();
+    state.level.__colony.x = colonyX;
+    developLadder(growth, state);
+    const ladder = (state.level.azospirillumRootLadders || []).find(l => l.mandatoryChallenge);
+    return { ladder, host, target };
+  };
+  const esquerda = escadaCom(400 + 40);   // inoculou perto da ponta esquerda
+  const direita = escadaCom(400 + 160);   // ... e perto da direita
+  assert.equal(Math.round(esquerda.ladder.startX), 440);
+  assert.equal(Math.round(direita.ladder.startX), 560);
+  assert.ok(esquerda.ladder.steps[0].centerX < direita.ladder.steps[0].centerX - 60, 'os degraus seguem o ponto de inoculacao');
+  for (const { ladder, target } of [esquerda, direita]) {
+    assert.ok(ladder.capacityEndX >= target.x + 18 - 1, 'e ainda assim a escada inclina ate o bloco');
+    for (const step of ladder.steps) assert.ok(step.centerX + 45 <= target.x - 8, 'sem invadir a parede do bloco');
+  }
+});
+
+test('raiz OPCIONAL sem bloco ao alcance: sobe reta e curta do ponto de inoculacao', () => {
+  const { state, host, growth } = makeOptionalRootState(40);
+  const colony = state.level.__colony;
+  colony.x = host.x + host.w - 30;
+  developLadder(growth, state);
+  const ladder = state.level.azospirillumRootLadders[0];
+  assert.equal(ladder.destination, null);
+  assert.equal(Math.round(ladder.startX), host.x + host.w - 30);
+  assert.equal(Math.round(ladder.capacityEndX), Math.round(ladder.startX), 'reta');
+  assert.ok(ladder.capacityReach <= 170 + 1, `curta (${Math.round(ladder.capacityReach)}px)`);
+  assert.ok(ladder.steps.length >= 2 && ladder.steps.length <= 3);
 });
 
 test('pousar num bloco nao relacionado limpa o estado transitorio (morte/respawn)', () => {

@@ -1165,7 +1165,7 @@ html.tutorial-open .phase-lab-toggle, html.tutorial-open .phase-lab { display: n
   </div>
 
   <script>
-window.__BEANS_BUILD__ = {"commit":"5a4b04d","subject":"Fase 9: lista de objetivos fica 1,8 s a mais na chegada, para os status ","builtAt":"2026-12-04 15:29"};
+window.__BEANS_BUILD__ = {"commit":"cf46162","subject":"Exsudato renovavel espalhado pela fase: uma vaga por faixa de x e reserv","builtAt":"2026-12-04 16:16"};
 (() => {
 'use strict';
 const __modules = {
@@ -11542,6 +11542,8 @@ function includeStructure(bounds, structure) {
   includeBox(bounds, structure);
   includePoint(bounds, structure?.startY);
   includePoint(bounds, structure?.endY);
+  // escada viva: o topo atual sobe com o N; o mundo precisa conter a capacidade
+  includePoint(bounds, structure?.capacityEndY);
   includePoint(bounds, structure?.topY);
   includePoint(bounds, structure?.bottomY);
   for (const point of structure?.points || structure?.steps || structure?.segments || []) {
@@ -26701,7 +26703,7 @@ const { getPrimaryTraversalPlatforms } = __require("src/procgen/traversal-route.
 const { narrate } = __require("src/procgen/narrator.js");
 const { getNitrogenAvailability } = __require("src/procgen/nitrogen-availability.js");
 const { sameRootSystem } = __require("src/procgen/azospirillum-nitrogen.js");
-const { BRANCH_WIDTH, ROOT_SWAY_MAX, RUNTIME_TARGET_STEP_SPACING, RUNTIME_MIN_STEPS, RUNTIME_MAX_STEPS, topPoint, runtimeStepCount, layoutRuntimeLadder } = __require("src/procgen/azospirillum-ladder-geometry.js");
+const { BRANCH_WIDTH, ROOT_SWAY_MAX, RUNTIME_TARGET_STEP_SPACING, RUNTIME_MIN_STEPS, RUNTIME_MAX_STEPS, topPoint, runtimeStepCount, layoutRuntimeLadder, STRAIGHT_LADDER_REACH } = __require("src/procgen/azospirillum-ladder-geometry.js");
 const { synchronizeWorldBounds } = __require("src/procgen/world-bounds.js");
 const { fxLanded } = __require("src/game-audio.js");
 const { renderAzospirillumRootGrowth } = __require("src/render/systems/azospirillum-root-growth-canvas.js");
@@ -27847,8 +27849,8 @@ function createAzospirillumRootGrowth({ state, entities, inoculants }) {
   // `reach` aqui e a CAPACIDADE: a geometria maxima (degraus ate la). O quanto
   // dela esta desenvolvido a cada instante e `ladder.reach`, vivo, governado
   // pelo estoque de N em updateRuntimeLadder.
-  function createRuntimeLadder(host, destination, reach) {
-    const layout = layoutRuntimeLadder(host, destination, reach);
+  function createRuntimeLadder(host, destination, reach, originX = null) {
+    const layout = layoutRuntimeLadder(host, destination, reach, originX);
     const { start, end } = layout;
     // Continua valendo para DESTINO declarado: destino que nao esta acima do
     // hospedeiro nao e subida, e escada que desce nao existe. Sem destino,
@@ -27936,8 +27938,8 @@ function createAzospirillumRootGrowth({ state, entities, inoculants }) {
 
   // A plataforma e a parede da raiz: a raiz lateral sai dela para cima. Havendo
   // bloco alcancavel, a escada inclina em direcao a ele; senao sobe reta.
-  function destinationFor(host, reach) {
-    const hostCenter = host.x + host.w / 2;
+  function destinationFor(host, reach, originX = null) {
+    const hostCenter = Number.isFinite(originX) ? clamp(originX, host.x + 18, host.x + host.w - 18) : host.x + host.w / 2;
     let best = null;
     for (const candidate of state.level.platforms || []) {
       if (candidate === host || candidate.azospirillumStructure || candidate.mycorrhizaStructure) continue;
@@ -27969,7 +27971,7 @@ function createAzospirillumRootGrowth({ state, entities, inoculants }) {
         // BLOCO ALTO (destino = alvo da prova; a geometria foi validada pela
         // fisica em signature-challenge). So chega la com N suficiente.
         // Nao concorre outra escada aqui.
-        const ladder = createRuntimeLadder(host, challenge.targetPlatform, RUNTIME_MAX_REACH);
+        const ladder = createRuntimeLadder(host, challenge.targetPlatform, RUNTIME_MAX_REACH, colony.x);
         if (ladder) {
           ladder.mandatoryChallenge = true;
           ladder.challengeId = challenge.id;
@@ -27980,9 +27982,11 @@ function createAzospirillumRootGrowth({ state, entities, inoculants }) {
         continue;
       }
 
-      // Capacidade = alcance maximo: havendo bloco alcancavel com estoque cheio,
-      // a escada inclina para ele e so o ALCANCA quando o N bastar.
-      const ladder = createRuntimeLadder(host, destinationFor(host, RUNTIME_MAX_REACH), RUNTIME_MAX_REACH);
+      // Sai do ponto de inoculacao (colony.x). Havendo bloco alcancavel com
+      // estoque cheio, a escada inclina para ele e so o ALCANCA quando o N
+      // bastar; sem bloco, sobe reta e curta (STRAIGHT_LADDER_REACH).
+      const destination = destinationFor(host, RUNTIME_MAX_REACH, colony.x);
+      const ladder = createRuntimeLadder(host, destination, destination ? RUNTIME_MAX_REACH : STRAIGHT_LADDER_REACH, colony.x);
       if (ladder) {
         ladder.reach = liveTargetReach(ladder);
         state.level.azospirillumRootLadders.push(ladder);
@@ -28003,8 +28007,9 @@ function createAzospirillumRootGrowth({ state, entities, inoculants }) {
    * degraus, então basta re-sincronizar — nada de um segundo cálculo paralelo.
    */
   function expandBoundsForLadder(ladder) {
+    // topo da CAPACIDADE (a escada viva pode crescer ate la), nao o topo atual
     const topY = Math.min(
-      ladder.endY,
+      Number.isFinite(ladder.capacityEndY) ? ladder.capacityEndY : ladder.endY,
       ...ladder.steps.map(step => step.y),
     );
     if (Number.isFinite(state.level.geometryTopY) && topY >= state.level.geometryTopY) return;
@@ -28358,12 +28363,17 @@ function runtimeStepCount(reach) {
   return clamp(raw, RUNTIME_MIN_STEPS, RUNTIME_MAX_STEPS);
 }
 
-// Pontos (pe, topo da capacidade) e degraus de uma escada que sai do centro
-// do hospedeiro e sobe ate `end` (topo do destino, ou um ponto reto acima).
+// Sem bloco ao alcance a raiz lateral sobe reta do ponto de inoculacao e
+// curta (3 degraus): ainda serve de degrau, nunca mais nasce "no meio do nada".
+const STRAIGHT_LADDER_REACH = 170;
+
+// Pontos (pe, topo da capacidade) e degraus de uma escada que sai do ponto de
+// inoculacao (`originX`, a posicao da colonia; sem ele, o centro do
+// hospedeiro) e sobe ate `end` (topo do destino, ou um ponto reto acima).
 // Com `destination`, os degraus que invadiriam a parede do bloco sao
 // empurrados para a esquerda (DESTINATION_WALL_CLEARANCE).
-function layoutRuntimeLadder(host, destination, reach) {
-  const start = topPoint(host, host.x + host.w / 2);
+function layoutRuntimeLadder(host, destination, reach, originX = null) {
+  const start = topPoint(host, Number.isFinite(originX) ? originX : host.x + host.w / 2);
   const end = destination
     ? topPoint(destination, start.x)
     : { x: start.x, y: host.y - reach };
@@ -28393,7 +28403,7 @@ function stepRect(step) {
     oneWay: true,
   };
 }
-Object.assign(__exports, { RUNTIME_TARGET_STEP_SPACING, RUNTIME_MIN_STEPS, RUNTIME_MAX_STEPS, BRANCH_WIDTH, ROOT_SWAY_MAX, DESTINATION_WALL_CLEARANCE, topPoint, runtimeStepCount, layoutRuntimeLadder, stepRect });
+Object.assign(__exports, { RUNTIME_TARGET_STEP_SPACING, RUNTIME_MIN_STEPS, RUNTIME_MAX_STEPS, BRANCH_WIDTH, ROOT_SWAY_MAX, DESTINATION_WALL_CLEARANCE, topPoint, runtimeStepCount, STRAIGHT_LADDER_REACH, layoutRuntimeLadder, stepRect });
 },
 "src/render/systems/azospirillum-root-growth-canvas.js": (__exports, __require) => {
 // Desenho Canvas 2D do sistema; a logica fica em src/procgen. Recebe `view`
@@ -36544,8 +36554,16 @@ function solveRequiredReach(host, target, config) {
 //   - nenhum degrau fica dentro de um bloco de solo do corredor.
 // Entre degraus a subida e <= 58px (bem abaixo do salto simples), por
 // construcao. Sem isso o candidato e recusado e o proximo e tentado.
+// A escada nasce onde o jogador inoculou (colony.x), em qualquer ponto do
+// hospedeiro: valida os dois extremos (ponta esquerda e direita) — o meio e
+// intermediario entre eles.
 function ladderReachesTarget(host, target, corridor) {
-  const layout = layoutRuntimeLadder(host, target, host.y - target.y);
+  return [host.x + 18, host.x + host.w - 18]
+    .every(originX => ladderFromReachesTarget(host, target, corridor, originX));
+}
+
+function ladderFromReachesTarget(host, target, corridor, originX) {
+  const layout = layoutRuntimeLadder(host, target, host.y - target.y, originX);
   if (!layout.steps.length) return false;
   const soils = corridor.filter(platform => platform !== host && platform !== target && platform.type === 'soil');
   for (const step of layout.steps) {

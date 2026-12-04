@@ -6,7 +6,7 @@ import { getNitrogenAvailability } from './nitrogen-availability.js';
 import { sameRootSystem } from './azospirillum-nitrogen.js';
 import {
   BRANCH_WIDTH, ROOT_SWAY_MAX, RUNTIME_TARGET_STEP_SPACING, RUNTIME_MIN_STEPS, RUNTIME_MAX_STEPS,
-  topPoint, runtimeStepCount, layoutRuntimeLadder,
+  topPoint, runtimeStepCount, layoutRuntimeLadder, STRAIGHT_LADDER_REACH,
 } from './azospirillum-ladder-geometry.js';
 import { synchronizeWorldBounds } from './world-bounds.js';
 import { fxLanded } from '../game-audio.js';
@@ -1154,8 +1154,8 @@ export function createAzospirillumRootGrowth({ state, entities, inoculants }) {
   // `reach` aqui e a CAPACIDADE: a geometria maxima (degraus ate la). O quanto
   // dela esta desenvolvido a cada instante e `ladder.reach`, vivo, governado
   // pelo estoque de N em updateRuntimeLadder.
-  function createRuntimeLadder(host, destination, reach) {
-    const layout = layoutRuntimeLadder(host, destination, reach);
+  function createRuntimeLadder(host, destination, reach, originX = null) {
+    const layout = layoutRuntimeLadder(host, destination, reach, originX);
     const { start, end } = layout;
     // Continua valendo para DESTINO declarado: destino que nao esta acima do
     // hospedeiro nao e subida, e escada que desce nao existe. Sem destino,
@@ -1243,8 +1243,8 @@ export function createAzospirillumRootGrowth({ state, entities, inoculants }) {
 
   // A plataforma e a parede da raiz: a raiz lateral sai dela para cima. Havendo
   // bloco alcancavel, a escada inclina em direcao a ele; senao sobe reta.
-  function destinationFor(host, reach) {
-    const hostCenter = host.x + host.w / 2;
+  function destinationFor(host, reach, originX = null) {
+    const hostCenter = Number.isFinite(originX) ? clamp(originX, host.x + 18, host.x + host.w - 18) : host.x + host.w / 2;
     let best = null;
     for (const candidate of state.level.platforms || []) {
       if (candidate === host || candidate.azospirillumStructure || candidate.mycorrhizaStructure) continue;
@@ -1276,7 +1276,7 @@ export function createAzospirillumRootGrowth({ state, entities, inoculants }) {
         // BLOCO ALTO (destino = alvo da prova; a geometria foi validada pela
         // fisica em signature-challenge). So chega la com N suficiente.
         // Nao concorre outra escada aqui.
-        const ladder = createRuntimeLadder(host, challenge.targetPlatform, RUNTIME_MAX_REACH);
+        const ladder = createRuntimeLadder(host, challenge.targetPlatform, RUNTIME_MAX_REACH, colony.x);
         if (ladder) {
           ladder.mandatoryChallenge = true;
           ladder.challengeId = challenge.id;
@@ -1287,9 +1287,11 @@ export function createAzospirillumRootGrowth({ state, entities, inoculants }) {
         continue;
       }
 
-      // Capacidade = alcance maximo: havendo bloco alcancavel com estoque cheio,
-      // a escada inclina para ele e so o ALCANCA quando o N bastar.
-      const ladder = createRuntimeLadder(host, destinationFor(host, RUNTIME_MAX_REACH), RUNTIME_MAX_REACH);
+      // Sai do ponto de inoculacao (colony.x). Havendo bloco alcancavel com
+      // estoque cheio, a escada inclina para ele e so o ALCANCA quando o N
+      // bastar; sem bloco, sobe reta e curta (STRAIGHT_LADDER_REACH).
+      const destination = destinationFor(host, RUNTIME_MAX_REACH, colony.x);
+      const ladder = createRuntimeLadder(host, destination, destination ? RUNTIME_MAX_REACH : STRAIGHT_LADDER_REACH, colony.x);
       if (ladder) {
         ladder.reach = liveTargetReach(ladder);
         state.level.azospirillumRootLadders.push(ladder);
@@ -1310,8 +1312,9 @@ export function createAzospirillumRootGrowth({ state, entities, inoculants }) {
    * degraus, então basta re-sincronizar — nada de um segundo cálculo paralelo.
    */
   function expandBoundsForLadder(ladder) {
+    // topo da CAPACIDADE (a escada viva pode crescer ate la), nao o topo atual
     const topY = Math.min(
-      ladder.endY,
+      Number.isFinite(ladder.capacityEndY) ? ladder.capacityEndY : ladder.endY,
       ...ladder.steps.map(step => step.y),
     );
     if (Number.isFinite(state.level.geometryTopY) && topY >= state.level.geometryTopY) return;

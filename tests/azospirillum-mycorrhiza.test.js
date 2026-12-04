@@ -233,7 +233,9 @@ test('o estoque de nitrogenio decide a altura, e um bloco proximo decide a incli
   const alturaRica = rico.level.azospirillumRootLadders[0].startY
     - rico.level.azospirillumRootLadders[0].endY;
 
-  assert.ok(alturaRica > alturaPobre + 100, `estoque cheio (${alturaRica}px) deve superar o vazio (${alturaPobre}px)`);
+  // sem bloco ao alcance a escada e reta e CURTA (STRAIGHT_LADDER_REACH, 170px):
+  // o estoque ainda decide quanto dela cresce
+  assert.ok(alturaRica > alturaPobre + 60, `estoque cheio (${alturaRica}px) deve superar o vazio (${alturaPobre}px)`);
 
   // Com um bloco alcancavel acima e ao lado, a escada inclina em direcao a ele.
   const comAlvo = runtimeLadderScene({

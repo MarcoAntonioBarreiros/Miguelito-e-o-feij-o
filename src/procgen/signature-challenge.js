@@ -155,8 +155,16 @@ function solveRequiredReach(host, target, config) {
 //   - nenhum degrau fica dentro de um bloco de solo do corredor.
 // Entre degraus a subida e <= 58px (bem abaixo do salto simples), por
 // construcao. Sem isso o candidato e recusado e o proximo e tentado.
+// A escada nasce onde o jogador inoculou (colony.x), em qualquer ponto do
+// hospedeiro: valida os dois extremos (ponta esquerda e direita) — o meio e
+// intermediario entre eles.
 function ladderReachesTarget(host, target, corridor) {
-  const layout = layoutRuntimeLadder(host, target, host.y - target.y);
+  return [host.x + 18, host.x + host.w - 18]
+    .every(originX => ladderFromReachesTarget(host, target, corridor, originX));
+}
+
+function ladderFromReachesTarget(host, target, corridor, originX) {
+  const layout = layoutRuntimeLadder(host, target, host.y - target.y, originX);
   if (!layout.steps.length) return false;
   const soils = corridor.filter(platform => platform !== host && platform !== target && platform.type === 'soil');
   for (const step of layout.steps) {
