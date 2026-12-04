@@ -60,6 +60,101 @@ export function createPhysicsVfxDirector({ particles = physicsParticles } = {}) 
       particles.swarm({ x, y }, target, 7, data.color);
       return;
     }
+    if (kind === 'inoculate') { inoculation(x, y, data, state?.player); return; }
+    if (kind === 'vigor') {
+      // colonia enfraquecendo: celulas se soltam e vao embora, flutuando
+      particles.spores(x, y - 6, 6, data.color, { speed: 40, life: 2.2, drift: -30, stick: false, spread: 12, radius: [.9, 1.6] });
+      return;
+    }
+    if (kind === 'phosphate') {
+      // cristal quebrando: lascas facetadas com peso, po lilas, e o fosfato
+      // liberado como pontinhos dourados que flutuam e se dispersam
+      particles.shards(x, y, 12 + Math.round((data?.amount01 ?? .5) * 8), ['#e9a8ff', '#c98cf0', '#f5e2ff'], { speed: 280 });
+      particles.puff(x, y, 4, { color: 'rgba(214,180,245,', size: 6, rise: 22 });
+      particles.spores(x, y, 10, '#ffd98a', { speed: 55, life: 2, drift: -36, stick: false, spread: 6 });
+      return;
+    }
+  }
+
+  // Inoculacao: o exsudato pinga na raiz e o inoculo chega e assenta. Cada
+  // grupo chega do seu jeito: bacterias saem de quem as carrega (o Miguelito),
+  // nadam ate o ponto e param; fungos chegam como esporos que derivam e grudam
+  // na superficie.
+  function inoculation(x, y, { type, color, pale } = {}, player = null) {
+    const point = { x, y };
+    const target = () => point;
+    const from = player
+      ? { x: player.x + player.w / 2, y: player.y + player.h * .45 }
+      : { x: x - 40, y: y - 30 };
+    particles.drip(x, y - 8, 5, '#cfff88', { toss: 80, spread: 8 });
+    particles.puff(x, y, 3, { color: 'rgba(230,255,200,', size: 5, rise: 16 });
+    if (type === 'myco') {
+      particles.spores(x, y - 10, 18, color, { speed: 60, life: 3.2, drift: 40, spread: 16, radius: [1.1, 2] });
+      schedule(.3, () => particles.spores(x, y - 14, 8, pale || color, { speed: 40, life: 2.6, drift: 30, spread: 20 }));
+      return;
+    }
+    if (type === 'trichoderma') {
+      particles.spores(x, y - 10, 24, color, { speed: 70, life: 3, drift: 36, spread: 18, radius: [.8, 1.4] });
+      return;
+    }
+    const fast = type === 'azospirillum' || type === 'pseudomonas';
+    particles.swarm(from, target, fast ? 14 : 11, color, {
+      settle: true, radius: 16, speed: fast ? [150, 230] : [90, 150], len: fast ? [2.4, 3.6] : [2.8, 4.4], floorY: y,
+    });
+    if (type === 'bacillus') {
+      // endosporos junto com as celulas vegetativas
+      schedule(.25, () => particles.spores(x, y - 6, 10, pale || color, { speed: 50, life: 3, drift: 40, spread: 14 }));
+    }
+  }
+
+  // Comemoracao do fim da fase, em volta do Miguelito: a rizosfera responde.
+  // Torroes saltam do suporte (a raiz pulsa), celulas beneficas rodeiam o
+  // Miguelito, e esporos dourados sobem como polen durante a animacao.
+  function celebrate(x, y, seconds = 1.4, feetY = y + 24) {
+    const span = Math.max(.9, seconds);
+    const palette = ['#86efad', '#7fd2ff', '#ffd36f'];
+    particles.puff(x, feetY, 5, { size: 7, rise: 30 });
+    particles.crumbs(x - 14, feetY, 4, { power: .6, dir: -.7, spread: .6 });
+    particles.crumbs(x + 14, feetY, 4, { power: .6, dir: .7, spread: .6 });
+    schedule(.45, () => {
+      particles.crumbs(x - 10, feetY, 3, { power: .45, dir: -.5, spread: .6 });
+      particles.crumbs(x + 10, feetY, 3, { power: .45, dir: .5, spread: .6 });
+    });
+    // orbita: cada celula tem a sua fase; o alvo gira em volta do Miguelito
+    const center = { x, y };
+    const orbit = p => {
+      const a = p.phase + p.age * 2.6;
+      return { x: center.x + Math.cos(a) * 44, y: center.y + Math.sin(a) * 30 };
+    };
+    palette.forEach((color, i) => schedule(i * .12, () => (
+      particles.swarm({ x: x + (i - 1) * 60, y: y + 20 }, orbit, 5, color, { radius: 20, speed: [140, 200], life: span + 1.2 })
+    )));
+    for (let t = .1; t < span; t += .2) {
+      schedule(t, () => particles.spores(x, feetY - 4, 4, t % .4 < .2 ? '#ffe08a' : '#d9ef88', {
+        speed: 30, life: 2.6, drift: -70, stick: false, spread: 40, radius: [1, 1.8],
+      }));
+    }
+  }
+
+  // Pulso da raiz final: a onda sobe da ponta ate o colo. No caminho a raiz
+  // exsuda (gotas que pingam), solta esporos que flutuam e sacode o solo; no
+  // colo, uma nuvem de esporos sobe.
+  function rootWave(points, seconds = .9) {
+    if (!points?.length) return;
+    const n = points.length;
+    points.forEach((pt, i) => {
+      schedule(i / Math.max(1, n - 1) * seconds * .85, () => {
+        particles.drip(pt.x, pt.y, 2, '#cfff88', { toss: 60, spread: 6 });
+        particles.spores(pt.x, pt.y, 2, '#d9ef88', { speed: 30, life: 2.2, drift: -50, stick: false, spread: 8 });
+        if (i % 3 === 0) particles.crumbs(pt.x, pt.y + 4, 2, { power: .35, spread: 1 });
+      });
+    });
+    const top = points[n - 1];
+    schedule(seconds * .9, () => {
+      particles.puff(top.x, top.y, 4, { color: 'rgba(220,255,190,', size: 8, rise: 30 });
+      particles.spores(top.x, top.y, 18, '#d9ef88', { speed: 60, life: 3, drift: -60, stick: false, spread: 18, radius: [1, 1.9] });
+      particles.drip(top.x, top.y - 4, 6, '#cfff88', { toss: 120, spread: 14 });
+    });
   }
 
   function update(dt, state) {
@@ -78,7 +173,7 @@ export function createPhysicsVfxDirector({ particles = physicsParticles } = {}) 
 
   function clear() { pending.length = 0; particles.clear(); }
 
-  return { update, clear, handle, particles };
+  return { update, clear, handle, particles, celebrate, rootWave };
 }
 
 export const physicsVfx = createPhysicsVfxDirector();

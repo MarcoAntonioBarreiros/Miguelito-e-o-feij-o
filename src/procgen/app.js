@@ -84,7 +84,6 @@ import {
 import { createPhaseFinale, FINALE_HARVEST_SECONDS, phaseFinaleSeconds } from './phase-finale.js';
 import { rhizosphereSurfaceY } from '../render/rhizosphere-geometry.js';
 import { GEOMETRY_ENABLED } from '../render/geometry-preference.js';
-import { vfxParticles } from '../render/vfx-particles.js';
 import { physicsVfx } from '../render/physics-vfx-director.js';
 import { inhibitionHalo } from '../render/inhibition-halo.js';
 import { drawContactShadow } from '../render/contact-shadow.js';
@@ -856,7 +855,6 @@ window.miguelitoViewport = responsiveCanvas;
 let finaleVfxMode = 'idle';
 // Estado do zoom do primeiro nodulo (ver updateNodulationShowcase).
 const nodShow = { phase: 'idle', site: null, t: 0, from: null, back: 0, stalled: 0, after: 0 };
-window.miguelitoVfx = vfxParticles;
 window.miguelitoPhysicsVfx = physicsVfx;
 window.miguelitoHalo = inhibitionHalo;
 const phaseFinale = createPhaseFinale({
@@ -1461,7 +1459,6 @@ function initGame({ announce = false } = {}) {
   ralstoniaControl.reset();
   pathogenArrival.reset();
   phaseFinale.reset();
-  vfxParticles.clear();
   physicsVfx.clear();
   scheduleSpriteWarmup();
   finaleVfxMode = 'idle';
@@ -2514,12 +2511,11 @@ function announceLowTunnel() {
   }
 }
 
-// ---- Particulas de evento (vfx-particles.js) --------------------------------
-// Inoculacao e vigor vem da simulacao; a comemoracao do fim da fase e
-// disparada aqui, pelas etapas da cinematica.
+// ---- Particulas de evento (physics-vfx-director.js) --------------------------
+// Inoculacao, vigor e fosfato vem da simulacao (fila de eventos); a comemoracao
+// do fim da fase e o pulso da raiz final sao disparados aqui, pela cinematica.
 
 function drawEventParticles(target) {
-  vfxParticles.render(target, sim.state.cameraX || 0, sim.state.visibleWorldWidth || canvas.width);
   physicsVfx.particles.render(target, sim.state.cameraX || 0, 'light', sim.state.time || 0);
 }
 // Materia com fisica (torroes, fragmentos, celulas): camada iluminada, na
@@ -2561,12 +2557,12 @@ function updateEventParticles(dt, frozen) {
   if (mode !== finaleVfxMode) {
     const player = sim.state.player;
     if (finaleVfxMode === 'idle' && (mode === 'celebrate' || mode === 'rootPulse') && player) {
-      vfxParticles.celebrate(player.x + player.w / 2, player.y + player.h / 2, phaseFinale.celebrationSeconds);
+      physicsVfx.celebrate(player.x + player.w / 2, player.y + player.h / 2, phaseFinale.celebrationSeconds, player.y + player.h);
     }
-    if (mode === 'rootPulse') vfxParticles.rootWave(finalRootPoints(sim.state.level?.goal), .9);
+    if (mode === 'rootPulse') physicsVfx.rootWave(finalRootPoints(sim.state.level?.goal), .9);
     finaleVfxMode = mode;
   }
-  if (!frozen) { vfxParticles.update(dt); physicsVfx.update(dt, sim.state); }
+  if (!frozen) physicsVfx.update(dt, sim.state);
 }
 
 // Musica da calmaria: entra quando o Miguelito esta dentro de um halo ativo e

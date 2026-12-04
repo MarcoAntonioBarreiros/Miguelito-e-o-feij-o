@@ -2,7 +2,6 @@ import { PHOSPHATE_SOLUBILIZATION_DEFAULTS } from './campaign-manifest.js';
 import { recordPhaseObjectiveAction } from './campaign-objective-progress.js';
 import { fxLanded } from '../game-audio.js';
 import { getPrimaryTraversalPlatforms } from './traversal-route.js';
-import { vfxParticles } from '../render/vfx-particles.js';
 import { renderPhosphateSolubilization } from '../render/systems/phosphate-solubilization-canvas.js';
 
 const TAU = Math.PI * 2;
@@ -624,10 +623,9 @@ export function createPhosphateSolubilization({
         state.level.availablePhosphatePools.push(pool);
       }
       pool.amount += amount;
-      // impacto da bola de luz: estilhacos violeta/dourados e um anel (so visual)
-      vfxParticles.emit('shatter', cx, cy, '#e9a8ff', 18, { priority: 'critical', pattern: 'radial', speedScale: .9, palette: ['#e9a8ff', '#ffd56f', '#ffffff'] });
-      vfxParticles.emit('bloom', cx, cy, '#ffd98a', 10, { priority: 'normal', pattern: 'ring', ringRadius: 10, sizeScale: .9 });
-      vfxParticles.ring(cx, cy, '#f3c9ff', 70, .45, 2.4);
+      // impacto da bola de luz: lascas do cristal com peso, po, e o fosfato
+      // liberado flutuando (physics-vfx-director, so visual)
+      entities?.event?.('phosphate', cx, cy, { amount01: clamp(amount / Math.max(.001, config.amountSolubilizedPerCharge), 0, 1) });
       if (deposit.remainingPhosphate <= .0001) {
         // Transicao broken false -> true, uma vez. Sem cooldown: a conclusao
         // nao pode ser engolida pelo cooldown do impacto parcial.

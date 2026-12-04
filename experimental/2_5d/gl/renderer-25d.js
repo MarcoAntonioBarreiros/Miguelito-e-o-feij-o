@@ -1410,8 +1410,9 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
       if (settings.bloom) emitters.add(d.x, -d.y, 1.0, .55, .22, (.4 + .5 * ratio) * pulse * Math.min(1.6, tuning.bloom), (d.radius || 14) * 2.4);
     }
     // Colonias: sem luz nem brilho permanente (o halo saiu). A inoculacao e
-    // o vigor baixo aparecem como particulas transitorias (vfx-particles.js),
-    // desenhadas na camada de brilho.
+    // o vigor baixo aparecem como particulas transitorias com fisica
+    // (physics-vfx-director.js): celulas e torroes na camada de efeitos,
+    // esporos na camada de brilho.
     // The surface EPS owns its wet highlights. The former radial checkpoint
     // dots and dashed HDR ring would draw an unrelated flower over the film.
     for (const c of level.checkpoints || []) {

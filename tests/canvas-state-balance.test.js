@@ -9,7 +9,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 // Conferencia simples: em cada modulo de desenho, save() e restore() batem.
 const DIRS = ['src/procgen', 'src/render', 'src/render/systems'];
 // Retornos antecipados que fecham o proprio save() (um save, dois restore).
-const EARLY_EXITS = { 'src/render/vfx-particles.js': 1 };
+const EARLY_EXITS = {};
 
 test('save() e restore() equilibrados nos modulos de desenho', () => {
   const unbalanced = [];

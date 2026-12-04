@@ -2,7 +2,6 @@ import { organismVerticalBounds } from './world-bounds.js';
 import { W } from '../core/constants.js';
 import { COLONY_ESTABLISHMENT_GROWTH } from '../audio-manifest.js';
 import { narrate } from './narrator.js';
-import { vfxParticles } from '../render/vfx-particles.js';
 import { renderBeneficialInoculants } from '../render/systems/beneficial-inoculants-canvas.js';
 
 const TAU = Math.PI * 2;
@@ -312,8 +311,9 @@ export function createBeneficialInoculants({ state, input, ecology, entities }) 
       colony.linkedBiofilm = createBacillusBiofilm(colony);
       colony.stage = 'biofilme';
     }
-    // Efeito de inoculacao: acontece uma vez e some (nao ha halo permanente).
-    vfxParticles.inoculation(type, colony.x, colony.y - 14, profile.color, profile.pale);
+    // Efeito de inoculacao (physics-vfx-director): o exsudato pinga na raiz e
+    // o inoculo chega e assenta. Acontece uma vez e some (nao ha halo permanente).
+    entities.event?.('inoculate', colony.x, colony.y, { type, color: profile.color, pale: profile.pale });
     return colony;
   }
 
@@ -459,7 +459,7 @@ export function createBeneficialInoculants({ state, input, ecology, entities }) 
     if ((colony.nextVigorPulseAt ?? 0) > state.time) return;
     const weak = colony.dormant || colony.vigor <= .24;
     colony.nextVigorPulseAt = state.time + (colony.dormant ? 3.2 : weak ? 1.6 : 2.4);
-    vfxParticles.vigorPulse(colony.x, colony.y, weak ? '#ff8297' : '#ffd36f');
+    entities.event?.('vigor', colony.x, colony.y, { color: weak ? '#ff8297' : '#ffd36f' });
   }
 
   function updateColony(colony, dt) {

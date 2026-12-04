@@ -1,6 +1,7 @@
 // Particulas com fisica: materia que obedece ao terreno.
 //
-// Diferente de vfx-particles.js (luz que voa e some), tudo aqui tem massa:
+// Diferente dos antigos efeitos de luz (faiscas e aneis que voavam e sumiam),
+// tudo aqui tem massa ou e um organismo:
 // cai com a gravidade do jogo, bate no topo das plataformas, quica, rola, para
 // e fica um tempo no chao antes de sumir. Tres familias:
 //
@@ -9,6 +10,8 @@
 //           abre um anel; ao bater em solo esborra em goticulas
 //   spore   esporo/celula — browniano + deriva, gruda na primeira superficie
 //   cell    celula em enxame (corre-e-cambalhota) convergindo para um alvo
+//   shard   lasca de cristal (fosfato quebrado): facetada, quica e para
+//   puff    nuvem de po/vapor que cresce e some
 //
 // Coordenadas de mundo. `update` recebe as plataformas e os hazards da fase;
 // `render` recebe o contexto com a camera aplicada e o passe ('matter' desenha
@@ -106,26 +109,67 @@ export function createPhysicsParticles() {
   }
 
   // Esporos: nascem num ponto, derivam com browniano e grudam onde tocam.
-  function spores(x, y, count, color, { speed = 70, life = 5 } = {}) {
+  // `drift` e a tendencia vertical (px/s^2; positivo afunda, negativo flutua),
+  // `stick` diz se gruda na primeira superficie, `spread` espalha a origem.
+  function spores(x, y, count, color, { speed = 70, life = 5, drift = 14, stick = true, radius = [.8, 1.5], spread = 0 } = {}) {
     for (let i = 0; i < count; i++) {
       const a = Math.random() * TAU;
       const v = rand(.2, 1) * speed;
       push({
-        kind: 'spore', x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 20,
-        r: rand(.8, 1.5), color, age: 0, life: life * rand(.7, 1.3), stuck: false, phase: Math.random() * TAU,
+        kind: 'spore', x: x + rand(-spread, spread), y: y + rand(-spread, spread) * .5,
+        vx: Math.cos(a) * v, vy: Math.sin(a) * v - 20,
+        r: rand(radius[0], radius[1]), color, age: 0, life: life * rand(.7, 1.3), stuck: false, stick, drift,
+        phase: Math.random() * TAU,
+      });
+    }
+  }
+
+  // Gotejamento: gotas pequenas de liquido lancadas de leve, que caem na
+  // superficie e esborram (exsudato pingando na raiz).
+  function drip(x, y, count, color, { toss = 90, spread = 10 } = {}) {
+    for (let i = 0; i < count; i++) {
+      push({
+        kind: 'drop', x: x + rand(-spread, spread), y: y + rand(-4, 4),
+        vx: rand(-toss, toss) * .6, vy: -rand(toss * .2, toss),
+        r: rand(1.4, 2.6), color, liquid: null, age: 0, rest: 0, restMax: .45, bounces: 0, sticky: false, lit: true,
+      });
+    }
+  }
+
+  // Lascas de cristal: facetadas, pesadas, quicam e param. `colors` e a paleta.
+  function shards(x, y, count, colors, { speed = 260 } = {}) {
+    for (let i = 0; i < count; i++) {
+      const a = -Math.PI / 2 + (Math.random() - .5) * 2.6;
+      const v = rand(.35, 1) * speed;
+      push({
+        kind: 'shard', x: x + rand(-5, 5), y: y + rand(-5, 5),
+        vx: Math.cos(a) * v, vy: Math.sin(a) * v,
+        r: rand(1.8, 4.2), angle: Math.random() * TAU, spin: rand(-10, 10),
+        color: colors[(Math.random() * colors.length) | 0], facet: Math.random(),
+        rest: 0, restMax: rand(1.4, 2.6), age: 0, bounces: 0,
       });
     }
   }
 
   // Enxame: celulas saem de `from` e convergem para `target()` (funcao que
   // devolve {x,y}) em corre-e-cambalhota. Somem ao chegar.
-  function swarm(from, target, count, color) {
+  // `target(p)` recebe a propria celula (para alvos que dependem dela, como
+  // orbitas). `settle`: ao chegar, em vez de sumir, a celula para, gruda e
+  // desvanece (celulas assentando numa superficie). `radius`: raio da origem.
+  // `floorY`: superficie que as celulas nao atravessam (nadam por cima dela).
+  function swarm(from, target, count, color, { settle = false, radius = 26, speed = [110, 190], life = 6, len = [2.6, 4.2], floorY = null } = {}) {
     for (let i = 0; i < count; i++) {
       const a = Math.random() * TAU;
+      const rr = rand(radius * .3, radius);
+      const x = from.x + Math.cos(a) * rr;
+      const y = from.y + Math.sin(a) * rr * .7;
+      const t = target({ x, y, age: 0, phase: 0 });
+      // parte ja apontando mais ou menos para o alvo (corrida curta antes da
+      // primeira cambalhota), em vez de sair em qualquer direcao
+      const heading = Math.atan2(t.y - y, t.x - x) + (Math.random() - .5) * 1.4;
       push({
-        kind: 'cell', x: from.x + Math.cos(a) * rand(0, 26), y: from.y + Math.sin(a) * rand(0, 18),
-        heading: a, speed: rand(110, 190), run: rand(.2, .6), target, color,
-        age: 0, life: 6, len: rand(2.6, 4.2), phase: Math.random() * TAU,
+        kind: 'cell', x, y, heading, speed: rand(speed[0], speed[1]), run: rand(.08, .3), target, color, settle, floorY,
+        settled: 0, age: 0, life, len: rand(len[0], len[1]), phase: Math.random() * TAU,
       });
     }
   }
@@ -202,20 +246,25 @@ export function createPhysicsParticles() {
     if (p.stuck) return false;
     const prevY = p.y;
     p.vx += (Math.random() - .5) * 240 * dt;
-    p.vy += (Math.random() - .5) * 240 * dt + 14 * dt;
+    p.vy += (Math.random() - .5) * 240 * dt + (p.drift ?? 14) * dt;
     p.vx *= (1 - 1.4 * dt); p.vy *= (1 - 1.4 * dt);
     p.x += p.vx * dt; p.y += p.vy * dt;
-    if (p.vy > 0 && landingPlatform(p.x, prevY, p.y)) { p.stuck = true; p.y = prevY; }
+    if (p.stick !== false && p.vy > 0 && landingPlatform(p.x, prevY, p.y)) { p.stuck = true; p.y = prevY; }
     return false;
   }
 
   function stepCell(p, dt) {
     p.age += dt;
     if (p.age > p.life) return true;
-    const t = p.target();
+    if (p.settled > 0) { p.settled += dt; return p.settled > 1.6; }
+    const t = p.target(p);
     const dx = t.x - p.x, dy = t.y - p.y;
     const d = Math.hypot(dx, dy);
-    if (d < 14) return true;
+    if (d < (p.settle ? 9 : 14)) {
+      if (!p.settle) return true;
+      p.settled = .001;
+      return false;
+    }
     p.run -= dt;
     if (p.run <= 0) {
       // cambalhota: nova direcao, puxada para o alvo
@@ -229,6 +278,11 @@ export function createPhysicsParticles() {
     p.heading += diff * 2.2 * dt;
     p.x += Math.cos(p.heading) * p.speed * dt;
     p.y += Math.sin(p.heading) * p.speed * dt;
+    if (p.floorY !== null && p.floorY !== undefined && p.y > p.floorY - 2) {
+      // bateu na superficie: desliza por cima dela
+      p.y = p.floorY - 2;
+      if (Math.sin(p.heading) > 0) p.heading = Math.atan2(-Math.abs(Math.sin(p.heading)) * .3, Math.cos(p.heading));
+    }
     return false;
   }
 
@@ -349,8 +403,37 @@ export function createPhysicsParticles() {
     ctx.restore();
   }
 
+  function drawShard(ctx, p) {
+    const a = restAlpha(p);
+    if (a <= 0) return;
+    ctx.save();
+    ctx.globalAlpha = a;
+    ctx.translate(p.x, p.y - (p.rest > 0 ? p.r * .5 : 0));
+    ctx.rotate(p.angle);
+    // lasca: losango alongado e fino (nao um quadrado), com uma aresta clara
+    const f = p.facet;
+    const L = p.r * 1.4, T = p.r * (.35 + f * .25);
+    ctx.fillStyle = p.color;
+    ctx.beginPath();
+    ctx.moveTo(-L, 0);
+    ctx.lineTo(-L * (.1 + f * .3), -T);
+    ctx.lineTo(L, T * (.1 - f * .3));
+    ctx.lineTo(L * (.2 - f * .5), T);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,.8)';
+    ctx.lineWidth = .7;
+    ctx.beginPath();
+    ctx.moveTo(-L, 0);
+    ctx.lineTo(-L * (.1 + f * .3), -T);
+    ctx.lineTo(L, T * (.1 - f * .3));
+    ctx.stroke();
+    ctx.restore();
+  }
+
   function drawCell(ctx, p, time) {
     ctx.save();
+    if (p.settled > 0) ctx.globalAlpha = Math.max(0, 1 - Math.max(0, p.settled - .6) / 1);
     ctx.translate(p.x, p.y);
     ctx.rotate(p.heading);
     ctx.fillStyle = p.color;
@@ -363,8 +446,9 @@ export function createPhysicsParticles() {
     ctx.lineWidth = .8;
     ctx.beginPath();
     ctx.moveTo(-p.len, 0);
+    const wag = p.settled > 0 ? .3 : 1.6;
     for (let i = 1; i <= 5; i++) {
-      ctx.lineTo(-p.len - i * 1.8, Math.sin(time * 28 + p.phase + i * 1.3) * 1.6);
+      ctx.lineTo(-p.len - i * 1.8, Math.sin(time * 28 + p.phase + i * 1.3) * wag);
     }
     ctx.stroke();
     ctx.restore();
@@ -412,6 +496,7 @@ export function createPhysicsParticles() {
       if (p.kind === 'puff') { if (matter) drawPuff(ctx, p); }
       else if (p.kind === 'crumb') { if (matter) drawCrumb(ctx, p); }
       else if (p.kind === 'fragment') { if (matter) drawFragment(ctx, p); }
+      else if (p.kind === 'shard') { if (matter) drawShard(ctx, p); }
       else if (p.kind === 'cell') { if (matter) drawCell(ctx, p, time); }
       else if (p.kind === 'drop') { if (p.lit ? matter : light) drawDrop(ctx, p); }
       else if (p.kind === 'spore') { if (light) drawSpore(ctx, p, time); }
@@ -424,7 +509,7 @@ export function createPhysicsParticles() {
 
   return {
     setLevel, update, render, clear,
-    crumbs, fragments, splash, lateDrops, spores, swarm, puff,
+    crumbs, fragments, splash, lateDrops, spores, swarm, puff, drip, shards,
     get count() { return items.length; },
     get items() { return items; },
     get rings() { return rings; },
