@@ -92,6 +92,10 @@ export function createGiantWormEvent({
   let held = 0;
   let grainTimer = 0;
   let breathe = 0;
+  // pulsos do tremor durante a passagem: proximo instante e amplitude sorteados
+  let nextPulseAt = 0;
+  let pulseAmp = 1;
+  let pulseLen = 1.6;
 
   function publish(patch) {
     state.giantWorm = { ...(state.giantWorm || {}), ...patch };
@@ -147,6 +151,7 @@ export function createGiantWormEvent({
       vibrate([180, 90, 180, 90, 260]);
     } else if (stage === 'passage') {
       publish({ seen: true, musicOn: true, startCameraX: state.cameraX || 0 });
+      nextPulseAt = breathe + 3;
       sustainLoops(0);
       const memo = plan?.memo || readMemo(storage);
       writeMemo(storage, { lastPhase: Number(state.campaign?.phase) || 0, count: (memo.count || 0) + 1 });
@@ -195,38 +200,30 @@ export function createGiantWormEvent({
     publish({ vibrated: true });
   }
 
-  // Graos se soltando do teto/fundo dos torroes visiveis (particulas comuns do
-  // nivel, com gravidade). Poucas por segundo: desempenho e requisito.
-  function dropGrains(dt, rate) {
+  // Terra se soltando EM CIMA das plataformas visiveis (os torroes da queda
+  // alta do Miguelito, via physics-vfx-director 'tremor'). `rate` = eventos/s.
+  // Tambem alimenta `level.particles` com uns graos miudos (visivel nos dois
+  // renderizadores mesmo sem o diretor de VFX).
+  function dropGrains(dt, rate, power = .6) {
     grainTimer += dt * rate;
     if (grainTimer < 1) return;
     grainTimer -= 1;
-    const particles = level?.particles;
-    if (!particles) return;
     const camX = state.cameraX || 0;
     const camY = state.cameraY || 0;
     const vw = Number(state.visibleWorldWidth) || 1280;
     const vh = Number(state.visibleWorldHeight) || 720;
-    // Torroes de solo e, na falta deles na tela, a parte de baixo das raizes:
-    // a terra presa embaixo se solta com o tremor.
-    const inView = (level.platforms || []).filter(p => (
-      p.w >= 60 && p.x + p.w > camX && p.x < camX + vw && p.y + p.h > camY - 40 && p.y < camY + vh
+    const inView = (level?.platforms || []).filter(p => (
+      p.w >= 60 && p.x + p.w > camX && p.x < camX + vw && p.y > camY - 20 && p.y < camY + vh
     ));
-    const soils = inView.filter(p => p.type === 'soil');
-    const pool = soils.length ? soils : inView;
-    if (!pool.length) return;
-    const p = pool[Math.floor(Math.random() * pool.length)];
-    const count = 1 + Math.floor(Math.random() * 2);
-    for (let i = 0; i < count; i++) {
+    if (!inView.length) return;
+    const p = inView[Math.floor(Math.random() * inView.length)];
+    const x = p.x + 10 + Math.random() * Math.max(1, p.w - 20);
+    entities?.event?.('tremor', x, p.y, { power });
+    const particles = level?.particles;
+    if (particles) {
       particles.push({
-        x: p.x + 6 + Math.random() * Math.max(1, p.w - 12),
-        y: p.y + p.h - 1,
-        vx: (Math.random() - .5) * 14,
-        vy: 10 + Math.random() * 30,
-        r: .8 + Math.random() * 1.3,
-        color: Math.random() < .5 ? 'rgba(150,118,84,.9)' : 'rgba(112,86,60,.9)',
-        life: .5 + Math.random() * .5,
-        max: 1,
+        x, y: p.y - 1, vx: (Math.random() - .5) * 40, vy: -(20 + Math.random() * 50),
+        r: .8 + Math.random() * 1.2, color: 'rgba(120,90,60,.9)', life: .5 + Math.random() * .4, max: .9,
       });
     }
   }
@@ -272,17 +269,24 @@ export function createGiantWormEvent({
     } else if (gw.stage === 'tremor') {
       // forte na chegada: cresce ao longo do tremor
       state.shake = Math.max(state.shake || 0, .09 + .06 * k);
-      dropGrains(step, 10);
+      dropGrains(step, 10, .5 + .5 * k);
       lookToward(-gw.dir); // ela entra pelo lado oposto ao sentido em que anda
       if (t >= gw.stageDuration) enter('passage');
     } else if (gw.stage === 'passage') {
       breathe += step;
-      // tremor em PULSOS enquanto ela esta ali (periodo ~8 s, pico ~1,5 s),
-      // em vez de um tremor continuo; graos e volume dos loops seguem o pulso
-      const pulse = Math.pow(Math.max(0, Math.sin(breathe * .78)), 8);
-      state.shake = Math.max(state.shake || 0, .055 * pulse);
+      // tremor em PULSOS enquanto ela esta ali, com variacao: a cada 4-10 s um
+      // pulso de 1,2-2,2 s e amplitude 0,5-1 (tao forte quanto a chegada no
+      // maximo); torroes e volume dos loops seguem o pulso
+      if (breathe >= nextPulseAt + pulseLen) {
+        nextPulseAt = breathe + 4 + Math.random() * 6;
+        pulseAmp = .5 + Math.random() * .5;
+        pulseLen = 1.2 + Math.random();
+      }
+      const inPulse = breathe >= nextPulseAt && breathe < nextPulseAt + pulseLen;
+      const pulse = inPulse ? pulseAmp * Math.sin(Math.PI * (breathe - nextPulseAt) / pulseLen) : 0;
+      state.shake = Math.max(state.shake || 0, .13 * pulse);
       sustainLoops(pulse, Math.min(1, t / 12));
-      dropGrains(step, .3 + 6 * pulse);
+      if (pulse > .05) dropGrains(step, 2 + 10 * pulse, pulse);
       const screen = Number(state.visibleWorldWidth) || 1280;
       const headX = gw.speed * t;                                    // avanco da cabeca desde a entrada
       publish({

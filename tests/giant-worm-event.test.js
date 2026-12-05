@@ -36,9 +36,10 @@ function makeState({ phase = 10, score = 0 } = {}) {
 }
 
 function makeEntities() {
-  const calls = { fx: [], loops: [], stops: [] };
+  const calls = { fx: [], loops: [], stops: [], events: [] };
   return {
     calls,
+    event: (kind, x, y, data) => calls.events.push({ kind, x, y, data }),
     interactionFx: (id, options) => { calls.fx.push({ id, ...options }); return 'played'; },
     audio: {
       startLoop: (key, track, options) => { calls.loops.push({ key, track, ...options }); return true; },
@@ -88,8 +89,9 @@ test('estagios: pressagio -> tremor -> passagem -> rastro -> fim, com as pistas 
   state.shake = 0;
   run(event, state, 1);
   assert.ok(state.shake >= .09 && state.shake < .16, `tremor forte na chegada (${state.shake})`);
-  assert.ok(state.level.particles.length > 0, 'graos caem dos torroes');
-  assert.ok(state.level.particles.every(p => p.y >= 500 + 120 - 2), 'graos nascem na base do torrao (ha torrao na tela)');
+  assert.ok(state.level.particles.length > 0, 'graos se soltam das plataformas');
+  assert.ok(state.level.particles.every(p => p.y <= 500 && p.y >= 480 - 2), 'graos nascem EM CIMA das plataformas visiveis');
+  assert.ok(entities.calls.events.some(e => e.kind === 'tremor' && Number.isFinite(e.x)), 'torroes da queda alta via physics-vfx (evento tremor)');
   assert.equal(state.player.facing, -state.giantWorm.dir, 'Miguelito parado olha para onde ela vem');
   run(event, state, GIANT_WORM.tremorSeconds);
   assert.equal(state.giantWorm.stage, 'passage');
