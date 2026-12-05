@@ -160,7 +160,8 @@ export function createGiantWorm({ shared, follow = .5, dim = .42, desat = .5, li
       const dx = material.uniforms.uCamDelta.value.x * follow;
       const out = [];
       const [hx, hy] = headAt(run, t);
-      out.push({ x: hx + dx + run.dir * run.width * 2.2, y: hy, w: run.width * .9 });
+      // tres pontos a frente da cabeca: o desvio comeca bem antes do contato
+      for (const ahead of [1.6, 3.2, 4.8]) out.push({ x: hx + dx + run.dir * run.width * ahead, y: hy, w: run.width * (1 - ahead * .12) });
       for (let i = 0; i <= count; i++) {
         const u = i / count;
         const s = u * run.length;

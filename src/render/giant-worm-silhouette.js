@@ -17,10 +17,20 @@
 const TAU = Math.PI * 2;
 const SEGMENTS = 96;
 
+// `?minhocaAlpha=0.6` na URL ajusta a opacidade no jogo (calibracao).
+function alphaFromUrl() {
+  try {
+    const raw = globalThis.location?.search ? new URLSearchParams(globalThis.location.search).get('minhocaAlpha') : null;
+    const value = raw == null ? NaN : Number(raw);
+    return Number.isFinite(value) ? Math.min(1, Math.max(.05, value)) : null;
+  } catch { return null; }
+}
+
 export const GIANT_WORM_2D = Object.freeze({
-  alpha: .34,              // transparencia da silhueta inteira
+  alpha: alphaFromUrl() ?? .55,   // opacidade da silhueta inteira
   color: 'rgb(226,196,188)',   // rosa-bege pastel
   clitellum: 'rgb(238,214,206)',
+  belly: 'rgb(196,162,156)',
   edge: 'rgba(120,84,80,.35)', // contorno fino: e ele que faz a forma ler
   castColor: 'rgba(214,190,170,.55)',
   parallax: .055,          // igual ao fundo profundo
@@ -115,7 +125,15 @@ export function createGiantWormSilhouette({ createCanvas = null } = {}) {
       w.closePath();
     };
     body();
-    w.fillStyle = GIANT_WORM_2D.color;
+    // corpo: um pouco mais escuro no ventre, mais claro no dorso — e esse
+    // gradiente que faz ler como corpo translucido, e nao como recorte chapado
+    const yTop = Math.min(...top.map(p => p[1]));
+    const yBottom = Math.max(...bottom.map(p => p[1]));
+    const shade = w.createLinearGradient(0, yTop, 0, yBottom);
+    shade.addColorStop(0, GIANT_WORM_2D.clitellum);
+    shade.addColorStop(.45, GIANT_WORM_2D.color);
+    shade.addColorStop(1, GIANT_WORM_2D.belly);
+    w.fillStyle = shade;
     w.fill();
     // clitelo: faixa um pouco mais clara
     if (clitStart >= 0 && clitEnd > clitStart) {
