@@ -315,12 +315,46 @@ export function createPlankton({ shared, count = 110, seed = 11 }) {
 
   let time = 0;
   const ease = u => u < .5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2;
+  // Repulsores (minhoca gigante): pontos {x, y, w} no plano do jogo (z = 0),
+  // mundo com y para baixo. Cada organismo os ve projetados no seu plano de
+  // profundidade e foge do mais proximo: vira as costas e acelera; longe
+  // deles volta ao nado normal. Nada some — e isso que distingue o 2,5D da
+  // camada unica do 2D, que so pode desaparecer.
+  let repulsors = [];
+  const FLEE_REACH = 260;     // alem da meia-largura do corpo, no plano dele
+  const FLEE_SPEED = 170;     // px/s no auge
+  function setRepulsors(list) { repulsors = Array.isArray(list) ? list : []; }
+
+  function flee(o, dt, cx, cy, dist) {
+    if (!repulsors.length) { o.flee = Math.max(0, (o.flee || 0) - dt * .8); return; }
+    const k = (dist - o.z) / dist;          // escala do plano do organismo
+    let best = null, bestD = Infinity;
+    for (const r of repulsors) {
+      const rx = cx + (r.x - cx) * k, ry = cy + (r.y - cy) * k;
+      const ddx = o.x - rx, ddy = o.y - ry;
+      const d = Math.hypot(ddx, ddy) - (r.w * .5 + FLEE_REACH) * k;
+      if (d < bestD) { bestD = d; best = { ddx, ddy, d, reach: (r.w * .5 + FLEE_REACH) * k }; }
+    }
+    if (!best || best.d > 0) { o.flee = Math.max(0, (o.flee || 0) - dt * .8); return; }
+    const urgency = Math.min(1, -best.d / best.reach);   // 1 encostado, 0 na borda
+    const len = Math.hypot(best.ddx, best.ddy) || 1;
+    const nx = best.ddx / len, ny = best.ddy / len;
+    o.flee = Math.min(1, Math.max(o.flee || 0, urgency));
+    const push = FLEE_SPEED * (.35 + .65 * urgency) * (o.type === 3 || o.type === 4 ? .45 : 1);
+    o.x += nx * push * dt; o.y += ny * push * dt;
+    // vira as costas para ela (ciliados, bastonetes, euglenas, nematoides)
+    const away = Math.atan2(ny, nx);
+    let diff = away - o.heading;
+    diff = Math.atan2(Math.sin(diff), Math.cos(diff));
+    o.heading += diff * Math.min(1, dt * (2 + 4 * urgency));
+  }
 
   function update(dt, { camX, camY, visW, visH, dist }) {
     time += dt;
     const cx = camX + visW / 2, cy = camY + visH / 2;
     for (let i = 0; i < orgs.length; i++) {
       const o = orgs[i];
+      flee(o, dt, cx, cy, dist);
       // --- profundidade: niveis, mergulhos e aproximacoes
       o.nextDive -= dt;
       if (o.zT >= 1 && o.nextDive <= 0) {
@@ -365,7 +399,7 @@ export function createPlankton({ shared, count = 110, seed = 11 }) {
       if (o.x < cx - hw) o.x += hw * 2; else if (o.x > cx + hw) o.x -= hw * 2;
       if (o.y < cy - hh) o.y += hh * 2; else if (o.y > cy + hh) o.y -= hh * 2;
       pos[i * 3] = o.x; pos[i * 3 + 1] = -o.y; pos[i * 3 + 2] = o.z;
-      dir[i * 2] = -o.heading; dir[i * 2 + 1] = o.speed / 60;
+      dir[i * 2] = -o.heading; dir[i * 2 + 1] = o.speed / 60 * (1 + (o.flee || 0) * 1.5);
     }
     posAttr.needsUpdate = true; dirAttr.needsUpdate = true;
   }
@@ -384,5 +418,5 @@ export function createPlankton({ shared, count = 110, seed = 11 }) {
     return best;
   }
 
-  return { back, front, update, setCamera, setFocus, setDof, setDensity, rising, orgs };
+  return { back, front, update, setCamera, setFocus, setDof, setDensity, setRepulsors, rising, orgs };
 }

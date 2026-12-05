@@ -263,8 +263,6 @@ export function createGiantWormEvent({
     publish({ t });
 
     if (gw.stage === 'omen') {
-      // o fundo esvazia ao longo do pressagio
-      publish({ backgroundFade: Math.min(1, t / 5) });
       if (t >= gw.stageDuration) enter('tremor');
     } else if (gw.stage === 'tremor') {
       // forte na chegada: cresce ao longo do tremor
@@ -293,6 +291,10 @@ export function createGiantWormEvent({
         headProgress: Math.min(1, headX / (screen * 1.4)),            // 1 = cabeca saiu da tela
         bodyProgress: k,                                              // 1 = cauda saiu
         visible: 1,
+        // a camada de organismos do 2D some QUANDO ela entra (nos primeiros
+        // segundos da passagem), nao no pressagio; no 2,5D o plancton nao
+        // usa isto — ele desvia e foge do corpo
+        backgroundFade: Math.min(1, t / 3),
       });
       if (t >= gw.stageDuration) enter('trail');
     } else if (gw.stage === 'trail') {

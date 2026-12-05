@@ -1698,11 +1698,14 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
     worm.setPixelSize(visH / GH);
     worm.setCamDelta(camDX * WORM_FOLLOW_X, camDY * WORM_FOLLOW_Y);
     const gw = state.giantWorm;
-    if (gw && gw.stage === 'passage' && !worm.active && wormEventSeed !== gw.seed && gw.t < 5) {
+    if (gw && gw.stage === 'passage' && !worm.active && wormEventSeed !== gw.seed) {
+      // Pode entrar no MEIO da passagem (2,5D ligado depois que ela ja
+      // apareceu): a corrida comeca `gw.t` segundos no passado, de modo que
+      // a cabeca ja esteja onde o evento diz que ela esta.
       const dir = gw.dir || 1;
       const wx = cx - dir * (visW * .75);
       const wy = -cy + (gw.yFrac || 0) * visH;
-      worm.start({ x0: wx - camDX * WORM_FOLLOW_X, y0: wy + camDY * WORM_FOLLOW_Y, dir, length: gw.length, width: gw.width, speed: gw.speed, seed: gw.seed || growthSeed, time });
+      worm.start({ x0: wx - camDX * WORM_FOLLOW_X, y0: wy + camDY * WORM_FOLLOW_Y, dir, length: gw.length, width: gw.width, speed: gw.speed, seed: gw.seed || growthSeed, time: time - (Number(gw.t) || 0) });
       wormEventSeed = gw.seed;
     }
     if (gw && gw.stage !== 'passage' && worm.active && wormEventSeed === gw.seed && gw.stage !== 'trail') worm.stop();
@@ -1725,9 +1728,10 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
       plankton.update(dtReal, { camX, camY, visW, visH, dist });
       plankton.setCamera(camera, GH);
       plankton.setDof(settings.dof ? tuning.dof : 0);
-      // pressagio da minhoca: o plancton some (o aquario esvazia) e volta no rastro
-      const wormFade = Math.max(0, Math.min(1, Number(state.giantWorm?.backgroundFade) || 0));
-      plankton.setDensity(tuning.plankton * (1 - wormFade));
+      // minhoca: aqui ninguem some — o plancton DESVIA e FOGE do corpo dela
+      // (o desaparecimento e so da camada unica do 2D)
+      plankton.setDensity(tuning.plankton);
+      plankton.setRepulsors(worm.active ? worm.samples() : []);
       plankton.setFocus(0);
     }
 

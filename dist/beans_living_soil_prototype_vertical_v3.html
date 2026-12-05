@@ -1164,7 +1164,7 @@ html.tutorial-open .phase-lab-toggle, html.tutorial-open .phase-lab { display: n
   </div>
 
   <script>
-window.__BEANS_BUILD__ = {"commit":"3773f64","subject":"Minhoca: torrões do tremor só pousam na plataforma de origem; música tro","builtAt":"2026-12-05 10:27"};
+window.__BEANS_BUILD__ = {"commit":"f941279","subject":"Plataformas de segurança fora do nível de vez; torrões do tremor pousava","builtAt":"2026-12-05 11:09"};
 (() => {
 'use strict';
 const __modules = {
@@ -29403,8 +29403,6 @@ function createGiantWormEvent({
     publish({ t });
 
     if (gw.stage === 'omen') {
-      // o fundo esvazia ao longo do pressagio
-      publish({ backgroundFade: Math.min(1, t / 5) });
       if (t >= gw.stageDuration) enter('tremor');
     } else if (gw.stage === 'tremor') {
       // forte na chegada: cresce ao longo do tremor
@@ -29433,6 +29431,10 @@ function createGiantWormEvent({
         headProgress: Math.min(1, headX / (screen * 1.4)),            // 1 = cabeca saiu da tela
         bodyProgress: k,                                              // 1 = cauda saiu
         visible: 1,
+        // a camada de organismos do 2D some QUANDO ela entra (nos primeiros
+        // segundos da passagem), nao no pressagio; no 2,5D o plancton nao
+        // usa isto — ele desvia e foge do corpo
+        backgroundFade: Math.min(1, t / 3),
       });
       if (t >= gw.stageDuration) enter('trail');
     } else if (gw.stage === 'trail') {
@@ -52022,13 +52024,12 @@ Object.assign(__exports, { BIOLOGICAL_PARALLAX_KEY, RHIZOSPHERE_PARALLAX_FACTORS
 // ==================================================
 //
 // No 2,5D a minhoca e um corpo na GPU (experimental/2_5d/gl/giant-worm.js).
-// Na 2D ela e esta silhueta leitosa na camada mais profunda do paralaxe:
-// cor pastel, bem transparente, peristalse so de espessura (como a aprovada
-// no 2,5D), nada de desfoque por `shadowBlur`/`filter` — o corpo e um disco
-// macio pre-renderizado UMA vez, carimbado ao longo da curva num canvas de
-// trabalho, e esse canvas entra na cena com um unico `globalAlpha`. Custo:
-// ~70 drawImage pequenos + 1 drawImage de tela por quadro, so enquanto ela
-// esta visivel.
+// Na 2D ela e esta silhueta pastel na camada mais profunda do paralaxe: um
+// UNICO poligono (borda superior e inferior do corpo ao longo da curva), cor
+// chapada, borda nitida, tudo com um so `globalAlpha` — nada de desfoque. A
+// 1ª versao carimbava discos macios e lia como nevoa: nao se identificava
+// nada. Peristalse so de espessura (como a aprovada no 2,5D), clitelo um
+// pouco mais claro e mais largo, prostomio e cauda em calota.
 //
 // Quem diz onde ela esta e `state.giantWorm` (giant-worm-event.js): sentido,
 // velocidade, comprimento, largura, tempo de passagem e a camera no instante
@@ -52036,51 +52037,42 @@ Object.assign(__exports, { BIOLOGICAL_PARALLAX_KEY, RHIZOSPHERE_PARALLAX_FACTORS
 // tela devagar; a camada tem paralaxe profundo (0,055), entao mover a camera
 // quase nao a move.
 const TAU = Math.PI * 2;
-const SEGMENTS = 72;
-const DISC = 64;
+const SEGMENTS = 96;
 
 const GIANT_WORM_2D = Object.freeze({
-  alpha: .17,              // transparencia da silhueta inteira
-  color: '232,204,196',    // rosa-bege pastel
-  clitellum: '236,186,178',
+  alpha: .34,              // transparencia da silhueta inteira
+  color: 'rgb(226,196,188)',   // rosa-bege pastel
+  clitellum: 'rgb(238,214,206)',
+  edge: 'rgba(120,84,80,.35)', // contorno fino: e ele que faz a forma ler
   castColor: 'rgba(214,190,170,.55)',
   parallax: .055,          // igual ao fundo profundo
+  // faixa vertical da cabeca (fracao da altura da tela): quarto inferior,
+  // mas com folga para o corpo inteiro caber na tela
+  band: Object.freeze([.74, .90]),
 });
 
-function softDisc(createCanvas, rgb) {
-  const canvas = createCanvas?.();
-  if (!canvas) return null;
-  canvas.width = DISC;
-  canvas.height = DISC;
-  const ctx = canvas.getContext?.('2d');
-  if (!ctx) return null;
-  const g = ctx.createRadialGradient(DISC / 2, DISC / 2, 0, DISC / 2, DISC / 2, DISC / 2);
-  g.addColorStop(0, `rgba(${rgb},1)`);
-  g.addColorStop(.55, `rgba(${rgb},.85)`);
-  g.addColorStop(1, `rgba(${rgb},0)`);
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, DISC, DISC);
-  return canvas;
-}
-
 function createGiantWormSilhouette({ createCanvas = null } = {}) {
-  let disc = null;
-  let discClitellum = null;
   let work = null;
+  let pad = 0;
 
-  function ensure(width, height) {
-    if (!disc) disc = softDisc(createCanvas, GIANT_WORM_2D.color);
-    if (!discClitellum) discClitellum = softDisc(createCanvas, GIANT_WORM_2D.clitellum);
+  // Canvas de trabalho com MARGEM vertical: o corpo ondula e a cauda pode
+  // descer abaixo da faixa; sem margem o canvas cortava o corpo numa linha
+  // reta (foi o "corte" visto na 2D).
+  function ensure(width, height, margin) {
     if (!work) {
       const canvas = createCanvas?.();
       const ctx = canvas?.getContext?.('2d');
       work = ctx ? { canvas, ctx } : null;
     }
-    if (work && (work.canvas.width !== width || work.canvas.height !== height)) {
-      work.canvas.width = width;
-      work.canvas.height = height;
+    if (!work) return false;
+    pad = Math.ceil(margin);
+    const w = Math.ceil(width);
+    const h = Math.ceil(height) + pad * 2;
+    if (work.canvas.width !== w || work.canvas.height !== h) {
+      work.canvas.width = w;
+      work.canvas.height = h;
     }
-    return Boolean(disc && work);
+    return true;
   }
 
   // Posicao da cabeca na tela: entra pela borda oposta ao sentido e anda
@@ -52090,38 +52082,91 @@ function createGiantWormSilhouette({ createCanvas = null } = {}) {
     return start + gw.dir * gw.speed * gw.t - (cameraX - (gw.startCameraX || 0)) * GIANT_WORM_2D.parallax;
   }
 
+  // Calota nas pontas (como o corpo GL): q = fracao percorrida da ponta
+  function cap(k, span, pow) {
+    const q = Math.min(1, k / span);
+    return Math.pow(Math.sqrt(Math.max(0, 1 - (1 - q) * (1 - q))), pow);
+  }
+
   function draw(ctx, gw, { viewportWidth, viewportHeight, cameraX = 0, time = 0 } = {}) {
-    if (!gw || gw.stage !== 'passage' || !ensure(Math.ceil(viewportWidth), Math.ceil(viewportHeight))) return false;
-    const hx = headX(gw, viewportWidth, cameraX);
-    // No quarto inferior da tela: e a camada mais funda, e e onde o fundo
-    // aparece mesmo com a camera na superficie (o terreno cobre o meio).
-    const baseY = viewportHeight * (.82 + (gw.yFrac || 0) * .3);
+    if (!gw || gw.stage !== 'passage') return false;
     const length = gw.length || 3600;
-    const width = (gw.width || 170) * .55;      // mais fina que a GL: e silhueta, nao corpo
-    const step = length / SEGMENTS;
+    const half = ((gw.width || 170) * .6) / 2;  // raio maximo: um pouco mais fina que a GL
+    if (!ensure(viewportWidth, viewportHeight, half * 2.5 + 40)) return false;
+    const hx = headX(gw, viewportWidth, cameraX);
+    const [b0, b1] = GIANT_WORM_2D.band;
+    const baseY = viewportHeight * (b0 + (gw.yFrac || 0) * (b1 - b0));
+    const top = [];
+    const bottom = [];
+    const ringAt = [];
     const w = work.ctx;
-    w.setTransform(1, 0, 0, 1, 0, 0);
-    w.clearRect(0, 0, work.canvas.width, work.canvas.height);
-    let drew = false;
+    w.setTransform(1, 0, 0, 1, 0, pad);
+    w.clearRect(0, -pad, work.canvas.width, work.canvas.height);
+    let clitStart = -1;
+    let clitEnd = -1;
+    let lastRing = -1;
     for (let i = 0; i <= SEGMENTS; i++) {
-      const s = i * step;                        // distancia atras da cabeca
-      const u = s / length;                      // 0 cabeca .. 1 cauda
+      // espacamento cosseno: pontos densos nas pontas, para as calotas
+      // sairem redondas (com espacamento uniforme a cabeca saia em bico)
+      const u = (1 - Math.cos(Math.PI * i / SEGMENTS)) / 2;   // 0 cabeca .. 1 cauda
+      const s = u * length;                                    // distancia atras da cabeca
       const x = hx - gw.dir * s;
-      if (x < -width * 2 || x > viewportWidth + width * 2) continue;
       // ondulacao lenta do corpo + peristalse so de espessura (nunca gira)
       const y = baseY + Math.sin(s * .0035 - time * .45 * gw.dir) * 22 + Math.sin(s * .011 + time * .2) * 6;
-      const taper = u < .12 ? .78 + u / .12 * .22 : 1 - .32 * Math.pow(Math.max(0, (u - .3) / .7), 1.4);
-      const peristalsis = 1 + .11 * Math.sin(s * .02 - time * 2.1);
-      const clitellum = Math.exp(-Math.pow((u - .3) / .05, 2));
-      const r = width * taper * peristalsis * (1 + .16 * clitellum);
-      const sprite = clitellum > .4 ? discClitellum : disc;
-      w.drawImage(sprite, x - r, y - r, r * 2, r * 2);
-      drew = true;
+      const head = cap(u, .05, 1);
+      const tail = cap(1 - u, .1, .8);
+      const belly = 1 - .22 * Math.pow(Math.max(0, (u - .3) / .7), 1.5);
+      const clitellum = Math.exp(-Math.pow((u - .3) / .04, 2));
+      const peristalsis = 1 + .12 * Math.sin(s * .02 - time * 2.1);
+      const r = Math.max(.5, half * head * tail * belly * peristalsis * (1 + .2 * clitellum));
+      top.push([x, y - r - half * .1 * clitellum]);   // sela dorsal do clitelo
+      bottom.push([x, y + r]);
+      if (clitellum > .45) { if (clitStart < 0) clitStart = i; clitEnd = i; }
+      const ring = Math.floor(s / 115);
+      if (ring !== lastRing && u > .04 && u < .95) { ringAt.push(i); lastRing = ring; }
     }
-    if (!drew) return false;
+    const minX = Math.min(top[0][0], top[top.length - 1][0]);
+    const maxX = Math.max(top[0][0], top[top.length - 1][0]);
+    if (maxX < -half * 2 || minX > viewportWidth + half * 2) return false;
+
+    const body = () => {
+      w.beginPath();
+      w.moveTo(top[0][0], top[0][1]);
+      for (let i = 1; i < top.length; i++) w.lineTo(top[i][0], top[i][1]);
+      for (let i = bottom.length - 1; i >= 0; i--) w.lineTo(bottom[i][0], bottom[i][1]);
+      w.closePath();
+    };
+    body();
+    w.fillStyle = GIANT_WORM_2D.color;
+    w.fill();
+    // clitelo: faixa um pouco mais clara
+    if (clitStart >= 0 && clitEnd > clitStart) {
+      w.beginPath();
+      w.moveTo(top[clitStart][0], top[clitStart][1]);
+      for (let i = clitStart + 1; i <= clitEnd; i++) w.lineTo(top[i][0], top[i][1]);
+      for (let i = clitEnd; i >= clitStart; i--) w.lineTo(bottom[i][0], bottom[i][1]);
+      w.closePath();
+      w.fillStyle = GIANT_WORM_2D.clitellum;
+      w.fill();
+    }
+    // aneis: tracinhos transversais discretos, no ritmo da peristalse
+    w.strokeStyle = GIANT_WORM_2D.edge;
+    w.lineWidth = 1;
+    w.beginPath();
+    for (const i of ringAt) {
+      const tx = top[i][0]; const ty = top[i][1]; const by = bottom[i][1];
+      const inset = (by - ty) * .18;
+      w.moveTo(tx, ty + inset);
+      w.lineTo(tx, by - inset);
+    }
+    w.stroke();
+    body();
+    w.lineWidth = 1.5;
+    w.stroke();
+
     ctx.save();
     ctx.globalAlpha = GIANT_WORM_2D.alpha;
-    ctx.drawImage(work.canvas, 0, 0);
+    ctx.drawImage(work.canvas, 0, -pad);
     ctx.restore();
     return true;
   }
@@ -52137,7 +52182,7 @@ function createGiantWormSilhouette({ createCanvas = null } = {}) {
     ctx.fillStyle = GIANT_WORM_2D.castColor;
     for (const cast of gw.casts) {
       const x = cast.xFrac * viewportWidth - shift;
-      const y = viewportHeight * (.82 + cast.yFrac * .3);
+      const y = viewportHeight * (GIANT_WORM_2D.band[0] + cast.yFrac * (GIANT_WORM_2D.band[1] - GIANT_WORM_2D.band[0]));
       const twinkle = .7 + .3 * Math.sin(time * 1.3 + cast.phase);
       ctx.globalAlpha = fade * twinkle;
       ctx.beginPath();

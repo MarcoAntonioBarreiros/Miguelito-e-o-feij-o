@@ -81,7 +81,7 @@ test('estagios: pressagio -> tremor -> passagem -> rastro -> fim, com as pistas 
   assert.equal(state.giantWorm.stage, 'omen');
   assert.deepEqual(entities.calls.fx.map(c => c.id), ['giantWormRumble'], 'sub-grave do pressagio toca uma vez, inteiro');
   run(event, state, 6);
-  assert.ok(state.giantWorm.backgroundFade >= .99, 'o fundo esvazia durante o pressagio');
+  assert.equal(state.giantWorm.backgroundFade, 0, 'no pressagio a camada de organismos do 2D ainda esta la');
   run(event, state, GIANT_WORM.omenSeconds - 6 + .1);
   assert.equal(state.giantWorm.stage, 'tremor');
   assert.deepEqual(entities.calls.fx.map(c => c.id), ['giantWormRumble', 'giantWormSoilBurst']);
@@ -104,6 +104,7 @@ test('estagios: pressagio -> tremor -> passagem -> rastro -> fim, com as pistas 
   const loopCallsBefore = entities.calls.loops.length;
   run(event, state, duration / 2);
   assert.ok(state.giantWorm.headProgress > 0 && state.giantWorm.visible === 1);
+  assert.ok(state.giantWorm.backgroundFade >= .99, 'a camada do 2D some quando ela entra, nao antes');
   // contrato dos loops biologicos: sustentados a cada quadro, senao somem em 0,6 s
   assert.ok(entities.calls.loops.length - loopCallsBefore > duration / 2 / .05 * 1.9, 'loops sustentados a cada quadro durante a passagem');
   run(event, state, duration / 2 + .2);

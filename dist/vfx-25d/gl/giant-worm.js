@@ -149,6 +149,26 @@ export function createGiantWorm({ shared, follow = .5, dim = .42, desat = .5, li
     stop() { worm.active = false; worm.run = null; mesh.visible = false; },
     update, setPixelSize(px) { material.uniforms.uPx.value = px; },
     setCamDelta(dx, dy) { material.uniforms.uCamDelta.value.set(dx, dy); },
+    // Amostras do eixo do corpo na posicao EXIBIDA (camada + deslocamento de
+    // camera que o shader aplica), em coordenadas do mundo com y para baixo
+    // — e o que o plancton usa para desviar e fugir dela. Inclui um ponto a
+    // frente da cabeca, para o desvio comecar antes do contato.
+    samples(count = 14) {
+      const run = worm.run;
+      if (!run || !worm.active) return [];
+      const t = lastTime - run.t0;
+      const dx = material.uniforms.uCamDelta.value.x * follow;
+      const out = [];
+      const [hx, hy] = headAt(run, t);
+      out.push({ x: hx + dx + run.dir * run.width * 2.2, y: hy, w: run.width * .9 });
+      for (let i = 0; i <= count; i++) {
+        const u = i / count;
+        const s = u * run.length;
+        const [x, y] = headAt(run, t - s / run.speed);
+        out.push({ x: x + dx, y, w: run.width * profile(u, run.clitellum) });
+      }
+      return out;
+    },
     dispose() { geometry.dispose(); material.dispose(); },
   };
 
@@ -195,7 +215,9 @@ export function createGiantWorm({ shared, follow = .5, dim = .42, desat = .5, li
   // realce de cor do shader
   function saddleAt(u, clit) { return Math.exp(-Math.pow((u - clit) / .036, 2)); }
 
+  let lastTime = 0;
   function update(dt, time) {
+    lastTime = time;
     const run = worm.run;
     if (!run) return;
     const t = time - run.t0;
