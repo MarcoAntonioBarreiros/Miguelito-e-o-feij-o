@@ -1944,14 +1944,7 @@ prepareLevel();
 initGame({ announce: true });
 if (phaseLab.enabled) phaseLab.mount({ onRestart: startNewCampaign });
 
-const recoveryToggleButton = document.querySelector('[data-mobile-action="toggle-recovery"]');
 const parallaxToggleButton = document.querySelector('[data-mobile-action="toggle-parallax"]');
-function toggleRecoveryPlatforms() {
-  const disabled = !sim.state.recoveryPlatformsDisabled;
-  sim.state.recoveryPlatformsDisabled = disabled;
-  recoveryToggleButton?.setAttribute('aria-pressed', String(disabled));
-  narrate(sim.state, disabled ? 'system.recovery-off' : 'system.recovery-on');
-}
 // Botao de som: um unico listener, chamando a mesma API da tecla M.
 const soundToggleButton = document.querySelector('[data-mobile-action="toggle-sound"]');
 soundToggleButton?.addEventListener('click', event => {
@@ -1967,12 +1960,6 @@ soundToggleButton?.addEventListener('pointerdown', event => event.stopPropagatio
 soundToggleButton?.addEventListener('touchstart', event => event.stopPropagation(), { passive: true });
 // Reflete o estado persistido antes de qualquer interacao.
 updateSoundButton();
-
-recoveryToggleButton?.addEventListener('click', event => {
-  event.preventDefault();
-  toggleRecoveryPlatforms();
-  recoveryToggleButton.blur();
-});
 
 function toggleBiologicalParallax() {
   if (!renderer?.parallaxBackground || sim.state.gameState !== 'play') return;
@@ -2085,7 +2072,6 @@ window.addEventListener('keydown', event => {
 
   keys[event.code] = true;
   if (event.code === 'KeyR' && !event.repeat) requestCampaignRestart();
-  if (event.code === 'KeyT' && !event.repeat) toggleRecoveryPlatforms();
   if (event.code === 'KeyM' && !event.repeat) toggleGameAudio();
   if (event.code === 'KeyL' && !event.repeat && !render25DActive) toggleLighting();
   if (event.code === 'KeyG' && !event.repeat) setVfx(!render25DActive);

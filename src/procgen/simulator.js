@@ -104,20 +104,12 @@ export function createSimulator({
     cameraX: 0,
     shake: 0,
     respawnTimer: 0,
-    // Plataformas de recuperação desligadas DE VEZ: as plataforminhas
-    // decorativas no fundo dos vãos não aparecem nem sustentam. O jogador pediu
-    // para tirá-las; a tecla T ainda permite religá-las para depuração.
-    //
-    // Não existe exceção: toda plataforma com `recovery === true` fica inativa,
-    // inclusive um eventual `safetyStep` residual. O pipeline de campanha não
-    // cria mais nenhum, e as travessias intencionais das fases 1–4 são
-    // resolvidas pelas próprias mecânicas (conclusão do bloco autoral, FBN na
-    // raiz nitrogenada, ponte micorrízica, raiz lateral de Azospirillum).
-    //
-    // Uma recovery promovida por uma mecânica recebe `recovery = false` e volta
-    // a ser desenhada e sólida — é assim que o hospedeiro da escada de
-    // Azospirillum continua funcionando.
-    recoveryPlatformsDisabled: true,
+    // Plataformas de recuperação ("de segurança") não existem mais no nível:
+    // desde 5/12/2026 o gerador as sorteia (para a seed não mudar) mas as
+    // guarda em `level.recoveryCandidates`, fora de `level.platforms`. Não há
+    // mais toggle (tecla T) — elas nunca aparecem nem sustentam. Uma recovery
+    // promovida por uma mecânica recebe `recovery = false` e só então entra no
+    // nível, sólida e visível (hospedeiro da escada de Azospirillum).
   };
 
   const input = {

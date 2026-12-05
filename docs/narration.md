@@ -18,7 +18,7 @@ Toda mensagem pertence a uma classe (`kind`):
 | Ciência | `science` | 1× por campanha | não | Liga o que se vê ao conceito. Sempre tem `cardId` (◈ abre o cartão). |
 | Instrução | `hint` | 1× por fase | não | Só quando a ação falha ou o jogador trava. |
 | Perigo | `danger` | 1× por fase (ou `always`) | **sim** | Ameaça imediata. |
-| Sistema | `system` | sempre | não | Som, paralaxe, plataformas de segurança, erro, placar da fase. |
+| Sistema | `system` | sempre | não | Som, paralaxe, erro, placar da fase. |
 | Estado | — | — | — | **Nunca vira toast.** Fica no ícone, medidor ou visual que já existe. |
 
 Escopos:

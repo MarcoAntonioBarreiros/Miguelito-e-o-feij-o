@@ -433,8 +433,8 @@ test('nenhum desafio temático recebe plataforma substituta', { timeout: 240000 
       // Fase 3: nenhum bloco dentro do corredor obrigatório de Azospirillum.
       const desafio = level.azospirillumChallenge;
       if (desafio) {
-        // Só bloco ATIVO conta: com `recoveryPlatformsDisabled` toda recovery
-        // é invisível e não sólida, então ela não neutraliza desafio nenhum.
+        // Só bloco ATIVO conta: recovery nunca é sólida (e desde 5/12/2026 nem
+        // entra em `level.platforms`), então ela não neutraliza desafio nenhum.
         // O que não pode existir é safetyStep ou plataforma comum de apoio.
         const intrusos = (level.platforms || []).filter(p => (
           (p.safetyStep || (!p.recovery && p.nitrogenRootCollider !== true && p.soilBlock === true))
@@ -484,10 +484,10 @@ test('insertDebugSafetySteps só age quando chamada explicitamente', () => {
 });
 
 // ---------------------------------------------------------------------------
-// 7. RECOVERY DESLIGADA: invisível, não sólida, sem exceção
+// 7. RECOVERY: invisível, não sólida, sem exceção (não existe mais toggle)
 // ---------------------------------------------------------------------------
 
-test('com recoveryPlatformsDisabled, safetyStep residual não é desenhado nem sólido', async () => {
+test('safetyStep residual (recovery) não é desenhado nem sólido', async () => {
   const { createPlatformVisuals } = await import('../src/render/platform-visuals.js');
   const { isPlatformSolidForPresentation } = await import('../src/procgen/tutorial-presentation.js')
     .then(mod => ({ isPlatformSolidForPresentation: mod.isPlatformSolidForPresentation || mod.default }))
@@ -505,7 +505,7 @@ test('com recoveryPlatformsDisabled, safetyStep residual não é desenhado nem s
   };
 
   const state = {
-    time: 0, cameraX: 0, recoveryPlatformsDisabled: true,
+    time: 0, cameraX: 0,
     player: { x: 420, y: 400, w: 26, h: 34, vy: 200, vx: 0, onGround: false, deaths: 0 },
     level: { platforms: [residual, promovida], hazards: [], exudates: [] },
   };
@@ -535,7 +535,7 @@ test('com recoveryPlatformsDisabled, safetyStep residual não é desenhado nem s
   }
 });
 
-test('a física não sustenta safetyStep quando as recovery estão desligadas', async () => {
+test('a física não sustenta safetyStep residual (recovery)', async () => {
   const { createSimulator } = await import('../src/procgen/simulator.js');
 
   const residual = {
@@ -543,7 +543,7 @@ test('a física não sustenta safetyStep quando as recovery estão desligadas', 
     x: 400, y: 500, w: 200, h: 54, recovery: true, safetyStep: true,
   };
   const sim = createSimulator();
-  assert.equal(sim.state.recoveryPlatformsDisabled, true, 'o toggle nasce ligado');
+  assert.equal('recoveryPlatformsDisabled' in sim.state, false, 'o toggle das recovery não existe mais');
   sim.state.level.platforms = [residual];
   sim.state.level.hazards = [];
   sim.state.player.x = residual.x + 40;

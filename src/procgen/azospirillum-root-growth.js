@@ -61,7 +61,14 @@ function routePlatforms(level) {
 
 function ladderCandidates(level, firstExudate, minimumHostChunk, maximumHostChunk, config) {
   const candidates = [];
-  const platforms = (level.platforms || [])
+  // A primeira demonstracao (fase 3, `knownSkill` falso) usa como hospedeiro
+  // uma raiz de recuperacao — que desde 5/12/2026 nao esta em `level.platforms`,
+  // e sim em `level.recoveryCandidates`. Ela so entra no nivel ao ser promovida
+  // (ver `promoteHostIntoLevel`).
+  const pool = config.knownSkill
+    ? (level.platforms || [])
+    : [...(level.platforms || []), ...(level.recoveryCandidates || [])];
+  const platforms = pool
     .filter(platform => !platform.final && Number.isInteger(platform.logicIndex));
   const mainRoute = routePlatforms(level);
 
@@ -129,6 +136,25 @@ function ladderCandidates(level, firstExudate, minimumHostChunk, maximumHostChun
     if (bestForHost) candidates.push(bestForHost);
   }
   return candidates;
+}
+
+// Raiz de recuperacao promovida a hospedeiro: sai de `recoveryCandidates` e
+// entra em `level.platforms` na posicao que a geracao historica lhe dava (logo
+// antes da plataforma principal do mesmo trecho, a direita dela).
+function promoteHostIntoLevel(level, host) {
+  const candidates = level.recoveryCandidates || [];
+  const at = candidates.indexOf(host);
+  if (at < 0) return;
+  candidates.splice(at, 1);
+  const platforms = level.platforms || (level.platforms = []);
+  if (platforms.includes(host)) return;
+  const index = platforms.findIndex(platform => (
+    Number.isInteger(platform.logicIndex)
+    && (platform.logicIndex > host.logicIndex
+      || (platform.logicIndex === host.logicIndex && platform.x > host.x))
+  ));
+  if (index < 0) platforms.push(host);
+  else platforms.splice(index, 0, host);
 }
 
 function buildSteps(slot, config, ladderId) {
@@ -555,6 +581,7 @@ export function generateAzospirillumRootLadders({
       const originalDestinationX = slot.destination.x;
       slot.host.wasRecoveryRoot = Boolean(slot.host.recovery);
       slot.host.recovery = false;
+      promoteHostIntoLevel(level, slot.host);
       if (slot.recapAccess) slot.host.type = 'root';
       slot.host.azospirillumLadderHost = true;
       slot.host.rootHealth = Number.isFinite(slot.host.rootHealth) ? slot.host.rootHealth : 1;
@@ -1407,9 +1434,9 @@ export function createAzospirillumRootGrowth({ state, entities, inoculants }) {
     if (!player?.onGround) return null;
     const feetY = player.y + player.h;
     for (const platform of state.level.platforms || []) {
-      // Sem excecao para safetyStep: recovery desligada nao sustenta ninguem,
-      // logo nao pode ser lida como o chao onde o jogador esta apoiado.
-      if (platform.recovery && state.recoveryPlatformsDisabled) continue;
+      // Recovery nao sustenta ninguem, logo nao pode ser lida como o chao
+      // onde o jogador esta apoiado.
+      if (platform.recovery) continue;
       const overlap = player.x + player.w > platform.x + 3 && player.x < platform.x + platform.w - 3;
       if (!overlap) continue;
       if (Math.abs(feetY - platform.y) > 8) continue;

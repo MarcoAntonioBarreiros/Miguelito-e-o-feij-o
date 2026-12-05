@@ -13,7 +13,7 @@ function platformUnder(level, cx, feetY, prefer) {
   if (prefer && cx >= prefer.x && cx <= prefer.x + prefer.w) return prefer;
   let best = null;
   for (const p of level.platforms || []) {
-    if (p.recovery && level.recoveryPlatformsDisabled) continue;
+    if (p.recovery) continue;
     if (cx < p.x || cx > p.x + p.w) continue;
     if (p.y < feetY - 6) continue;
     if (!best || p.y < best.y) best = p;

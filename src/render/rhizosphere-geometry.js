@@ -204,7 +204,7 @@ export function createRhizosphereGeometry({ state, painters }) {
     return (state.level?.platforms || []).filter(platform => !(
       platform.mycorrhizaStructure
       || platform.azospirillumStructure
-      || (platform.recovery && state.recoveryPlatformsDisabled)
+      || platform.recovery
     ));
   }
 

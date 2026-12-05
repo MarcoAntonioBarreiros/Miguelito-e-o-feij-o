@@ -1,4 +1,4 @@
-// Menu de pausa: os ajustes (som, luz, paralaxe, plataformas de segurança,
+// Menu de pausa: os ajustes (som, luz, paralaxe,
 // informações técnicas, guia, recomeçar) saíram da tela de jogo e moram aqui.
 // Na tela ficam só pausa, tela cheia e zoom.
 //

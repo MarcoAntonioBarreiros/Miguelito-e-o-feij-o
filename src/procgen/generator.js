@@ -348,18 +348,19 @@ function createSafeFallback(previous, chunk, primitives, rnd, index, band = null
   };
 }
 
-// Plataformas de recuperacao DECORATIVAS: continuam sendo geradas, mas nascem
-// desligadas (invisiveis e nao-solidas) — ver DEFAULT_RECOVERY_PLATFORMS_DISABLED
-// em simulator.js. Eram as plataforminhas soltas na parte de baixo dos vaos
-// (y 535-620) e o jogador pediu para tira-las.
+// Plataformas de recuperacao (as antigas "plataformas de seguranca"): FORA do
+// nivel desde 5/12/2026. Elas continuam sendo SORTEADAS, mas nao entram em
+// `level.platforms` — vao para `level.recoveryCandidates`, que nenhum sistema
+// de jogo (fisica, particulas, luz, sombra, tutorial) enxerga. Eram as
+// plataforminhas soltas na parte de baixo dos vaos (y 535-620); desligadas por
+// flag elas ainda ficavam na lista e as particulas pousavam nelas.
 //
-// Por que nao parar de GERAR: (1) elas consomem numeros do gerador aleatorio, e
-// pular essas chamadas deslocaria a sequencia inteira da seed, mudando toda a
+// Por que nao parar de SORTEAR: (1) elas consomem numeros do gerador aleatorio,
+// e pular essas chamadas deslocaria a sequencia inteira da seed, mudando toda a
 // geometria ja validada; (2) a demonstracao de Azospirillum da fase 3 escolhe
-// justamente uma raiz de recuperacao como hospedeiro — e ao promove-la
-// generateAzospirillumRootLadders faz `host.recovery = false`, entao a raiz da
-// demonstracao volta a ser solida e visivel. Desligar na origem apagaria a
-// demonstracao junto.
+// justamente uma raiz de recuperacao como hospedeiro — generateAzospirillumRootLadders
+// a tira de `recoveryCandidates`, faz `host.recovery = false` e so entao a
+// insere em `level.platforms`, solida e visivel.
 function createRecoveryRoots(previous, next, chunk, rnd, index) {
   const previousEnd = previous.x + previous.w;
   const gap = next.x - previousEnd;
@@ -1106,7 +1107,10 @@ export function generateLevel(seedString, {
   }
 
   return {
-    platforms,
+    // So o que sustenta entra no nivel; as recovery sorteadas ficam de fora
+    // (ver createRecoveryRoots).
+    platforms: platforms.filter(platform => !platform.recovery),
+    recoveryCandidates: platforms.filter(platform => platform.recovery),
     hazards,
     crystals,
     enemies,

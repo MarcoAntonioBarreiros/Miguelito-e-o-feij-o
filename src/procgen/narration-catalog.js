@@ -79,8 +79,6 @@ export const NARRATION = Object.freeze({
   'system.sound-off': { kind: 'system', text: 'Som desativado' },
   'system.restart-armed': { kind: 'system', scope: 'always', text: 'Recomeçar a campanha? Aperte R de novo' },
   'system.sound-failed': { kind: 'system', text: 'Não foi possível ativar o som' },
-  'system.recovery-off': { kind: 'system', text: 'Plataformas de segurança desligadas' },
-  'system.recovery-on': { kind: 'system', text: 'Plataformas de segurança religadas' },
   'system.parallax-on': { kind: 'system', text: 'Paralaxe biológico ativado' },
   'system.parallax-off': { kind: 'system', text: 'Paralaxe biológico desativado' },
   'system.lighting-on': { kind: 'system', text: 'Luz e atmosfera ativadas' },

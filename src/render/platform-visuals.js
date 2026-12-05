@@ -777,12 +777,13 @@ export function createPlatformVisuals({ state }) {
         ) continue;
         // Recovery desligada e recovery desligada, sem excecao. A versao anterior
         // tinha `&& !platform.safetyStep`, e por isso um degrau da antiga rede
-        // anti-softlock continuava visivel mesmo com o toggle ativo. Defesa contra
-        // niveis salvos antigos, uso do Phase Lab e residuos.
+        // anti-softlock continuava visivel. Desde 5/12/2026 o gerador nem poe
+        // recovery em `level.platforms`; isto e defesa contra niveis salvos
+        // antigos, uso do Phase Lab e residuos.
         //
         // Uma recovery PROMOVIDA (ex.: hospedeiro da escada de Azospirillum)
         // recebe `recovery = false` e por isso continua aqui, visivel e normal.
-        if (platform.recovery && state.recoveryPlatformsDisabled) continue;
+        if (platform.recovery) continue;
 
         if (platform.type === 'soil') drawSoil(ctx, platform);
         else drawRootVisual(ctx, platform);

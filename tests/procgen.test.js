@@ -58,17 +58,17 @@ test('a mesma seed reproduz o mesmo plano procedural', () => {
   assert.deepEqual(stableGenerationPlan(first), stableGenerationPlan(second));
 });
 
-test('cada chunk gera uma plataforma principal e recuperações declaradas', () => {
+test('cada chunk gera uma plataforma principal; recuperações ficam fora do nível', () => {
   const { level, profile } = createPhaseOneLevel();
-  const mainPlatforms = level.platforms.filter(platform => !platform.recovery);
   const recoveryCount = level.debugInfo.reduce((sum, chunk) => sum + chunk.recoveryRoots, 0);
 
   assert.equal(level.debugInfo.length, profile.totalChunks);
-  assert.equal(mainPlatforms.length, profile.totalChunks + 1, 'início + uma plataforma principal por chunk');
+  assert.equal(level.platforms.length, profile.totalChunks + 1, 'início + uma plataforma principal por chunk');
+  assert.equal(level.platforms.some(platform => platform.recovery), false, 'nenhuma recovery em level.platforms');
   assert.equal(
-    level.platforms.length,
-    1 + profile.totalChunks + recoveryCount,
-    'total deve incluir início, chunks e raízes de recuperação condicionais',
+    (level.recoveryCandidates || []).length,
+    recoveryCount,
+    'as recovery sorteadas ficam em recoveryCandidates (mesmo consumo de RNG da seed)',
   );
 });
 

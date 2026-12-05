@@ -192,7 +192,7 @@ export function createRhizosphereLighting({ canvas, state, getAgents, enabled = 
     for (const p of level.platforms) {
       if (p.x + p.w < camX - 80 || p.x > camX + vw + 80) continue;
       if (p.y > camY + vh + 120 || p.y + p.h < camY - 120) continue;
-      if (p.recovery && state.recoveryPlatformsDisabled) continue;
+      if (p.recovery) continue;
       if (p.mycorrhizaStructure || p.azospirillumStructure) continue;
 
       // So sombra de contato. O antigo rim claro em TODA plataforma fazia
@@ -230,7 +230,7 @@ export function createRhizosphereLighting({ canvas, state, getAgents, enabled = 
     let best = null;
     for (const p of platforms) {
       if (!Number.isFinite(p.x) || !Number.isFinite(p.y) || !Number.isFinite(p.w) || !Number.isFinite(p.h)) continue;
-      if (p.recovery && state.recoveryPlatformsDisabled) continue;
+      if (p.recovery) continue;
       if (p.mycorrhizaStructure || p.azospirillumStructure) continue;
       if (p.y < yTop || p.y > yBottom) continue;
 
@@ -538,7 +538,7 @@ export function createRhizosphereLighting({ canvas, state, getAgents, enabled = 
     const platforms = state.level?.platforms || [];
     for (const p of platforms) {
       if (p.mycorrhizaStructure || p.azospirillumStructure) continue;
-      if (p.recovery && state.recoveryPlatformsDisabled) continue;
+      if (p.recovery) continue;
       const c = project(m, p.x + p.w / 2, p.y + Math.min(p.h, 56) * .35);
       const rx = (p.w / 2 + 34) * zoom;
       const ry = Math.min(p.h, 56) * .95 * zoom;

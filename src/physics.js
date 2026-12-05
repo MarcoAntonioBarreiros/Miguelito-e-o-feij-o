@@ -389,12 +389,10 @@ export function createPhysicsSystem({ state, input, entities, hud, audio }) {
     player.supportPlatform = null;
     player.y += player.vy * dt;
     for (const p of level.platforms) {
-      // Toggle das plataformas de recuperacao: quando desligadas, deixam de ser
-      // solidas (o jogador passa direto por elas) sem regenerar a fase. Sem
-      // excecao — o `&& !p.safetyStep` que existia aqui mantinha solido um
-      // degrau da antiga rede anti-softlock. Uma recovery promovida recebe
-      // `recovery = false` e volta a sustentar normalmente.
-      if (p.recovery && state.recoveryPlatformsDisabled) continue;
+      // Plataforma de recuperacao NUNCA sustenta (desde 5/12/2026 o gerador
+      // nem a poe em `level.platforms`; isto e defesa contra residuos do Phase
+      // Lab e niveis salvos). Uma recovery promovida recebe `recovery = false`.
+      if (p.recovery) continue;
       if (p.mycorrhizaStructure || p.oneWay) {
         const previousFeet = prevY + player.h;
         const currentFeet = player.y + player.h;

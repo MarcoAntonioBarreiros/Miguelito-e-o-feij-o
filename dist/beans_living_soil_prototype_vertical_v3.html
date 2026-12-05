@@ -1137,7 +1137,6 @@ html.tutorial-open .phase-lab-toggle, html.tutorial-open .phase-lab { display: n
         <label class="pause-row"><button class="mobile-tool" data-mobile-action="toggle-lighting" aria-label="Ligar/desligar luz e atmosfera (tecla L)" aria-pressed="true">☀</button><span>Luz e atmosfera <kbd>L</kbd></span></label>
         <label class="pause-row"><button class="mobile-tool" data-mobile-action="toggle-25d" aria-label="Ligar/desligar efeitos 2,5D: luz dinâmica, sombras e profundidade (tecla G)" aria-pressed="false">✦</button><span>Efeitos 2,5D <kbd>G</kbd></span></label>
         <label class="pause-row"><button class="mobile-tool" data-mobile-action="toggle-parallax" aria-label="Ligar/desligar paralaxe biológico (tecla P)" aria-pressed="true">P</button><span>Paralaxe biológico <kbd>P</kbd></span></label>
-        <label class="pause-row"><button class="mobile-tool" data-mobile-action="toggle-recovery" aria-label="Ligar/desligar plataformas de segurança (tecla T)" aria-pressed="false">⛨</button><span>Plataformas de segurança <kbd>T</kbd></span></label>
         <label class="pause-row"><button class="mobile-tool" data-mobile-action="debug" aria-label="Mostrar informações técnicas" aria-pressed="false">ⓘ</button><span>Informações técnicas <kbd>Tab</kbd></span></label>
         <label class="pause-row"><button class="mobile-tool" data-pause-action="arrival" aria-label="Rever a chegada guiada">◎</button><span>Rever a chegada</span></label>
         <label class="pause-row"><button class="mobile-tool" data-mobile-action="reset" aria-label="Gerar nova fase">↻</button><span>Recomeçar campanha <kbd>R</kbd></span></label>
@@ -1165,7 +1164,7 @@ html.tutorial-open .phase-lab-toggle, html.tutorial-open .phase-lab { display: n
   </div>
 
   <script>
-window.__BEANS_BUILD__ = {"commit":"d926ec3","subject":"Minhoca: torrões do tremor somem ao cair no líquido ou no vazio; corpo 2","builtAt":"2026-12-05 05:05"};
+window.__BEANS_BUILD__ = {"commit":"3773f64","subject":"Minhoca: torrões do tremor só pousam na plataforma de origem; música tro","builtAt":"2026-12-05 10:27"};
 (() => {
 'use strict';
 const __modules = {
@@ -3079,14 +3078,7 @@ prepareLevel();
 initGame({ announce: true });
 if (phaseLab.enabled) phaseLab.mount({ onRestart: startNewCampaign });
 
-const recoveryToggleButton = document.querySelector('[data-mobile-action="toggle-recovery"]');
 const parallaxToggleButton = document.querySelector('[data-mobile-action="toggle-parallax"]');
-function toggleRecoveryPlatforms() {
-  const disabled = !sim.state.recoveryPlatformsDisabled;
-  sim.state.recoveryPlatformsDisabled = disabled;
-  recoveryToggleButton?.setAttribute('aria-pressed', String(disabled));
-  narrate(sim.state, disabled ? 'system.recovery-off' : 'system.recovery-on');
-}
 // Botao de som: um unico listener, chamando a mesma API da tecla M.
 const soundToggleButton = document.querySelector('[data-mobile-action="toggle-sound"]');
 soundToggleButton?.addEventListener('click', event => {
@@ -3102,12 +3094,6 @@ soundToggleButton?.addEventListener('pointerdown', event => event.stopPropagatio
 soundToggleButton?.addEventListener('touchstart', event => event.stopPropagation(), { passive: true });
 // Reflete o estado persistido antes de qualquer interacao.
 updateSoundButton();
-
-recoveryToggleButton?.addEventListener('click', event => {
-  event.preventDefault();
-  toggleRecoveryPlatforms();
-  recoveryToggleButton.blur();
-});
 
 function toggleBiologicalParallax() {
   if (!renderer?.parallaxBackground || sim.state.gameState !== 'play') return;
@@ -3220,7 +3206,6 @@ window.addEventListener('keydown', event => {
 
   keys[event.code] = true;
   if (event.code === 'KeyR' && !event.repeat) requestCampaignRestart();
-  if (event.code === 'KeyT' && !event.repeat) toggleRecoveryPlatforms();
   if (event.code === 'KeyM' && !event.repeat) toggleGameAudio();
   if (event.code === 'KeyL' && !event.repeat && !render25DActive) toggleLighting();
   if (event.code === 'KeyG' && !event.repeat) setVfx(!render25DActive);
@@ -4971,18 +4956,19 @@ function createSafeFallback(previous, chunk, primitives, rnd, index, band = null
   };
 }
 
-// Plataformas de recuperacao DECORATIVAS: continuam sendo geradas, mas nascem
-// desligadas (invisiveis e nao-solidas) — ver DEFAULT_RECOVERY_PLATFORMS_DISABLED
-// em simulator.js. Eram as plataforminhas soltas na parte de baixo dos vaos
-// (y 535-620) e o jogador pediu para tira-las.
+// Plataformas de recuperacao (as antigas "plataformas de seguranca"): FORA do
+// nivel desde 5/12/2026. Elas continuam sendo SORTEADAS, mas nao entram em
+// `level.platforms` — vao para `level.recoveryCandidates`, que nenhum sistema
+// de jogo (fisica, particulas, luz, sombra, tutorial) enxerga. Eram as
+// plataforminhas soltas na parte de baixo dos vaos (y 535-620); desligadas por
+// flag elas ainda ficavam na lista e as particulas pousavam nelas.
 //
-// Por que nao parar de GERAR: (1) elas consomem numeros do gerador aleatorio, e
-// pular essas chamadas deslocaria a sequencia inteira da seed, mudando toda a
+// Por que nao parar de SORTEAR: (1) elas consomem numeros do gerador aleatorio,
+// e pular essas chamadas deslocaria a sequencia inteira da seed, mudando toda a
 // geometria ja validada; (2) a demonstracao de Azospirillum da fase 3 escolhe
-// justamente uma raiz de recuperacao como hospedeiro — e ao promove-la
-// generateAzospirillumRootLadders faz `host.recovery = false`, entao a raiz da
-// demonstracao volta a ser solida e visivel. Desligar na origem apagaria a
-// demonstracao junto.
+// justamente uma raiz de recuperacao como hospedeiro — generateAzospirillumRootLadders
+// a tira de `recoveryCandidates`, faz `host.recovery = false` e so entao a
+// insere em `level.platforms`, solida e visivel.
 function createRecoveryRoots(previous, next, chunk, rnd, index) {
   const previousEnd = previous.x + previous.w;
   const gap = next.x - previousEnd;
@@ -5729,7 +5715,10 @@ function generateLevel(seedString, {
   }
 
   return {
-    platforms,
+    // So o que sustenta entra no nivel; as recovery sorteadas ficam de fora
+    // (ver createRecoveryRoots).
+    platforms: platforms.filter(platform => !platform.recovery),
+    recoveryCandidates: platforms.filter(platform => platform.recovery),
     hazards,
     crystals,
     enemies,
@@ -8513,20 +8502,12 @@ function createSimulator({
     cameraX: 0,
     shake: 0,
     respawnTimer: 0,
-    // Plataformas de recuperação desligadas DE VEZ: as plataforminhas
-    // decorativas no fundo dos vãos não aparecem nem sustentam. O jogador pediu
-    // para tirá-las; a tecla T ainda permite religá-las para depuração.
-    //
-    // Não existe exceção: toda plataforma com `recovery === true` fica inativa,
-    // inclusive um eventual `safetyStep` residual. O pipeline de campanha não
-    // cria mais nenhum, e as travessias intencionais das fases 1–4 são
-    // resolvidas pelas próprias mecânicas (conclusão do bloco autoral, FBN na
-    // raiz nitrogenada, ponte micorrízica, raiz lateral de Azospirillum).
-    //
-    // Uma recovery promovida por uma mecânica recebe `recovery = false` e volta
-    // a ser desenhada e sólida — é assim que o hospedeiro da escada de
-    // Azospirillum continua funcionando.
-    recoveryPlatformsDisabled: true,
+    // Plataformas de recuperação ("de segurança") não existem mais no nível:
+    // desde 5/12/2026 o gerador as sorteia (para a seed não mudar) mas as
+    // guarda em `level.recoveryCandidates`, fora de `level.platforms`. Não há
+    // mais toggle (tecla T) — elas nunca aparecem nem sustentam. Uma recovery
+    // promovida por uma mecânica recebe `recovery = false` e só então entra no
+    // nível, sólida e visível (hospedeiro da escada de Azospirillum).
   };
 
   const input = {
@@ -9297,12 +9278,10 @@ function createPhysicsSystem({ state, input, entities, hud, audio }) {
     player.supportPlatform = null;
     player.y += player.vy * dt;
     for (const p of level.platforms) {
-      // Toggle das plataformas de recuperacao: quando desligadas, deixam de ser
-      // solidas (o jogador passa direto por elas) sem regenerar a fase. Sem
-      // excecao — o `&& !p.safetyStep` que existia aqui mantinha solido um
-      // degrau da antiga rede anti-softlock. Uma recovery promovida recebe
-      // `recovery = false` e volta a sustentar normalmente.
-      if (p.recovery && state.recoveryPlatformsDisabled) continue;
+      // Plataforma de recuperacao NUNCA sustenta (desde 5/12/2026 o gerador
+      // nem a poe em `level.platforms`; isto e defesa contra residuos do Phase
+      // Lab e niveis salvos). Uma recovery promovida recebe `recovery = false`.
+      if (p.recovery) continue;
       if (p.mycorrhizaStructure || p.oneWay) {
         const previousFeet = prevY + player.h;
         const currentFeet = player.y + player.h;
@@ -16367,8 +16346,6 @@ const NARRATION = Object.freeze({
   'system.sound-off': { kind: 'system', text: 'Som desativado' },
   'system.restart-armed': { kind: 'system', scope: 'always', text: 'Recomeçar a campanha? Aperte R de novo' },
   'system.sound-failed': { kind: 'system', text: 'Não foi possível ativar o som' },
-  'system.recovery-off': { kind: 'system', text: 'Plataformas de segurança desligadas' },
-  'system.recovery-on': { kind: 'system', text: 'Plataformas de segurança religadas' },
   'system.parallax-on': { kind: 'system', text: 'Paralaxe biológico ativado' },
   'system.parallax-off': { kind: 'system', text: 'Paralaxe biológico desativado' },
   'system.lighting-on': { kind: 'system', text: 'Luz e atmosfera ativadas' },
@@ -20724,7 +20701,7 @@ function createRhizosphereGeometry({ state, painters }) {
     return (state.level?.platforms || []).filter(platform => !(
       platform.mycorrhizaStructure
       || platform.azospirillumStructure
-      || (platform.recovery && state.recoveryPlatformsDisabled)
+      || platform.recovery
     ));
   }
 
@@ -26426,12 +26403,13 @@ function createPlatformVisuals({ state }) {
         ) continue;
         // Recovery desligada e recovery desligada, sem excecao. A versao anterior
         // tinha `&& !platform.safetyStep`, e por isso um degrau da antiga rede
-        // anti-softlock continuava visivel mesmo com o toggle ativo. Defesa contra
-        // niveis salvos antigos, uso do Phase Lab e residuos.
+        // anti-softlock continuava visivel. Desde 5/12/2026 o gerador nem poe
+        // recovery em `level.platforms`; isto e defesa contra niveis salvos
+        // antigos, uso do Phase Lab e residuos.
         //
         // Uma recovery PROMOVIDA (ex.: hospedeiro da escada de Azospirillum)
         // recebe `recovery = false` e por isso continua aqui, visivel e normal.
-        if (platform.recovery && state.recoveryPlatformsDisabled) continue;
+        if (platform.recovery) continue;
 
         if (platform.type === 'soil') drawSoil(ctx, platform);
         else drawRootVisual(ctx, platform);
@@ -26523,7 +26501,14 @@ function routePlatforms(level) {
 
 function ladderCandidates(level, firstExudate, minimumHostChunk, maximumHostChunk, config) {
   const candidates = [];
-  const platforms = (level.platforms || [])
+  // A primeira demonstracao (fase 3, `knownSkill` falso) usa como hospedeiro
+  // uma raiz de recuperacao — que desde 5/12/2026 nao esta em `level.platforms`,
+  // e sim em `level.recoveryCandidates`. Ela so entra no nivel ao ser promovida
+  // (ver `promoteHostIntoLevel`).
+  const pool = config.knownSkill
+    ? (level.platforms || [])
+    : [...(level.platforms || []), ...(level.recoveryCandidates || [])];
+  const platforms = pool
     .filter(platform => !platform.final && Number.isInteger(platform.logicIndex));
   const mainRoute = routePlatforms(level);
 
@@ -26591,6 +26576,25 @@ function ladderCandidates(level, firstExudate, minimumHostChunk, maximumHostChun
     if (bestForHost) candidates.push(bestForHost);
   }
   return candidates;
+}
+
+// Raiz de recuperacao promovida a hospedeiro: sai de `recoveryCandidates` e
+// entra em `level.platforms` na posicao que a geracao historica lhe dava (logo
+// antes da plataforma principal do mesmo trecho, a direita dela).
+function promoteHostIntoLevel(level, host) {
+  const candidates = level.recoveryCandidates || [];
+  const at = candidates.indexOf(host);
+  if (at < 0) return;
+  candidates.splice(at, 1);
+  const platforms = level.platforms || (level.platforms = []);
+  if (platforms.includes(host)) return;
+  const index = platforms.findIndex(platform => (
+    Number.isInteger(platform.logicIndex)
+    && (platform.logicIndex > host.logicIndex
+      || (platform.logicIndex === host.logicIndex && platform.x > host.x))
+  ));
+  if (index < 0) platforms.push(host);
+  else platforms.splice(index, 0, host);
 }
 
 function buildSteps(slot, config, ladderId) {
@@ -27017,6 +27021,7 @@ function generateAzospirillumRootLadders({
       const originalDestinationX = slot.destination.x;
       slot.host.wasRecoveryRoot = Boolean(slot.host.recovery);
       slot.host.recovery = false;
+      promoteHostIntoLevel(level, slot.host);
       if (slot.recapAccess) slot.host.type = 'root';
       slot.host.azospirillumLadderHost = true;
       slot.host.rootHealth = Number.isFinite(slot.host.rootHealth) ? slot.host.rootHealth : 1;
@@ -27869,9 +27874,9 @@ function createAzospirillumRootGrowth({ state, entities, inoculants }) {
     if (!player?.onGround) return null;
     const feetY = player.y + player.h;
     for (const platform of state.level.platforms || []) {
-      // Sem excecao para safetyStep: recovery desligada nao sustenta ninguem,
-      // logo nao pode ser lida como o chao onde o jogador esta apoiado.
-      if (platform.recovery && state.recoveryPlatformsDisabled) continue;
+      // Recovery nao sustenta ninguem, logo nao pode ser lida como o chao
+      // onde o jogador esta apoiado.
+      if (platform.recovery) continue;
       const overlap = player.x + player.w > platform.x + 3 && player.x < platform.x + platform.w - 3;
       if (!overlap) continue;
       if (Math.abs(feetY - platform.y) > 8) continue;
@@ -53186,7 +53191,7 @@ function createRhizosphereLighting({ canvas, state, getAgents, enabled = true })
     for (const p of level.platforms) {
       if (p.x + p.w < camX - 80 || p.x > camX + vw + 80) continue;
       if (p.y > camY + vh + 120 || p.y + p.h < camY - 120) continue;
-      if (p.recovery && state.recoveryPlatformsDisabled) continue;
+      if (p.recovery) continue;
       if (p.mycorrhizaStructure || p.azospirillumStructure) continue;
 
       // So sombra de contato. O antigo rim claro em TODA plataforma fazia
@@ -53224,7 +53229,7 @@ function createRhizosphereLighting({ canvas, state, getAgents, enabled = true })
     let best = null;
     for (const p of platforms) {
       if (!Number.isFinite(p.x) || !Number.isFinite(p.y) || !Number.isFinite(p.w) || !Number.isFinite(p.h)) continue;
-      if (p.recovery && state.recoveryPlatformsDisabled) continue;
+      if (p.recovery) continue;
       if (p.mycorrhizaStructure || p.azospirillumStructure) continue;
       if (p.y < yTop || p.y > yBottom) continue;
 
@@ -53532,7 +53537,7 @@ function createRhizosphereLighting({ canvas, state, getAgents, enabled = true })
     const platforms = state.level?.platforms || [];
     for (const p of platforms) {
       if (p.mycorrhizaStructure || p.azospirillumStructure) continue;
-      if (p.recovery && state.recoveryPlatformsDisabled) continue;
+      if (p.recovery) continue;
       const c = project(m, p.x + p.w / 2, p.y + Math.min(p.h, 56) * .35);
       const rx = (p.w / 2 + 34) * zoom;
       const ry = Math.min(p.h, 56) * .95 * zoom;
@@ -61507,7 +61512,7 @@ function preparePathogenFocusRooms(level, { seed } = {}) {
 Object.assign(__exports, { preparePathogenFocusRooms });
 },
 "src/procgen/pause-menu.js": (__exports, __require) => {
-// Menu de pausa: os ajustes (som, luz, paralaxe, plataformas de segurança,
+// Menu de pausa: os ajustes (som, luz, paralaxe,
 // informações técnicas, guia, recomeçar) saíram da tela de jogo e moram aqui.
 // Na tela ficam só pausa, tela cheia e zoom.
 //
@@ -62660,9 +62665,6 @@ function createPhysicsParticles() {
   // px de queda) ou afunda no liquido com um anel — usado pelo tremor da
   // minhoca, cujos torroes saem de qualquer plataforma da tela.
   function crumbs(x, y, count, { power = 1, dir = 0, spread = .9, tint = 0, vanish = 0 } = {}) {
-    // torrao com `vanish` so pousa na plataforma de onde saiu: fora dela cai
-    // ate sumir (nada fica pousado em borda invisivel nem no ar)
-    const home = vanish ? platforms.find(q => x >= q.x - 2 && x <= q.x + q.w + 2 && Math.abs(y - q.y) < 4) || null : null;
     for (let i = 0; i < count; i++) {
       const a = -Math.PI / 2 + (Math.random() - .5) * 2 * spread + dir * .55;
       const v = rand(60, 260) * (.55 + power * .8);
@@ -62670,7 +62672,7 @@ function createPhysicsParticles() {
         kind: 'crumb', x: x + rand(-6, 6), y: y - 1, y0: y,
         vx: Math.cos(a) * v, vy: Math.sin(a) * v,
         r: rand(1.6, 3.6) * (.8 + power * .4), spin: rand(-6, 6), angle: Math.random() * TAU,
-        rest: 0, restMax: rand(1.6, 3.4), age: 0, tint, vanish, home,
+        rest: 0, restMax: rand(1.6, 3.4), age: 0, tint, vanish,
         shade: Math.random(), bounces: 0, fade: 1,
       });
     }
@@ -63070,6 +63072,10 @@ function createPhysicsParticles() {
   function landingPlatform(x, prevY, y) {
     let best = null;
     for (const p of platforms) {
+      // Mesma regra da fisica do jogador: recovery (plataforma de seguranca)
+      // nunca sustenta. Era aqui que os torroes do tremor pousavam no ar — nas
+      // plataformas fantasmas que a flag desligava so para o Miguelito.
+      if (p.recovery) continue;
       if (x < p.x || x > p.x + p.w) continue;
       if (prevY <= p.y + 1 && y >= p.y - 1) {
         if (!best || p.y < best.y) best = p;
@@ -63107,8 +63113,7 @@ function createPhysicsParticles() {
       if (p.fade <= 0) return true;
     }
     if (p.vy > 0) {
-      let plat = landingPlatform(p.x, prevY, p.y);
-      if (plat && p.vanish && p.home && plat !== p.home) plat = null;
+      const plat = landingPlatform(p.x, prevY, p.y);
       if (plat) {
         p.y = plat.y;
         if (p.kind === 'drop') {
@@ -63619,7 +63624,7 @@ function platformUnder(level, cx, feetY, prefer) {
   if (prefer && cx >= prefer.x && cx <= prefer.x + prefer.w) return prefer;
   let best = null;
   for (const p of level.platforms || []) {
-    if (p.recovery && level.recoveryPlatformsDisabled) continue;
+    if (p.recovery) continue;
     if (cx < p.x || cx > p.x + p.w) continue;
     if (p.y < feetY - 6) continue;
     if (!best || p.y < best.y) best = p;
@@ -67844,8 +67849,8 @@ function platformHasActiveTutorialCollision(platform, state) {
   if (platform.destroyed || platform.removed || platform.disappearing || platform.vanishing) return false;
   if (platform.disabled || platform.enabled === false || platform.active === false) return false;
   if (platform.colliderActive === false || platform.collisionActive === false || platform.solid === false) return false;
-  // Recovery desligada nao e plataforma solida — nem quando marcada safetyStep.
-  if (platform.recovery && state?.recoveryPlatformsDisabled) return false;
+  // Recovery nao e plataforma solida — nem quando marcada safetyStep.
+  if (platform.recovery) return false;
   if (platform.mature === false || platform.developed === false) return false;
   return true;
 }
