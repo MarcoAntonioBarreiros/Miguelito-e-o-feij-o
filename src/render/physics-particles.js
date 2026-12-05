@@ -54,6 +54,9 @@ export function createPhysicsParticles() {
   // px de queda) ou afunda no liquido com um anel — usado pelo tremor da
   // minhoca, cujos torroes saem de qualquer plataforma da tela.
   function crumbs(x, y, count, { power = 1, dir = 0, spread = .9, tint = 0, vanish = 0 } = {}) {
+    // torrao com `vanish` so pousa na plataforma de onde saiu: fora dela cai
+    // ate sumir (nada fica pousado em borda invisivel nem no ar)
+    const home = vanish ? platforms.find(q => x >= q.x - 2 && x <= q.x + q.w + 2 && Math.abs(y - q.y) < 4) || null : null;
     for (let i = 0; i < count; i++) {
       const a = -Math.PI / 2 + (Math.random() - .5) * 2 * spread + dir * .55;
       const v = rand(60, 260) * (.55 + power * .8);
@@ -61,7 +64,7 @@ export function createPhysicsParticles() {
         kind: 'crumb', x: x + rand(-6, 6), y: y - 1, y0: y,
         vx: Math.cos(a) * v, vy: Math.sin(a) * v,
         r: rand(1.6, 3.6) * (.8 + power * .4), spin: rand(-6, 6), angle: Math.random() * TAU,
-        rest: 0, restMax: rand(1.6, 3.4), age: 0, tint, vanish,
+        rest: 0, restMax: rand(1.6, 3.4), age: 0, tint, vanish, home,
         shade: Math.random(), bounces: 0, fade: 1,
       });
     }
@@ -498,7 +501,8 @@ export function createPhysicsParticles() {
       if (p.fade <= 0) return true;
     }
     if (p.vy > 0) {
-      const plat = landingPlatform(p.x, prevY, p.y);
+      let plat = landingPlatform(p.x, prevY, p.y);
+      if (plat && p.vanish && p.home && plat !== p.home) plat = null;
       if (plat) {
         p.y = plat.y;
         if (p.kind === 'drop') {
