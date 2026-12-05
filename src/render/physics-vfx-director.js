@@ -35,7 +35,7 @@ export function createPhysicsVfxDirector({ particles = physicsParticles } = {}) 
       // Minhoca gigante: a terra se solta em cima das plataformas a cada pulso
       // do tremor — os torroes da queda alta, com um pouco de poeira.
       const power = Math.max(.2, Math.min(1, Number(data?.power) || .6));
-      particles.crumbs(x, y, 1 + Math.round(power * 3), { power: .35 + power * .55, dir: (Math.random() - .5) * 1.2, spread: .8 });
+      particles.crumbs(x, y, 1 + Math.round(power * 3), { power: .35 + power * .55, dir: (Math.random() - .5) * 1.2, spread: .8, vanish: 140 });
       if (Math.random() < .5) particles.puff(x, y, 2, { size: 4 + power * 4, rise: 14 + power * 16 });
       return;
     }

@@ -1027,9 +1027,11 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
   let shaftXs = [];
   let camAnchor = null;
   // a minhoca gigante do fundo (giant-worm.js): rara, enorme, na ultima camada
-  // Longe e enorme, ela nao acompanha a camera (como a Lua): vertical travada
-  // na tela, horizontal quase (deriva minima quando o Miguelito corre).
-  const WORM_FOLLOW_X = .85;
+  // Vertical: presa ao MUNDO (follow 0) — no pulo do Miguelito ela nao se
+  // mexe (Marco, 4/dez: acoplada a camera ficava errado). Horizontal: a
+  // paralaxe falsa original (.5).
+  const WORM_FOLLOW_X = .5;
+  const WORM_FOLLOW_Y = 0;
   const worm = createGiantWorm({ shared, follow: 1 });
   worm.mesh.renderOrder = 4;   // atras das raizes distantes (5)
   scene.add(worm.mesh);
@@ -1694,13 +1696,13 @@ export function createRenderer25D({ mainCanvas, state, getAgents = () => null, g
     // atravessa devagar; coordenadas na camada (paralaxe `follow`) tais que a
     // posicao exibida seja a desejada
     worm.setPixelSize(visH / GH);
-    worm.setCamDelta(camDX * WORM_FOLLOW_X, camDY);
+    worm.setCamDelta(camDX * WORM_FOLLOW_X, camDY * WORM_FOLLOW_Y);
     const gw = state.giantWorm;
     if (gw && gw.stage === 'passage' && !worm.active && wormEventSeed !== gw.seed && gw.t < 5) {
       const dir = gw.dir || 1;
       const wx = cx - dir * (visW * .75);
       const wy = -cy + (gw.yFrac || 0) * visH;
-      worm.start({ x0: wx - camDX * WORM_FOLLOW_X, y0: wy + camDY, dir, length: gw.length, width: gw.width, speed: gw.speed, seed: gw.seed || growthSeed, time });
+      worm.start({ x0: wx - camDX * WORM_FOLLOW_X, y0: wy + camDY * WORM_FOLLOW_Y, dir, length: gw.length, width: gw.width, speed: gw.speed, seed: gw.seed || growthSeed, time });
       wormEventSeed = gw.seed;
     }
     if (gw && gw.stage !== 'passage' && worm.active && wormEventSeed === gw.seed && gw.stage !== 'trail') worm.stop();
